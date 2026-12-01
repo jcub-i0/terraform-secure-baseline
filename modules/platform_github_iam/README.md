@@ -1,4 +1,4 @@
-# GitHub OIDC Module
+# Platform GitHub IAM Module
 
 ## Overview
 
@@ -35,8 +35,8 @@ The OIDC provider and Plan role are always created when this module is instantia
 This is an illustrative module call from a root that has already selected the correct AWS provider/account and owns its separate state. Replace the sample identities and key ARN, configure the GitHub Environment separately, and do not add a second copy of the existing account-root module. The low-level `account_id` and `primary_region` inputs construct policy ARNs; they do not select credentials or configure an AWS provider.
 
 ```hcl
-module "github_oidc" {
-  source = "./modules/github_oidc"
+module "platform_github_iam" {
+  source = "./modules/platform_github_iam"
 
   cloud_name     = "tf-secure-baseline"
   environment    = "dev"

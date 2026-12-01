@@ -5,8 +5,8 @@ locals {
 # GLOBAL RESOURCES
 data "aws_caller_identity" "current" {}
 
-module "github_oidc" {
-  source = "../../../modules/github_oidc"
+module "platform_github_iam" {
+  source = "../../../modules/platform_github_iam"
   count  = var.enable_github_oidc ? 1 : 0
 
   cloud_name   = var.cloud_name
@@ -29,4 +29,15 @@ module "github_oidc" {
 
   lambda_cmk_arn          = var.lambda_cmk_arn
   secrets_manager_cmk_arn = var.secrets_manager_cmk_arn
+}
+
+module "application_github_iam" {
+  source   = "../../../modules/application_github_iam"
+  for_each = var.enable_github_oidc ? var.application_deployments : {}
+
+  name_prefix       = "${local.name_prefix}-${each.key}"
+  environment       = var.environment
+  oidc_provider_arn = try(module.platform_github_iam[0].oidc_provider_arn, null)
+  github            = each.value.github
+  backend           = each.value.backend
 }

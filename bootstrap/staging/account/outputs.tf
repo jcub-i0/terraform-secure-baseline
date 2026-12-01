@@ -1,14 +1,22 @@
 output "plan_role_github_arn" {
   description = "ARN of the GitHub OIDC Terraform plan role"
-  value       = try(module.github_oidc[0].plan_role_github_arn, null)
+  value       = try(module.platform_github_iam[0].plan_role_github_arn, null)
 }
 
 output "apply_role_github_arn" {
   description = "ARN of the GitHub OIDC Terraform apply role"
-  value       = try(module.github_oidc[0].apply_role_github_arn, null)
+  value       = try(module.platform_github_iam[0].apply_role_github_arn, null)
 }
 
 output "image_publisher_role_github_arn" {
   description = "ARN of the GitHub OIDC image publisher role"
-  value       = try(module.github_oidc[0].image_publisher_role_github_arn, null)
+  value       = try(module.platform_github_iam[0].image_publisher_role_github_arn, null)
+}
+
+output "application_deployment_roles" {
+  description = "Protected application deployment role ARNs, keyed by application."
+  value = {
+    for application, deployment in module.application_github_iam :
+    application => deployment.roles
+  }
 }

@@ -313,8 +313,10 @@ gate permissions, schema-v2 Scheduler requests, request-queue producer restricti
 and disabled completion-event transport with scoped consumer permissions,
 separate delivery/processing DLQs,
 and failure alarms. PR #1009 also implements dedicated application backend
-storage in the existing environment state-bootstrap roots. Concrete
-deployment/invocation protections, gate initialization,
+storage in the existing environment state-bootstrap roots. The
+`application_github_iam` checkpoint adds account-owned Plan/Apply identities,
+exact backend grants and initial permission boundaries, with 14 offline
+Terraform tests. Broader deployment/invocation protections, gate initialization,
 delivery integration and key-policy wiring, lifecycle coordination, runtime
 monitoring, recovery, and live qualification remain open.
 
@@ -1393,13 +1395,48 @@ belongs to state-bootstrap, while the application state owns workload resources.
 The module and three bootstrap roots have 14 mocked Terraform cases included in
 CI. This is implementation coverage, not AWS authorization or runtime evidence.
 
-**Next checkpoint:** generic protected application deployment IAM and
-account-bootstrap wiring. Provide separate Plan/Apply identities, exact
-state/lock/key permissions, protected workflow trust and independently governed
-deployer, workload, broker and launcher permission ceilings. Enforce boundary
-attachment/protection and prevent unauthorized broker invocation, launcher
-assumption, direct launches, gate writes and deployment-control changes.
-Backend resource policies alone do not grant these identity permissions.
+**Implemented deployment-identity checkpoint:**
+[`modules/application_github_iam`](../modules/application_github_iam/README.md)
+creates separate Plan/Apply roles through the default-empty
+`application_deployments` map in the `dev`, `staging` and `prod` account roots.
+Account-bootstrap owns these roles and policies, reusing the provider exported
+by `platform_github_iam`; state-bootstrap retains the backend bucket and CMK.
+The account output `application_deployment_roles` exposes each application's
+identities. The existing image-publisher role receives no new authority.
+
+Trust and permissions use `aws_iam_policy_document` data sources. Trust requires
+the exact GitHub audience and repository/environment subject, with distinct
+Plan/Apply environments after colon encoding and case folding. Plan can read
+the exact state object; Apply can also write it. Both can manage the exact lock
+object and use the backend CMK through regional S3 with the account/bucket
+conditions required by S3 Bucket Keys. Neither receives state-deletion or backend
+administration grants. Each managed policy is attached to its role and used as
+that role's initial permissions boundary, currently limited to backend access.
+GitHub repository/environment protections and trusted workflow code remain
+separately governed prerequisites; IAM trust alone does not establish them.
+
+This checkpoint has **14 passing offline Terraform tests**, separate from the
+backend's 14 cases above: eight module tests and two wiring tests per account
+root. Module tests exercise local provider policy rendering with fixed identity
+data, including exact grants/trust, immutable repository IDs, encoded-subject
+collisions, shared environments, wildcard repositories, foreign providers and
+broadened state scope. Account tests mock AWS to check empty defaults and
+configured provider/role wiring. All runs are plan-only. The module and three
+account roots are included in the Terraform Module Tests workflow; this records
+local coverage and CI configuration, not a completed CI run or live qualification.
+
+The naming cleanup replaces `github_oidc` with `platform_github_iam` and
+`application_deployment_iam` with `application_github_iam` in module paths/calls.
+AWS resource names, policy definitions, inputs and outputs are preserved.
+Per owner instruction, no `moved` blocks were added. The naming change does not
+move resource ownership between states or authorize an AWS deployment.
+
+**Next checkpoint:** scoped application infrastructure deployment grants and
+independently governed workload, broker and launcher permission ceilings.
+Complete boundary attachment/protection and prevent unauthorized broker
+invocation, launcher assumption, direct launches, gate writes and
+deployment-control changes. The initial deployment-role boundaries do not
+complete these controls or the broader protected-writer contract.
 Protected artifact publication and the application composition remain subsequent
 integration work; no ordinary image-publishing identity becomes the privileged
 application-state writer.

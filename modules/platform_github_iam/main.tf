@@ -1,5 +1,5 @@
 #####################
-# GITHUB OIDC MODULE
+# PLATFORM GITHUB IAM MODULE
 #####################
 
 data "aws_partition" "current" {}

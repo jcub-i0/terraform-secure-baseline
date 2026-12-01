@@ -141,7 +141,7 @@ A.5.15 expects access to information and associated assets to be controlled base
 ### Narrative
 
 The [Identity Center](../../modules/identity_center/main.tf),
-[OIDC](../../modules/github_oidc/main.tf), and network-policy resources provide
+[OIDC](../../modules/platform_github_iam/main.tf), and network-policy resources provide
 access mechanisms, not a uniform least-privilege guarantee. Apply and the central
 administrator attach `AdministratorAccess`; Plan also has custom state-write and
 selected secret permissions. The Operator rollback publisher boundary is implemented in the bus resource policy; effective assignments, approval, and positive/negative access still require verification.
@@ -1246,7 +1246,7 @@ Security Hub / GuardDuty findings
 
 | Themes | Repository authority | Acceptance evidence and unresolved responsibility |
 |---|---|---|
-| Access and privileged identity | [OIDC](../../modules/github_oidc/main.tf), [Identity Center](../../modules/identity_center/main.tf) | Effective grants, assignment principals/membership, approvals, authentication and rights lifecycle; verify deployed Operator publisher authorization and resolve broad-grant decisions |
+| Access and privileged identity | [OIDC](../../modules/platform_github_iam/main.tf), [Identity Center](../../modules/identity_center/main.tf) | Effective grants, assignment principals/membership, approvals, authentication and rights lifecycle; verify deployed Operator publisher authorization and resolve broad-grant decisions |
 | Evidence and records | [Logging](../../modules/logging/main.tf), [storage](../../modules/storage/main.tf), [keys](../../modules/security/kms.tf) | Actual delivery, performed integrity verification, retention/custody, independent preservation and usable keys |
 | Incident handling | [Automation](../../modules/automation/main.tf), [response code](../../modules/automation/lambda/) | Authentic event path, approved caller/target, pre-state, partial failures, containment/recovery and human decisions |
 | Configuration and monitoring | [Config](../../modules/security/config_baseline/main.tf), [monitoring](../../modules/monitoring/main.tf) | Evaluated resources/freshness, signal gaps, receipt and triage, remediation impact and exceptions |

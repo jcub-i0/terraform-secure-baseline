@@ -90,7 +90,7 @@ Intended for the `Deploy Application` workflow's AWS publication job. IAM trust 
 
 ### Trust subjects and actual permissions
 
-The shared [OIDC module](../../../modules/github_oidc/README.md) constructs these subjects:
+The shared [platform GitHub IAM module](../../../modules/platform_github_iam/README.md) constructs these subjects:
 
 | Role | Subject used in IAM trust | Configuration boundary |
 |---|---|---|
@@ -176,8 +176,8 @@ Applying a saved plan is a mutating operation and does not ask for a second inte
 The following is the existing composition inside this root, not an additional module block to paste alongside it. `locals` and data sources are defined in [main.tf](main.tf).
 
 ```hcl
-module "github_oidc" {
-  source = "../../../modules/github_oidc"
+module "platform_github_iam" {
+  source = "../../../modules/platform_github_iam"
   count  = var.enable_github_oidc ? 1 : 0
 
   cloud_name                      = var.cloud_name

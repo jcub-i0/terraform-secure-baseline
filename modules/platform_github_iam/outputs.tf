@@ -20,3 +20,8 @@ output "image_publisher_role_github_arn" {
     : null
   )
 }
+
+output "oidc_provider_arn" {
+  description = "Account-owned GitHub OIDC provider for additional protected deployment identities."
+  value       = aws_iam_openid_connect_provider.github.arn
+}
