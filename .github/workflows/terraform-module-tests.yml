@@ -55,6 +55,10 @@ jobs:
             modules/ecs_workload_iam \
             modules/iam \
             modules/application_state_backend \
+            modules/application_github_iam \
+            bootstrap/dev/account \
+            bootstrap/staging/account \
+            bootstrap/prod/account \
             bootstrap/dev/state \
             bootstrap/staging/state \
             bootstrap/prod/state \
