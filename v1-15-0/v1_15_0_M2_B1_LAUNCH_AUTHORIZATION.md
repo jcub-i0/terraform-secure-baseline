@@ -315,8 +315,9 @@ separate delivery/processing DLQs,
 and failure alarms. PR #1009 also implements dedicated application backend
 storage in the existing environment state-bootstrap roots. The
 `application_github_iam` checkpoint adds account-owned Plan/Apply identities,
-exact backend grants and initial permission boundaries, with 14 offline
-Terraform tests. Broader deployment/invocation protections, gate initialization,
+exact backend grants, optional scoped broker infrastructure permissions and
+deployment-role runtime/data denials, with 19 offline Terraform tests.
+Broader deployment/invocation protections, gate initialization,
 delivery integration and key-policy wiring, lifecycle coordination, runtime
 monitoring, recovery, and live qualification remain open.
 
@@ -596,7 +597,7 @@ and Region, and the gate must be distinct from the ledger. No gate-write grant
 is added; omitting the input adds no gate access.
 
 These are Terraform implementations, not deployed qualification. Protected
-publication, deployment identities and trust policies, the gate controller,
+publication, complete deployment/invocation controls, the gate controller,
 and initialization remain pending. An empty gate table authorizes no jobs.
 The existing broad foundation administrative role is not an ordinary application
 deployment identity; foundation ownership alone does not establish independent
@@ -1395,7 +1396,7 @@ belongs to state-bootstrap, while the application state owns workload resources.
 The module and three bootstrap roots have 14 mocked Terraform cases included in
 CI. This is implementation coverage, not AWS authorization or runtime evidence.
 
-**Implemented deployment-identity checkpoint:**
+**Implemented deployment identities and scoped broker infrastructure:**
 [`modules/application_github_iam`](../modules/application_github_iam/README.md)
 creates separate Plan/Apply roles through the default-empty
 `application_deployments` map in the `dev`, `staging` and `prod` account roots.
@@ -1411,19 +1412,43 @@ the exact state object; Apply can also write it. Both can manage the exact lock
 object and use the backend CMK through regional S3 with the account/bucket
 conditions required by S3 Bucket Keys. Neither receives state-deletion or backend
 administration grants. Each managed policy is attached to its role and used as
-that role's initial permissions boundary, currently limited to backend access.
+that role's permissions boundary. Backend-only access remains the default.
 GitHub repository/environment protections and trusted workflow code remain
 separately governed prerequisites; IAM trust alone does not establish them.
 
-This checkpoint has **14 passing offline Terraform tests**, separate from the
-backend's 14 cases above: eight module tests and two wiring tests per account
-root. Module tests exercise local provider policy rendering with fixed identity
-data, including exact grants/trust, immutable repository IDs, encoded-subject
-collisions, shared environments, wildcard repositories, foreign providers and
-broadened state scope. Account tests mock AWS to check empty defaults and
-configured provider/role wiring. All runs are plan-only. The module and three
-account roots are included in the Terraform Module Tests workflow; this records
-local coverage and CI configuration, not a completed CI run or live qualification.
+The optional `broker_infrastructure` object is forwarded through all three
+account roots and supplies approved ledger/log CMK ARNs. Its default `null`
+preserves existing backend-only behavior. The policy document in
+[`broker_policies.tf`](../modules/application_github_iam/broker_policies.tf)
+derives exact ARNs for the broker's five queues, execution ledger and log group
+from the shared `name_prefix`, allowing account-bootstrap to establish permissions
+before application resources exist. Plan receives configuration reads; Apply also
+receives infrastructure-management permissions, including queue-policy changes
+and deletion. Regional log-group metadata discovery is the only Allow with
+`Resource = "*"`.
+
+Both roles may describe the approved ledger/log CMKs. Apply may use the ledger
+key only through regional DynamoDB with the table/account encryption context;
+grant creation is limited to service-mediated AWS-resource grants on that key.
+The keys must belong to the same account and Region and differ from the backend
+CMK. This adds no key-policy administration; service key-policy integration remains
+required. The infrastructure document is composed into each role's existing grant
+and boundary, preserving backend permissions and account-bootstrap ownership.
+
+When enabled, explicit denials on both deployment roles cover direct ECS launches
+and ECS Exec, Lambda invocation, role assumption, SQS message operations, and
+DynamoDB item/transactional/PartiQL access. These are deployment-role protections,
+not completed controls for every caller. Infrastructure deletion remains possible
+under the Apply grant and requires protected lifecycle sequencing.
+
+This checkpoint has **19 passing offline Terraform tests**, separate from the
+backend's 14 cases above: 13 module tests and two wiring tests per account root.
+The five new module cases cover scoped grants/KMS conditions and policy size,
+explicit runtime/data denials, foreign ledger keys, backend-key reuse and wildcard
+resource prefixes. Existing trust/backend tests are preserved. Account tests mock
+AWS to check empty defaults and configured provider/role wiring. All runs are
+plan-only and included in the Terraform Module Tests workflow. This records local
+coverage, not effective AWS authorization or runtime qualification.
 
 The naming cleanup replaces `github_oidc` with `platform_github_iam` and
 `application_deployment_iam` with `application_github_iam` in module paths/calls.
@@ -1431,12 +1456,13 @@ AWS resource names, policy definitions, inputs and outputs are preserved.
 Per owner instruction, no `moved` blocks were added. The naming change does not
 move resource ownership between states or authorize an AWS deployment.
 
-**Next checkpoint:** scoped application infrastructure deployment grants and
-independently governed workload, broker and launcher permission ceilings.
-Complete boundary attachment/protection and prevent unauthorized broker
-invocation, launcher assumption, direct launches, gate writes and
-deployment-control changes. The initial deployment-role boundaries do not
-complete these controls or the broader protected-writer contract.
+**Next checkpoint:** scoped runtime-role management, `PassRole` and Lambda
+deployment grants with independently governed workload, broker and launcher
+permission ceilings. Complete boundary attachment/protection and the remaining
+application infrastructure grants. Protect broker invocation, launcher assumption,
+direct launches, gate writes and deployment-control changes from other identities.
+The scoped deployment-role permissions do not complete these controls or the
+broader protected-writer contract; broker activation remains disabled.
 Protected artifact publication and the application composition remain subsequent
 integration work; no ordinary image-publishing identity becomes the privileged
 application-state writer.
