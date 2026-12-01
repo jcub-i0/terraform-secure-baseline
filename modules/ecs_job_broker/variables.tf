@@ -13,18 +13,13 @@ variable "approved_cluster_arn" {
   type        = string
 }
 
-variable "permissions_boundary_arn" {
-  description = "Platform-governed IAM permissions boundary for broker and launcher roles"
-  type        = string
-  nullable    = false
-}
-
 variable "jobs" {
   description = "Approved standalone jobs, keyed by job name"
   type = map(object({
-    task_definition_arn = string
-    execution_role_arn  = string
-    task_role_arn       = string
+    task_definition_arn               = string
+    execution_role_arn                = string
+    task_role_arn                     = string
+    launcher_permissions_boundary_arn = optional(string)
   }))
 
   default = {}
@@ -265,4 +260,32 @@ variable "request_producer_role_arns" {
     ])
     error_message = "Request producers must be exact IAM role ARNs in the approved cluster's partition and account; wildcard and session ARNs are not allowed."
   }
+}
+
+variable "permissions_boundary_arn" {
+  description = "Legacy shared boundary fallback. Protected deployments should supply the broker boundary and a launcher boundary for every job."
+  type        = string
+  default     = null
+
+  validation {
+    condition = length(var.jobs) == 0 || (
+      try(length(trimspace(
+        var.broker_permissions_boundary_arn != null ?
+        var.broker_permissions_boundary_arn : var.permissions_boundary_arn
+      )) > 0, false) &&
+      alltrue([
+        for job in values(var.jobs) : try(length(trimspace(
+          job.launcher_permissions_boundary_arn != null ?
+          job.launcher_permissions_boundary_arn : var.permissions_boundary_arn
+        )) > 0, false)
+      ])
+    )
+    error_message = "Configured jobs require nonempty boundaries for the broker and every launcher, supplied explicitly or through the legacy shared fallback."
+  }
+}
+
+variable "broker_permissions_boundary_arn" {
+  description = "Account-owned boundary for the broker execution role. Null uses the legacy shared fallback."
+  type        = string
+  default     = null
 }

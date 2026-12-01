@@ -41,4 +41,6 @@ module "application_github_iam" {
   github                = each.value.github
   backend               = each.value.backend
   broker_infrastructure = each.value.broker_infrastructure
+  runtime_roles         = each.value.runtime_roles
+  broker_lambda         = each.value.broker_lambda
 }

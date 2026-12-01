@@ -119,6 +119,18 @@ variable "application_deployments" {
       lock_object_arn  = string
       cmk_arn          = string
     })
+    runtime_roles = optional(map(object({
+      boundary_policy_json = string
+      managed_policy_arns  = optional(set(string), [])
+    })), {})
+    broker_lambda = optional(object({
+      environment_cmk_arn = string
+      artifact = object({
+        object_arn = string
+        version_id = string
+        cmk_arn    = optional(string)
+      })
+    }))
     broker_infrastructure = optional(object({
       execution_ledger_cmk_arn = string
       broker_log_cmk_arn       = string

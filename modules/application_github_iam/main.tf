@@ -2,19 +2,6 @@ data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
-locals {
-  deployment_environments = {
-    plan  = var.github.plan_environment
-    apply = var.github.apply_environment
-  }
-
-  tags = {
-    Name        = var.name_prefix
-    Environment = var.environment
-    Terraform   = "true"
-  }
-}
-
 resource "aws_iam_role" "deployment" {
   for_each = local.deployment_environments
 
@@ -22,10 +9,13 @@ resource "aws_iam_role" "deployment" {
   path               = "/application-deployment/"
   assume_role_policy = data.aws_iam_policy_document.deployment_trust[each.key].json
 
-  # Account-bootstrap owns both the grant and its matching permission ceiling.
-  # Optional broker infrastructure grants do not authorize runtime execution.
-  permissions_boundary = aws_iam_policy.deployment[each.key].arn
-  tags                 = local.tags
+  # Preserve the existing exact grant. Runtime authority adds a separate
+  # account-owned ceiling; that ceiling is never attached as a permission grant.
+  permissions_boundary = (
+    local.runtime_enabled ?
+    aws_iam_policy.deployment_boundary[each.key].arn : aws_iam_policy.deployment[each.key].arn
+  )
+  tags = local.tags
 }
 
 resource "aws_iam_policy" "deployment" {

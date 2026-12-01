@@ -387,3 +387,49 @@ run "ecs_task_composition_without_cycle" {
     error_message = "Launcher policies must retain exact ECS launch actions and authorization conditions."
   }
 }
+
+run "legacy_workload_boundaries_remain_optional" {
+  command = plan
+  assert {
+    condition = (
+      aws_iam_role.ecs_task_execution_roles["api"].permissions_boundary == null &&
+      aws_iam_role.ecs_task_roles["api"].permissions_boundary == null
+    )
+    error_message = "Omitted boundary inputs must preserve legacy role configuration."
+  }
+}
+
+run "independent_workload_boundaries" {
+  command = plan
+  variables {
+    workloads = {
+      api = merge(var.workloads.api, {
+        execution_permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/api-execution"
+        task_permissions_boundary_arn      = "arn:aws:iam::123456789012:policy/runtime/api-task"
+      })
+      worker = merge(var.workloads.api, {
+        execution_permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/worker-execution"
+        task_permissions_boundary_arn      = "arn:aws:iam::123456789012:policy/runtime/worker-task"
+      })
+    }
+  }
+  assert {
+    condition = alltrue([
+      for name in ["api", "worker"] : (
+        aws_iam_role.ecs_task_execution_roles[name].permissions_boundary == "arn:aws:iam::123456789012:policy/runtime/${name}-execution" &&
+        aws_iam_role.ecs_task_roles[name].permissions_boundary == "arn:aws:iam::123456789012:policy/runtime/${name}-task"
+      )
+    ])
+    error_message = "Each workload's task and execution roles must receive their own configured ceiling."
+  }
+}
+
+run "reject_blank_workload_boundary" {
+  command = plan
+  variables {
+    workloads = {
+      api = merge(var.workloads.api, { task_permissions_boundary_arn = "" })
+    }
+  }
+  expect_failures = [var.workloads]
+}

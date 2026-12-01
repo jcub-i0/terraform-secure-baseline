@@ -1,0 +1,255 @@
+# Render IAM policy documents with the real provider's local implementation.
+# All runs are plan-only; AWS identity/region inputs are supplied below.
+provider "aws" {
+  region                      = "us-east-1"
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
+override_data {
+  target = data.aws_caller_identity.current
+  values = { account_id = "123456789012" }
+}
+override_data {
+  target = data.aws_partition.current
+  values = { partition = "aws", dns_suffix = "amazonaws.com" }
+}
+override_data {
+  target = data.aws_region.current
+  values = { region = "us-east-1" }
+}
+
+variables {
+  name_prefix       = "unit-dev-demo"
+  environment       = "dev"
+  oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+  github = {
+    repository        = "example/platform"
+    plan_environment  = "demo-dev-plan"
+    apply_environment = "demo-dev-apply"
+  }
+  backend = {
+    bucket_arn       = "arn:aws:s3:::unit-dev-demo-state"
+    state_object_arn = "arn:aws:s3:::unit-dev-demo-state/application.tfstate"
+    lock_object_arn  = "arn:aws:s3:::unit-dev-demo-state/application.tfstate.tflock"
+    cmk_arn          = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+  }
+  broker_infrastructure = {
+    execution_ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+    broker_log_cmk_arn       = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
+  }
+  # Deliberately deny-all test ceilings: these fixtures test authority wiring,
+  # not an application's approved runtime permissions.
+  runtime_roles = {
+    for suffix in ["job-broker-execution", "archive-launcher", "archive-ecs-execution", "archive-ecs-task", "archive-scheduler-execution"] : "unit-dev-demo-${suffix}" => {
+      boundary_policy_json = jsonencode({
+        Version   = "2012-10-17"
+        Statement = [{ Effect = "Deny", Action = "*", Resource = "*" }]
+      })
+      managed_policy_arns = suffix == "archive-ecs-task" ? ["arn:aws:iam::123456789012:policy/application/archive-data"] : []
+    }
+  }
+  broker_lambda = {
+    environment_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/44444444-4444-4444-4444-444444444444"
+    artifact = {
+      object_arn = "arn:aws:s3:::unit-protected-artifacts/broker/release.zip"
+      version_id = "approved-version-1"
+      cmk_arn    = "arn:aws:kms:us-east-1:123456789012:key/55555555-5555-5555-5555-555555555555"
+    }
+  }
+
+}
+
+override_resource {
+  target          = aws_iam_policy.deployment["plan"]
+  override_during = plan
+  values = {
+    arn = "arn:aws:iam::123456789012:policy/application-deployment/unit-dev-demo-plan"
+  }
+}
+override_resource {
+  target          = aws_iam_policy.deployment["apply"]
+  override_during = plan
+  values = {
+    arn = "arn:aws:iam::123456789012:policy/application-deployment/unit-dev-demo-apply"
+  }
+}
+
+
+run "runtime_boundaries_and_exact_role_authority" {
+  command = plan
+
+  assert {
+    condition = (
+      toset(keys(aws_iam_policy.runtime_boundary)) == toset(keys(var.runtime_roles)) &&
+      alltrue([for name, policy in aws_iam_policy.runtime_boundary : (
+        policy.path == "/application-runtime/" && policy.name == "${name}-boundary" &&
+        jsondecode(policy.policy).Statement[0].Effect == "Deny"
+      )])
+    )
+    error_message = "Every approved runtime role needs its own independently owned ceiling policy."
+  }
+
+  assert {
+    condition = (
+      { for s in flatten([for doc in values(data.aws_iam_policy_document.runtime_role_management) : jsondecode(doc.json).Statement]) : s.Resource => s.Condition.ArnEquals["iam:PermissionsBoundary"] if contains(flatten([s.Action]), "iam:CreateRole") } == {
+        for name in keys(var.runtime_roles) :
+        "arn:aws:iam::123456789012:role/${name}" => "arn:aws:iam::123456789012:policy/application-runtime/${name}-boundary"
+      } &&
+      alltrue([for s in flatten([for doc in values(data.aws_iam_policy_document.runtime_role_management) : jsondecode(doc.json).Statement]) : (
+        s.Condition.ArnEquals["iam:PermissionsBoundary"] == "arn:aws:iam::123456789012:policy/application-runtime/${split("/", s.Resource)[1]}-boundary"
+      ) if s.Effect == "Allow" && (contains(flatten([s.Action]), "iam:PutRolePolicy") || contains(flatten([s.Action]), "iam:UpdateAssumeRolePolicy"))]) &&
+      alltrue([for s in jsondecode(data.aws_iam_policy_document.runtime_iam["plan"].json).Statement : alltrue([for action in flatten([s.Action]) : startswith(action, "iam:Get") || startswith(action, "iam:List")]) if s.Effect == "Allow"])
+    )
+    error_message = "Apply must pair exact roles with their own boundaries; Plan must remain read-only."
+  }
+
+  assert {
+    condition = (
+      { for s in jsondecode(data.aws_iam_policy_document.runtime_iam["apply"].json).Statement : s.Condition.StringEquals["iam:PassedToService"] => toset(flatten([s.Resource])) if s.Action == "iam:PassRole" } == {
+        "lambda.amazonaws.com" = toset(["arn:aws:iam::123456789012:role/unit-dev-demo-job-broker-execution"])
+        "ecs-tasks.amazonaws.com" = toset([
+          "arn:aws:iam::123456789012:role/unit-dev-demo-archive-ecs-execution", "arn:aws:iam::123456789012:role/unit-dev-demo-archive-ecs-task",
+        ])
+        "scheduler.amazonaws.com" = toset(["arn:aws:iam::123456789012:role/unit-dev-demo-archive-scheduler-execution"])
+      } &&
+      alltrue([for s in flatten([for doc in values(data.aws_iam_policy_document.runtime_role_management) : jsondecode(doc.json).Statement]) : (
+        s.Resource == "arn:aws:iam::123456789012:role/unit-dev-demo-archive-ecs-task" &&
+        s.Condition.ArnEquals["iam:PolicyARN"] == "arn:aws:iam::123456789012:policy/application/archive-data"
+      ) if contains(flatten([s.Action]), "iam:AttachRolePolicy")])
+    )
+    error_message = "PassRole must select the correct service, exclude launchers, and managed-policy attachments must stay approved and role-specific."
+  }
+}
+
+run "scoped_lambda_artifact_and_encryption" {
+  command = plan
+
+  assert {
+    condition = alltrue([for mode in ["plan", "apply"] : (
+      { for s in jsondecode(data.aws_iam_policy_document.broker_lambda[mode].json).Statement : s.Sid => s }["BrokerFunctionConfiguration"].Resource == "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-demo-job-broker" &&
+      { for s in jsondecode(data.aws_iam_policy_document.broker_lambda[mode].json).Statement : s.Sid => s }["BrokerMappingConfiguration"].Condition.ArnEquals["lambda:FunctionArn"] == "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-demo-job-broker" &&
+      { for s in jsondecode(data.aws_iam_policy_document.broker_lambda[mode].json).Statement : s.Sid => s }["ReadApprovedArtifactVersion"].Condition.StringEquals["s3:VersionId"] == "approved-version-1" &&
+      { for s in jsondecode(data.aws_iam_policy_document.broker_lambda[mode].json).Statement : s.Sid => s }["ReadApprovedArtifactVersion"].Resource == "arn:aws:s3:::unit-protected-artifacts/broker/release.zip" &&
+      !contains(flatten([for s in jsondecode(data.aws_iam_policy_document.broker_lambda[mode].json).Statement : s.Action]), "lambda:AddPermission") &&
+      !contains(flatten([for s in jsondecode(data.aws_iam_policy_document.broker_lambda[mode].json).Statement : s.Action]), "lambda:InvokeFunction") &&
+      !contains(flatten([for s in jsondecode(data.aws_iam_policy_document.broker_lambda[mode].json).Statement : s.Action]), "s3:PutObject")
+    )])
+    error_message = "Lambda grants must stay on the broker and its mappings, pin the read-only artifact, and omit invocation or resource-policy grants."
+  }
+
+  assert {
+    condition = (
+      { for s in jsondecode(data.aws_iam_policy_document.broker_lambda["apply"].json).Statement : s.Sid => s }["CreateBrokerMappings"].Resource == "*" &&
+      { for s in jsondecode(data.aws_iam_policy_document.broker_lambda["apply"].json).Statement : s.Sid => s }["CreateBrokerMappings"].Condition.ArnEquals["lambda:FunctionArn"] == "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-demo-job-broker" &&
+      { for s in jsondecode(data.aws_iam_policy_document.broker_lambda["apply"].json).Statement : s.Sid => s }["LambdaEnvironmentServiceGrant"].Condition.Bool["kms:GrantIsForAWSResource"] == "true" &&
+      { for s in jsondecode(data.aws_iam_policy_document.broker_lambda["apply"].json).Statement : s.Sid => s }["LambdaEnvironmentServiceGrant"].Condition.StringEquals["kms:ViaService"] == "lambda.us-east-1.amazonaws.com" &&
+      { for s in jsondecode(data.aws_iam_policy_document.broker_lambda["apply"].json).Statement : s.Sid => s }["DecryptApprovedArtifactThroughS3"].Condition.StringEquals["kms:ViaService"] == "s3.us-east-1.amazonaws.com"
+    )
+    error_message = "Mapping creation needs the exact function condition; KMS access must remain service-mediated."
+  }
+}
+
+run "deployment_ceiling_and_grants_remain_separate" {
+  command = plan
+  override_resource {
+    target          = aws_iam_policy.deployment_boundary["apply"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:policy/application-deployment/unit-dev-demo-apply-boundary" }
+  }
+  override_resource {
+    target          = aws_iam_policy.deployment_boundary["plan"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:policy/application-deployment/unit-dev-demo-plan-boundary" }
+  }
+  assert {
+    condition = alltrue([for mode in ["plan", "apply"] : (
+      aws_iam_role.deployment[mode].permissions_boundary == aws_iam_policy.deployment_boundary[mode].arn &&
+      aws_iam_role_policy_attachment.deployment[mode].policy_arn == aws_iam_policy.deployment[mode].arn &&
+      aws_iam_role_policy_attachment.deployment[mode].policy_arn != aws_iam_policy.deployment_boundary[mode].arn &&
+      aws_iam_role_policy_attachment.runtime_iam[mode].role == aws_iam_role.deployment[mode].name &&
+      aws_iam_role_policy_attachment.broker_lambda[mode].role == aws_iam_role.deployment[mode].name &&
+      length(aws_iam_role_policy_attachment.runtime_role_management) == length(aws_iam_policy.runtime_role_management) &&
+      alltrue([for attachment in values(aws_iam_role_policy_attachment.runtime_role_management) : attachment.role == aws_iam_role.deployment["apply"].name]) &&
+      alltrue([for policy in values(aws_iam_policy.runtime_role_management) : length(jsonencode(jsondecode(policy.policy))) <= 6144]) &&
+      alltrue([for policy in [aws_iam_policy.deployment[mode].policy, aws_iam_policy.deployment_boundary[mode].policy, aws_iam_policy.runtime_iam[mode].policy, aws_iam_policy.broker_lambda[mode].policy] : length(jsonencode(jsondecode(policy))) <= 6144]) &&
+      alltrue([for action in ["iam:DeleteRolePermissionsBoundary", "iam:CreatePolicy*", "sts:AssumeRole", "ecs:RunTask", "lambda:Invoke*"] : contains(flatten([for s in jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement : s.Action if s.Effect == "Deny"]), action)])
+    )])
+    error_message = "The ceiling must not become an identity grant; all exact grants/denials must survive within policy limits. Ceiling sizes: ${length(aws_iam_policy.deployment_boundary["plan"].policy)}/${length(aws_iam_policy.deployment_boundary["apply"].policy)}."
+  }
+}
+
+run "reject_foreign_role_namespace" {
+  command = plan
+  variables {
+    broker_lambda = null
+    runtime_roles = { "other-app-archive-ecs-task" = var.runtime_roles["unit-dev-demo-archive-ecs-task"] }
+  }
+  expect_failures = [var.runtime_roles]
+}
+
+run "multiple_jobs_with_longer_names_fit_policy_limits" {
+  command = plan
+  variables {
+    name_prefix = "unit-platform-dev-customer"
+    runtime_roles = {
+      for suffix in [
+        "job-broker-execution", "archive-launcher", "archive-ecs-execution", "archive-ecs-task", "archive-scheduler-execution",
+        "report-launcher", "report-ecs-execution", "report-ecs-task", "report-scheduler-execution",
+      ] : "unit-platform-dev-customer-${suffix}" => var.runtime_roles["unit-dev-demo-archive-ecs-task"]
+    }
+  }
+  assert {
+    condition = (
+      length(aws_iam_policy.runtime_boundary) == 9 && length(aws_iam_policy.runtime_role_management) == 3 &&
+      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
+    )
+    error_message = "Multiple independently bounded jobs must retain exact grants while fitting managed-policy size limits. Apply ceiling: ${length(aws_iam_policy.deployment_boundary["apply"].policy)}."
+  }
+}
+
+run "reject_wildcard_role_namespace" {
+  command = plan
+  variables {
+    broker_lambda = null
+    runtime_roles = { "unit-dev-demo-*-ecs-task" = var.runtime_roles["unit-dev-demo-archive-ecs-task"] }
+  }
+  expect_failures = [var.runtime_roles]
+}
+
+run "reject_unapproved_managed_policy_scope" {
+  command = plan
+  variables {
+    runtime_roles = merge(var.runtime_roles, {
+      "unit-dev-demo-archive-ecs-task" = merge(var.runtime_roles["unit-dev-demo-archive-ecs-task"], { managed_policy_arns = ["arn:aws:iam::123456789012:policy/*"] })
+    })
+  }
+  expect_failures = [var.runtime_roles]
+}
+
+run "reject_lambda_without_broker_identity" {
+  command = plan
+  variables {
+    runtime_roles = { "unit-dev-demo-archive-ecs-task" = var.runtime_roles["unit-dev-demo-archive-ecs-task"] }
+  }
+  expect_failures = [var.broker_lambda]
+}
+
+run "reject_unversioned_artifact" {
+  command = plan
+  variables {
+    broker_lambda = merge(var.broker_lambda, { artifact = merge(var.broker_lambda.artifact, { version_id = "null" }) })
+  }
+  expect_failures = [var.broker_lambda]
+}
+
+run "reject_backend_key_for_lambda" {
+  command = plan
+  variables {
+    broker_lambda = merge(var.broker_lambda, { environment_cmk_arn = var.backend.cmk_arn })
+  }
+  expect_failures = [var.broker_lambda]
+}

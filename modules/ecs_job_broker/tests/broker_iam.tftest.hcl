@@ -41,7 +41,8 @@ run "empty_jobs" {
   command = plan
 
   variables {
-    jobs = {}
+    permissions_boundary_arn = null
+    jobs                     = {}
   }
 
   assert {
@@ -448,4 +449,82 @@ run "reject_ledger_as_gate" {
     }
   }
   expect_failures = [var.admission_gate]
+}
+
+run "independent_broker_and_launcher_boundaries" {
+  command = plan
+  variables {
+    permissions_boundary_arn        = null
+    broker_permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/broker"
+    jobs = {
+      for name, job in var.jobs : name => merge(job, {
+        launcher_permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/${name}-launcher"
+      })
+    }
+  }
+  assert {
+    condition = (
+      aws_iam_role.broker_execution[0].permissions_boundary == "arn:aws:iam::123456789012:policy/runtime/broker" &&
+      alltrue([
+        for name in ["archive", "report"] :
+        aws_iam_role.launcher[name].permissions_boundary == "arn:aws:iam::123456789012:policy/runtime/${name}-launcher"
+      ])
+    )
+    error_message = "Broker and per-job launchers must use their distinct configured ceilings without a shared fallback."
+  }
+}
+
+run "explicit_boundaries_override_legacy_fallback" {
+  command = plan
+  variables {
+    broker_permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/broker"
+    jobs = merge(var.jobs, {
+      archive = merge(var.jobs.archive, {
+        launcher_permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/archive-launcher"
+      })
+    })
+  }
+  assert {
+    condition = (
+      aws_iam_role.broker_execution[0].permissions_boundary == "arn:aws:iam::123456789012:policy/runtime/broker" &&
+      aws_iam_role.launcher["archive"].permissions_boundary == "arn:aws:iam::123456789012:policy/runtime/archive-launcher" &&
+      aws_iam_role.launcher["report"].permissions_boundary == var.permissions_boundary_arn
+    )
+    error_message = "Explicit boundaries must take precedence while legacy callers retain their configured fallback."
+  }
+}
+
+run "reject_missing_broker_boundary" {
+  command = plan
+  variables {
+    permissions_boundary_arn = null
+    jobs = {
+      for name, job in var.jobs : name => merge(job, {
+        launcher_permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/${name}-launcher"
+      })
+    }
+  }
+  expect_failures = [var.permissions_boundary_arn]
+}
+
+run "reject_missing_launcher_boundary" {
+  command = plan
+  variables {
+    permissions_boundary_arn        = null
+    broker_permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/broker"
+    jobs = merge(var.jobs, {
+      archive = merge(var.jobs.archive, {
+        launcher_permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/archive-launcher"
+      })
+    })
+  }
+  expect_failures = [var.permissions_boundary_arn]
+}
+
+run "reject_blank_explicit_broker_boundary" {
+  command = plan
+  variables {
+    broker_permissions_boundary_arn = ""
+  }
+  expect_failures = [var.permissions_boundary_arn]
 }

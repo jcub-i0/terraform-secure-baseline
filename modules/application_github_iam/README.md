@@ -5,10 +5,11 @@ application/environment. Account-bootstrap owns these identities and their
 permission boundaries; they are separate from the application workload state.
 The module reuses the account's existing GitHub OIDC provider.
 
-**Current scope:** dedicated backend access, with optional deployment permissions
-for the broker's queues, execution ledger and log group. Runtime-role management,
-Lambda deployment and the remaining application deployment controls are still
-pending. These roles do not yet provide a complete application deployment workflow.
+**Current scope:** dedicated backend access, with optional broker infrastructure,
+runtime-role management and broker Lambda deployment permissions. Account-bootstrap
+also owns the approved runtime-role boundaries. Protected artifact publication,
+application composition and the remaining deployment/invocation controls are still
+pending; these roles do not yet provide a complete application deployment workflow.
 
 ## Permissions
 
@@ -23,8 +24,10 @@ pending. These roles do not yet provide a complete application deployment workfl
 Neither role receives state-object deletion or backend administration grants.
 Backend CMK encryption/decryption is restricted to the selected account, regional S3
 service and bucket ARN encryption context, matching the backend's S3 Bucket Keys.
-Each role's managed policy is both attached as its grant and used as its
-permissions boundary. Both remain under account-bootstrap control.
+Without runtime-role authority, each role's managed policy is both its grant and
+permissions boundary. When `runtime_roles` is nonempty, a separate deployment
+boundary limits the combined grants; it is never attached as a permission grant.
+All of these policies remain under account-bootstrap control.
 
 When `broker_infrastructure` is configured, the combined policy also permits:
 
@@ -38,9 +41,9 @@ When `broker_infrastructure` is configured, the combined policy also permits:
 | Use the ledger CMK through DynamoDB and create service-mediated grants | Not granted | Granted |
 
 Resource ARNs follow `ecs_job_broker` naming; both modules must use the same
-`name_prefix`. Only log-group metadata discovery uses an Allow with
-`Resource = "*"`, restricted to the configured Region. Ledger cryptographic
-operations require its table/account encryption context; grant creation requires
+`name_prefix`. Within this infrastructure policy, only log-group metadata discovery
+uses an Allow with `Resource = "*"`, restricted to the configured Region. Ledger
+cryptographic operations require its table/account encryption context; grant creation requires
 DynamoDB acting for an AWS resource. Key policies must separately permit the
 required service access; this module does not create keys or manage key policies.
 
@@ -49,6 +52,22 @@ launches and ECS Exec, Lambda invocation, role assumption, SQS message operation
 and DynamoDB item access, including transactional and PartiQL paths. Queue-policy
 changes and infrastructure deletion remain privileged Apply operations; these
 denials do not replace protected deployment and lifecycle sequencing.
+
+When `runtime_roles` is nonempty, Plan can read the approved roles and policies.
+Apply can manage those exact roles, including trust and inline policies. Role
+creation and trust/inline-policy changes require the role's paired account-owned
+boundary; managed-policy attachments are limited to its approved list. Apply may
+pass the broker role to Lambda, workload roles to ECS tasks, and Scheduler roles
+to Scheduler; launcher roles receive no deployment `PassRole` grant. Boundary
+removal and managed-policy administration are explicitly denied.
+
+The optional `broker_lambda` scope adds configuration reads for Plan and deployment
+permissions for Apply on the named broker function and its event-source mappings.
+Mapping creation uses `Resource = "*"` with an exact function condition; mapping
+tag reads cover mapping ARNs in the account and Region. Both roles may read one
+approved S3 artifact version. KMS use is restricted to the approved keys and
+Lambda/S3 service paths. This scope grants no artifact publishing, Lambda
+invocation or Lambda resource-policy administration.
 
 ## Account Configuration
 
@@ -95,10 +114,24 @@ same account and Region, distinct from the backend CMK. The account roots derive
 prefix for the broker resources. Omitting `broker_infrastructure` leaves it
 `null` and preserves backend-only access.
 
+For runtime authority, supply `runtime_roles` keyed by each exact module-generated
+role name, with independently approved `boundary_policy_json` and an optional
+`managed_policy_arns` allowlist. Define those ceilings in protected account-bootstrap
+configuration using `aws_iam_policy_document`; they must not come from application
+state or ordinary application CI. Runtime authority requires `broker_infrastructure`.
+Pass the returned boundary ARNs into the workload, broker, launcher and Scheduler
+modules' boundary inputs when composing the application.
+
+`broker_lambda` additionally requires the broker execution role in `runtime_roles`,
+an environment CMK and an exact artifact object/version outside the state bucket.
+An artifact CMK is optional. These CMKs must be in the same account and Region and
+distinct from the backend key. The artifact-read restriction does not replace
+protected workflow approval of the code actually supplied to Lambda.
+
 ## Module Interface
 
-All inputs except `broker_infrastructure` are required; see
-[variables.tf](variables.tf).
+All inputs except `broker_infrastructure`, `runtime_roles` and `broker_lambda`
+are required; see [variables.tf](variables.tf).
 
 | Input | Purpose |
 | --- | --- |
@@ -108,11 +141,15 @@ All inputs except `broker_infrastructure` are required; see
 | `github` | Exact repository subject segment and distinct Plan/Apply GitHub Environment names |
 | `backend` | Exact dedicated bucket, state object, lock object and regional CMK ARNs |
 | `broker_infrastructure` | Optional approved `execution_ledger_cmk_arn` and `broker_log_cmk_arn`; defaults to `null` |
+| `runtime_roles` | Exact runtime role names mapped to approved `boundary_policy_json` and optional `managed_policy_arns`; defaults to `{}` |
+| `broker_lambda` | Optional `environment_cmk_arn` and `artifact` containing `object_arn`, `version_id` and optional `cmk_arn`; defaults to `null` |
 
 The [outputs](outputs.tf) are `roles`, containing `plan_role_arn` and
-`apply_role_arn`, and `permissions_boundary_arns`, keyed by `plan` and `apply`.
+`apply_role_arn`; `permissions_boundary_arns`, keyed by `plan` and `apply`; and
+`runtime_permissions_boundary_arns`, keyed by exact runtime role name.
 Account roots expose the role ARNs through `application_deployment_roles`, keyed
-by application.
+by application, and runtime ceilings through
+`application_runtime_permissions_boundary_arns`, keyed by application and role name.
 
 ## Trust and Deployment Protection
 
@@ -126,16 +163,20 @@ templates are outside this interface.
 The platform must separately protect the GitHub repository, environments,
 deployment branches, approvals and executed code/artifacts. This AWS module does
 not configure those protections. The scoped denials above protect the deployment
-roles when broker permissions are enabled. Independently governed runtime-role
-boundaries and controls protecting the broker from other identities remain
-pending. Broker activation remains disabled pending qualification.
+roles when broker permissions are enabled. Runtime ceilings must be reviewed for
+each application; controls protecting the broker, launchers and admission gates
+from other identities still require integration and qualification. Broker activation
+remains disabled pending qualification; deployment permissions alone do not enforce
+the disabled state.
 
 ## Tests
 
-Coverage comprises **19 offline Terraform tests**: 13
-[module tests](tests/deployment.tftest.hcl) covering trust, backend and scoped
-broker grants, explicit denials, KMS restrictions, policy size and rejected
-inputs, plus two wiring tests in each account root. Module tests render policy
+Coverage comprises **32 offline Terraform tests**: 23 module cases across
+[deployment](tests/deployment.tftest.hcl) and
+[runtime authority](tests/runtime_authority.tftest.hcl), plus three wiring tests
+in each account root. They cover trust, backend/broker scope, exact role/boundary
+pairings, service-scoped `PassRole`, Lambda/artifact/KMS restrictions, separate
+ceilings and grants, policy size and rejected inputs. Module tests render policy
 JSON locally with fixed AWS identity data; account tests use mocked AWS. All runs
-are plan-only and are included in the Terraform Module Tests workflow. They do
-not establish effective authorization in a deployed AWS account.
+are plan-only and included in the Terraform Module Tests workflow. They do not
+establish effective authorization in a deployed AWS account.

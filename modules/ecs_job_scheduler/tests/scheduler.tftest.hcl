@@ -53,6 +53,13 @@ run "empty_schedules" {
 run "independent_disabled_schedules" {
   command = plan
 
+  assert {
+    condition = alltrue([
+      for role in values(aws_iam_role.scheduler_execution) : role.permissions_boundary == null
+    ])
+    error_message = "Omitted Scheduler boundaries must preserve legacy role configuration."
+  }
+
   variables {
     schedules = {
       archive = {
@@ -312,4 +319,45 @@ run "reject_padded_admission_generation" {
   }
 
   expect_failures = [var.admission_generation]
+}
+
+run "independent_scheduler_boundaries" {
+  command = plan
+  variables {
+    schedules = {
+      archive = {
+        job_key                  = "archive"
+        schedule_expression      = "rate(1 day)"
+        permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/archive-scheduler"
+      }
+      report = {
+        job_key                  = "report"
+        schedule_expression      = "rate(1 day)"
+        permissions_boundary_arn = "arn:aws:iam::123456789012:policy/runtime/report-scheduler"
+      }
+    }
+  }
+  assert {
+    condition = alltrue([
+      for name in ["archive", "report"] : (
+        aws_iam_role.scheduler_execution[name].permissions_boundary == "arn:aws:iam::123456789012:policy/runtime/${name}-scheduler" &&
+        aws_scheduler_schedule.jobs[name].state == "DISABLED"
+      )
+    ])
+    error_message = "Each Scheduler identity must receive its configured ceiling without activating its schedule."
+  }
+}
+
+run "reject_blank_scheduler_boundary" {
+  command = plan
+  variables {
+    schedules = {
+      archive = {
+        job_key                  = "archive"
+        schedule_expression      = "rate(1 day)"
+        permissions_boundary_arn = ""
+      }
+    }
+  }
+  expect_failures = [var.schedules]
 }
