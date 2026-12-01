@@ -31,7 +31,7 @@ module "github_oidc" {
   secrets_manager_cmk_arn = var.secrets_manager_cmk_arn
 }
 
-module "application_deployment" {
+module "application_deployment_iam" {
   source   = "../../../modules/application_deployment_iam"
   for_each = var.enable_github_oidc ? var.application_deployments : {}
 

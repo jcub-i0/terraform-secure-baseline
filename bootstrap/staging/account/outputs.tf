@@ -16,7 +16,7 @@ output "image_publisher_role_github_arn" {
 output "application_deployment_roles" {
   description = "Protected application deployment role ARNs, keyed by application."
   value = {
-    for application, deployment in module.application_deployment :
+    for application, deployment in module.application_deployment_iam :
     application => deployment.roles
   }
 }
