@@ -35,7 +35,7 @@ variable "github" {
       length(trimspace(var.github.apply_environment)) > 0 &&
       length(regexall("[*?]", var.github.plan_environment)) == 0 &&
       length(regexall("[*?]", var.github.apply_environment)) == 0 &&
-      lower(var.github.plan_environment) != lower(var.github.apply_environment)
+      lower(replace(var.github.plan_environment, ":", "%3A")) != lower(replace(var.github.apply_environment, ":", "%3A"))
     )
     error_message = "Trust requires one exact repository and distinct, nonempty Plan/Apply Environments; wildcards are not allowed."
   }
