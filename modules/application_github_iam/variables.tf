@@ -83,3 +83,68 @@ variable "broker_infrastructure" {
     error_message = "Broker infrastructure requires a literal resource-name prefix and exact regional ledger/log CMKs in this account, distinct from the backend CMK."
   }
 }
+
+variable "runtime_roles" {
+  description = "Account-approved runtime roles keyed by exact module-generated role name. Ceiling JSON is protected bootstrap configuration, not application-supplied policy. Empty preserves existing deployment permissions."
+  type = map(object({
+    boundary_policy_json = string
+    managed_policy_arns  = optional(set(string), [])
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = length(var.runtime_roles) == 0 ? true : (
+      var.broker_infrastructure != null &&
+      can(regex("^[A-Za-z0-9_-]+$", var.name_prefix)) &&
+      alltrue([
+        for name in keys(var.runtime_roles) : (
+          name == "${var.name_prefix}-job-broker-execution" ||
+          can(regex("^${var.name_prefix}-[A-Za-z0-9_-]+-(ecs-execution|ecs-task|launcher|scheduler-execution)$", name))
+        )
+      ])
+    )
+    error_message = "Runtime authority requires broker infrastructure scope and exact role names from this application's workload, broker, launcher or Scheduler modules."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for role in values(var.runtime_roles) : [
+        for arn in role.managed_policy_arns :
+        can(regex("^arn:${data.aws_partition.current.partition}:iam::(${data.aws_caller_identity.current.account_id}|aws):policy/[A-Za-z0-9+=,.@_/-]+$", arn))
+      ]
+    ]))
+    error_message = "Managed-policy attachments require exact approved AWS-managed or same-account policy ARNs without wildcards."
+  }
+}
+
+variable "broker_lambda" {
+  description = "Optional protected broker Lambda deployment scope. The artifact is read-only and pinned to an approved S3 object version; publishing remains separate."
+  type = object({
+    environment_cmk_arn = string
+    artifact = object({
+      object_arn = string
+      version_id = string
+      cmk_arn    = optional(string)
+    })
+  })
+  default = null
+
+  validation {
+    condition = var.broker_lambda == null ? true : (
+      var.broker_infrastructure != null &&
+      contains(keys(var.runtime_roles), "${var.name_prefix}-job-broker-execution") &&
+      can(regex("^arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/[A-Za-z0-9-]+$", var.broker_lambda.environment_cmk_arn)) &&
+      var.broker_lambda.environment_cmk_arn != var.backend.cmk_arn &&
+      can(regex("^arn:${data.aws_partition.current.partition}:s3:::[^/:*?]+/[^*?]+$", var.broker_lambda.artifact.object_arn)) &&
+      !startswith(var.broker_lambda.artifact.object_arn, "${var.backend.bucket_arn}/") &&
+      length(trimspace(var.broker_lambda.artifact.version_id)) > 0 &&
+      var.broker_lambda.artifact.version_id != "null" &&
+      (var.broker_lambda.artifact.cmk_arn == null ? true : (
+        can(regex("^arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/[A-Za-z0-9-]+$", var.broker_lambda.artifact.cmk_arn)) &&
+        var.broker_lambda.artifact.cmk_arn != var.backend.cmk_arn
+      ))
+    )
+    error_message = "Lambda scope requires the approved broker role, exact regional CMKs distinct from the backend key, and a version-pinned artifact outside the state bucket."
+  }
+}
