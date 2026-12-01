@@ -8,7 +8,7 @@ data "aws_iam_policy_document" "runtime_iam" {
       "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies",
       "iam:ListAttachedRolePolicies", "iam:ListRoleTags",
       ], each.key == "apply" ? [
-      "iam:TagRole", "iam:UntagRole",
+      "iam:TagRole", "iam:UntagRole", "iam:ListInstanceProfilesForRole",
     ] : [])
     resources = values(local.runtime_role_arns)
   }
