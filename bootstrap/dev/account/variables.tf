@@ -104,3 +104,27 @@ variable "secrets_manager_cmk_arn" {
   type        = string
   default     = null
 }
+
+variable "application_deployments" {
+  description = "Protected platform-owned application Plan/Apply identities, keyed by application."
+  type = map(object({
+    github = object({
+      repository        = string
+      plan_environment  = string
+      apply_environment = string
+    })
+    backend = object({
+      bucket_arn       = string
+      state_object_arn = string
+      lock_object_arn  = string
+      cmk_arn          = string
+    })
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length(var.application_deployments) == 0 || var.enable_github_oidc
+    error_message = "Application deployment identities require the account's GitHub OIDC provider."
+  }
+}
