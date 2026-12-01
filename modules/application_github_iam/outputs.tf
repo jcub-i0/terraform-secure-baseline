@@ -7,6 +7,6 @@ output "roles" {
 }
 
 output "permissions_boundary_arns" {
-  description = "Account-owned ceiling for the deployment identities, initially limited to backend IO."
+  description = "Account-owned ceilings for backend IO and any configured broker infrastructure grants."
   value       = { for mode, policy in aws_iam_policy.deployment : mode => policy.arn }
 }

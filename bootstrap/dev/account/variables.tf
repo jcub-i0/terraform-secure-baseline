@@ -119,6 +119,10 @@ variable "application_deployments" {
       lock_object_arn  = string
       cmk_arn          = string
     })
+    broker_infrastructure = optional(object({
+      execution_ledger_cmk_arn = string
+      broker_log_cmk_arn       = string
+    }))
   }))
   default  = {}
   nullable = false
