@@ -20,3 +20,11 @@ output "application_deployment_roles" {
     application => deployment.roles
   }
 }
+
+output "application_runtime_permissions_boundary_arns" {
+  description = "Account-owned runtime boundaries, keyed by application and exact runtime role name."
+  value = {
+    for application, deployment in module.application_github_iam :
+    application => deployment.runtime_permissions_boundary_arns
+  }
+}
