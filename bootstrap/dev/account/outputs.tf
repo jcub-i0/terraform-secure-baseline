@@ -12,3 +12,11 @@ output "image_publisher_role_github_arn" {
   description = "ARN of the GitHub OIDC image publisher role"
   value       = try(module.github_oidc[0].image_publisher_role_github_arn, null)
 }
+
+output "application_deployment_roles" {
+  description = "Protected application deployment role ARNs, keyed by application."
+  value       = {
+    for application, deployment in module.application_deployment :
+    application => deployment.roles
+  }
+}
