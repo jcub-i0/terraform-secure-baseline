@@ -1,8 +1,3 @@
-locals {
-  broker_function_arn = "arn:${data.aws_partition.current.partition}:lambda:${local.regional_account}:function:${var.name_prefix}-job-broker"
-  broker_mapping_arn  = "arn:${data.aws_partition.current.partition}:lambda:${local.regional_account}:event-source-mapping:*"
-}
-
 data "aws_iam_policy_document" "broker_lambda" {
   for_each = var.broker_lambda == null ? {} : local.deployment_environments
 

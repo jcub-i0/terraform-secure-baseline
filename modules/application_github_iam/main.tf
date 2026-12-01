@@ -2,19 +2,6 @@ data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
-locals {
-  deployment_environments = {
-    plan  = var.github.plan_environment
-    apply = var.github.apply_environment
-  }
-
-  tags = {
-    Name        = var.name_prefix
-    Environment = var.environment
-    Terraform   = "true"
-  }
-}
-
 resource "aws_iam_role" "deployment" {
   for_each = local.deployment_environments
 

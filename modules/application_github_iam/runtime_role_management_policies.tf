@@ -58,12 +58,6 @@ resource "aws_iam_role_policy_attachment" "runtime_iam" {
   policy_arn = each.value.arn
 }
 
-# Keep exact role/boundary conditions in bounded groups instead of widening IAM
-# resources when a single managed policy would exceed AWS's size limit.
-locals {
-  runtime_role_groups = { for index, names in chunklist(sort(keys(var.runtime_roles)), 4) : tostring(index) => names }
-}
-
 data "aws_iam_policy_document" "runtime_role_management" {
   for_each = var.runtime_roles
 

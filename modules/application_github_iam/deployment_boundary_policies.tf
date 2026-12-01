@@ -166,13 +166,6 @@ data "aws_iam_policy_document" "deployment_boundary" {
   }
 }
 
-locals {
-  application_key_arns = var.broker_infrastructure == null ? [] : distinct(compact(concat(
-    [var.broker_infrastructure.execution_ledger_cmk_arn, var.broker_infrastructure.broker_log_cmk_arn],
-    var.broker_lambda == null ? [] : [var.broker_lambda.environment_cmk_arn, var.broker_lambda.artifact.cmk_arn],
-  )))
-}
-
 resource "aws_iam_policy" "deployment_boundary" {
   for_each = local.runtime_enabled ? local.deployment_environments : {}
 

@@ -1,21 +1,3 @@
-# Derive exact ARNs from ecs_job_broker's naming convention so account-bootstrap
-# can define permissions before the broker resources exist. Both modules must use
-# the same name_prefix; keep these resource names aligned with the broker module.
-locals {
-  regional_account = "${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}"
-  broker_queue_arns = [
-    for suffix in [
-      "job-broker-requests",
-      "job-broker-processing-dlq",
-      "job-broker-completion",
-      "job-completion-processing-dlq",
-      "job-completion-delivery-dlq",
-    ] : "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-${suffix}"
-  ]
-  broker_ledger_arn    = "arn:${data.aws_partition.current.partition}:dynamodb:${local.regional_account}:table/${var.name_prefix}-job-execution-ledger"
-  broker_log_group_arn = "arn:${data.aws_partition.current.partition}:logs:${local.regional_account}:log-group:/aws/lambda/${var.name_prefix}-job-broker"
-}
-
 data "aws_iam_policy_document" "broker_infrastructure" {
   for_each = var.broker_infrastructure == null ? {} : local.deployment_environments
 

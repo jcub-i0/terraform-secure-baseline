@@ -15,23 +15,3 @@ resource "aws_iam_policy" "runtime_boundary" {
   policy = data.aws_iam_policy_document.runtime_boundary[each.key].json
   tags   = local.tags
 }
-
-locals {
-  runtime_enabled = length(var.runtime_roles) > 0
-  runtime_role_arns = {
-    for name in keys(var.runtime_roles) :
-    name => "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${name}"
-  }
-  # Derive these exact ARNs so bootstrap does not need application-state outputs.
-  runtime_boundary_arns = {
-    for name in keys(var.runtime_roles) :
-    name => "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${name}-boundary"
-  }
-  runtime_pass_services = {
-    for name in keys(var.runtime_roles) : name => (
-      name == "${var.name_prefix}-job-broker-execution" ? "lambda.amazonaws.com" :
-      endswith(name, "-scheduler-execution") ? "scheduler.amazonaws.com" :
-      endswith(name, "-ecs-execution") || endswith(name, "-ecs-task") ? "ecs-tasks.amazonaws.com" : null
-    )
-  }
-}
