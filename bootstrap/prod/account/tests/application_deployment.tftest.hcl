@@ -15,7 +15,7 @@ variables {
 run "application_roles_absent_by_default" {
   command = plan
   assert {
-    condition     = length(module.application_github_iam) == 0 && length(output.application_deployment_roles) == 0
+    condition     = length(module.application_github_iam) == 0 && length(output.application_deployment_roles) == 0 && length(output.application_runtime_permissions_boundary_arns) == 0
     error_message = "Existing account roots must not create application identities by default."
   }
 }
@@ -64,5 +64,64 @@ run "configured_application_reuses_account_provider" {
       output.application_deployment_roles["demo"].apply_role_arn == "arn:aws:iam::123456789012:role/application-deployment/unit-prod-demo-apply"
     )
     error_message = "The configured application must reuse the existing provider and publish both protected role identities."
+  }
+}
+
+run "account_owned_runtime_boundary_output" {
+  command = plan
+  variables {
+    enable_github_oidc  = true
+    owner_github        = "example"
+    repo_github         = "foundation"
+    tf_state_bucket_arn = "arn:aws:s3:::unit-foundation-state"
+    application_deployments = {
+      demo = {
+        github = {
+          repository        = "example/platform"
+          plan_environment  = "demo-prod-plan"
+          apply_environment = "demo-prod-apply"
+        }
+        backend = {
+          bucket_arn       = "arn:aws:s3:::unit-prod-demo-state"
+          state_object_arn = "arn:aws:s3:::unit-prod-demo-state/application.tfstate"
+          lock_object_arn  = "arn:aws:s3:::unit-prod-demo-state/application.tfstate.tflock"
+          cmk_arn          = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+        }
+        broker_infrastructure = {
+          execution_ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+          broker_log_cmk_arn       = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
+        }
+        runtime_roles = {
+          "unit-prod-demo-job-broker-execution" = {
+            boundary_policy_json = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Deny", Action = "*", Resource = "*" }] })
+          }
+        }
+        broker_lambda = {
+          environment_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/44444444-4444-4444-4444-444444444444"
+          artifact = {
+            object_arn = "arn:aws:s3:::unit-protected-artifacts/broker/release.zip"
+            version_id = "approved-version-1"
+          }
+        }
+      }
+    }
+  }
+  override_resource {
+    target          = module.platform_github_iam[0].aws_iam_openid_connect_provider.github
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+  }
+  override_resource {
+    target          = module.application_github_iam["demo"].aws_iam_policy.runtime_boundary["unit-prod-demo-job-broker-execution"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:policy/application-runtime/unit-prod-demo-job-broker-execution-boundary" }
+  }
+  assert {
+    condition = output.application_runtime_permissions_boundary_arns == {
+      demo = {
+        "unit-prod-demo-job-broker-execution" = "arn:aws:iam::123456789012:policy/application-runtime/unit-prod-demo-job-broker-execution-boundary"
+      }
+    }
+    error_message = "Account roots must forward the runtime authority inputs and publish the independent boundary ARN under the application and exact role name."
   }
 }
