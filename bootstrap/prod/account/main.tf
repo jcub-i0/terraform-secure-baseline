@@ -30,3 +30,14 @@ module "github_oidc" {
   lambda_cmk_arn          = var.lambda_cmk_arn
   secrets_manager_cmk_arn = var.secrets_manager_cmk_arn
 }
+
+module "application_deployment" {
+  source   = "../../../modules/application_deployment_iam"
+  for_each = var.enable_github_oidc ? var.application_deployments : {}
+
+  name_prefix       = "${local.name_prefix}-${each.key}"
+  environment       = var.environment
+  oidc_provider_arn = try(module.github_oidc[0].oidc_provider_arn, null)
+  github            = each.value.github
+  backend           = each.value.backend
+}
