@@ -1,0 +1,68 @@
+mock_provider "aws" {
+  # This test covers wiring; module tests separately verify rendered policies.
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+  mock_data "aws_caller_identity" { defaults = { account_id = "123456789012" } }
+  mock_data "aws_partition" { defaults = { partition = "aws", dns_suffix = "amazonaws.com" } }
+  mock_data "aws_region" { defaults = { region = "us-east-1" } }
+}
+variables {
+  cloud_name     = "unit"
+  environment    = "dev"
+  primary_region = "us-east-1"
+}
+run "application_roles_absent_by_default" {
+  command = plan
+  assert {
+    condition     = length(module.application_deployment) == 0 && length(output.application_deployment_roles) == 0
+    error_message = "Existing account roots must not create application identities by default."
+  }
+}
+run "configured_application_reuses_account_provider" {
+  command = plan
+  variables {
+    enable_github_oidc  = true
+    owner_github        = "example"
+    repo_github         = "foundation"
+    tf_state_bucket_arn = "arn:aws:s3:::unit-foundation-state"
+    application_deployments = {
+      demo = {
+        github = {
+          repository        = "example/platform"
+          plan_environment  = "demo-dev-plan"
+          apply_environment = "demo-dev-apply"
+        }
+        backend = {
+          bucket_arn       = "arn:aws:s3:::unit-dev-demo-state"
+          state_object_arn = "arn:aws:s3:::unit-dev-demo-state/application.tfstate"
+          lock_object_arn  = "arn:aws:s3:::unit-dev-demo-state/application.tfstate.tflock"
+          cmk_arn          = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+        }
+      }
+    }
+  }
+  override_resource {
+    target          = module.github_oidc[0].aws_iam_openid_connect_provider.github
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+  }
+  override_resource {
+    target          = module.application_deployment["demo"].aws_iam_role.deployment["plan"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-plan" }
+  }
+  override_resource {
+    target          = module.application_deployment["demo"].aws_iam_role.deployment["apply"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-apply" }
+  }
+  assert {
+    condition = (
+      length(module.github_oidc) == 1 && length(module.application_deployment) == 1 &&
+      output.application_deployment_roles["demo"].plan_role_arn == "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-plan" &&
+      output.application_deployment_roles["demo"].apply_role_arn == "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-apply"
+    )
+    error_message = "The configured application must reuse the existing provider and publish both protected role identities."
+  }
+}
