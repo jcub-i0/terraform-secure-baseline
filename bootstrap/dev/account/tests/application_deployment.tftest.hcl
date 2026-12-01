@@ -15,7 +15,7 @@ variables {
 run "application_roles_absent_by_default" {
   command = plan
   assert {
-    condition     = length(module.application_deployment_iam) == 0 && length(output.application_deployment_roles) == 0
+    condition     = length(module.application_github_iam) == 0 && length(output.application_deployment_roles) == 0
     error_message = "Existing account roots must not create application identities by default."
   }
 }
@@ -43,23 +43,23 @@ run "configured_application_reuses_account_provider" {
     }
   }
   override_resource {
-    target          = module.github_oidc[0].aws_iam_openid_connect_provider.github
+    target          = module.platform_github_iam[0].aws_iam_openid_connect_provider.github
     override_during = plan
     values          = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
   }
   override_resource {
-    target          = module.application_deployment_iam["demo"].aws_iam_role.deployment["plan"]
+    target          = module.application_github_iam["demo"].aws_iam_role.deployment["plan"]
     override_during = plan
     values          = { arn = "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-plan" }
   }
   override_resource {
-    target          = module.application_deployment_iam["demo"].aws_iam_role.deployment["apply"]
+    target          = module.application_github_iam["demo"].aws_iam_role.deployment["apply"]
     override_during = plan
     values          = { arn = "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-apply" }
   }
   assert {
     condition = (
-      length(module.github_oidc) == 1 && length(module.application_deployment_iam) == 1 &&
+      length(module.platform_github_iam) == 1 && length(module.application_github_iam) == 1 &&
       output.application_deployment_roles["demo"].plan_role_arn == "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-plan" &&
       output.application_deployment_roles["demo"].apply_role_arn == "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-apply"
     )

@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-MODULE = Path(__file__).resolve().parents[2] / "modules/github_oidc/main.tf"
+MODULE = Path(__file__).resolve().parents[2] / "modules/platform_github_iam/main.tf"
 START = 'data "aws_iam_policy_document" "github_plan" {'
 END = 'resource "aws_iam_policy" "github_plan" {'
 EXPECTED = {

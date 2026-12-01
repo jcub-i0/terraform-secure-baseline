@@ -12,7 +12,7 @@ This module includes IAM resources for:
 
 ECS task execution and application task roles are not part of this module. Since v1.15.0 they belong to the reusable [ecs_workload_iam](../ecs_workload_iam/README.md) module, which the baseline calls separately and application-owned states can call directly.
 
-This module does **not** manage GitHub OIDC identities or IAM Identity Center personas. GitHub roles belong to the separate account stacks through [github_oidc](../github_oidc/README.md); Identity Center groups, permission sets, and assignments belong to the [control-plane Identity Center root](../../bootstrap/control_plane/identity_center/README.md). Users and group membership are not created by either this module or that root.
+This module does **not** manage GitHub OIDC identities or IAM Identity Center personas. GitHub roles belong to the separate account stacks through [platform_github_iam](../platform_github_iam/README.md); Identity Center groups, permission sets, and assignments belong to the [control-plane Identity Center root](../../bootstrap/control_plane/identity_center/README.md). Users and group membership are not created by either this module or that root.
 
 The caller composes these resources through [baseline/main.tf](../../baseline/main.tf). The roles and policies here are not gated by a deployment profile, backup schedule, or Config enablement flag. A retained service role does not prove its associated service is enabled. This module does not configure permissions boundaries or author application policy documents.
 

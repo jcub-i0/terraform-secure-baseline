@@ -412,7 +412,7 @@ The control-plane `account` stack creates `GitHub OIDC` roles for managing contr
 
 By default, the `account` stack's `enable_github_oidc` variable is set to `false` to preserve simplicity during initial deployments. If you wish to enable `GitHub OIDC`, set `enable_github_oidc` to `true`, along with other variables that `enable_github_oidc` depends on.
 
-For more information regarding the `account` stack and `GitHub OIDC` integration, refer to the `README.md` documents, located at `bootstrap/<env>/account/README.md` and `modules/github_oidc/README.md`.
+For more information regarding the `account` stack and `GitHub OIDC` integration, refer to the `README.md` documents, located at `bootstrap/<env>/account/README.md` and `modules/platform_github_iam/README.md`.
 
 From the repository root:
 
@@ -706,7 +706,7 @@ image_publisher_role_github_arn
 
 The Plan and Apply role ARNs belong in the corresponding GitHub Environments. The Image Publisher role ARN belongs in the matching `*-plan` environment because `Deploy Application` uses that environment only to resolve configuration before its publisher job assumes the branch-trusted role.
 
-For more detail, see `bootstrap/<env>/account/README.md` and `modules/github_oidc/README.md`.
+For more detail, see `bootstrap/<env>/account/README.md` and `modules/platform_github_iam/README.md`.
 
 # Phase 9 - Configure GitHub Environment Variables (Skip if not using `GitHub OIDC`)
 
@@ -1696,7 +1696,7 @@ Keep shared identity and governance available while dependent operations require
 
 - [Baseline defaults](../baseline/locals.tf) and [canonical validation](../baseline/variables.tf)
 - [Workload example inputs](../environments/prod/variables.tf) and [toolchain constraints](../environments/prod/providers.tf)
-- [GitHub OIDC trust](../modules/github_oidc/main.tf)
+- [GitHub OIDC trust](../modules/platform_github_iam/main.tf)
 - [Terraform Apply](../.github/workflows/terraform-apply.yml) and [Terraform Destroy](../.github/workflows/terraform-destroy.yml)
 - [Bootstrap scripts](../scripts/bootstrap/README.md) and [deployment scripts](../scripts/deployment/README.md)
 - [State module](../modules/state/README.md), [storage module](../modules/storage/README.md), and [Backup](../modules/backup/README.md)
