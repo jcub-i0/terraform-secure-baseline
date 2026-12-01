@@ -7,6 +7,11 @@ output "roles" {
 }
 
 output "permissions_boundary_arns" {
-  description = "Account-owned ceilings for backend IO and any configured broker infrastructure grants."
-  value       = { for mode, policy in aws_iam_policy.deployment : mode => policy.arn }
+  description = "Account-owned ceilings for the protected deployment roles."
+  value       = { for mode, role in aws_iam_role.deployment : mode => role.permissions_boundary }
+}
+
+output "runtime_permissions_boundary_arns" {
+  description = "Account-owned runtime ceilings, keyed by the exact role name used by application modules."
+  value       = { for name, policy in aws_iam_policy.runtime_boundary : name => policy.arn }
 }
