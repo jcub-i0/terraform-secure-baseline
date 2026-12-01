@@ -61,3 +61,25 @@ variable "backend" {
     error_message = "Backend grants require one exact bucket, application.tfstate and its lock, and one regional CMK in this account."
   }
 }
+
+variable "broker_infrastructure" {
+  description = "Optional protected broker infrastructure scope, using name_prefix for resource names. The ledger and log CMKs must be independently approved; null preserves backend-only permissions."
+  type = object({
+    execution_ledger_cmk_arn = string
+    broker_log_cmk_arn       = string
+  })
+  default = null
+
+  validation {
+    condition = var.broker_infrastructure == null ? true : (
+      can(regex("^[A-Za-z0-9_-]+$", var.name_prefix)) &&
+      alltrue([
+        for arn in [var.broker_infrastructure.execution_ledger_cmk_arn, var.broker_infrastructure.broker_log_cmk_arn] : (
+          can(regex("^arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/[A-Za-z0-9-]+$", arn)) &&
+          arn != var.backend.cmk_arn
+        )
+      ])
+    )
+    error_message = "Broker infrastructure requires a literal resource-name prefix and exact regional ledger/log CMKs in this account, distinct from the backend CMK."
+  }
+}

@@ -27,6 +27,10 @@ data "aws_iam_policy_document" "deployment_trust" {
 data "aws_iam_policy_document" "deployment_permissions" {
   for_each = local.deployment_environments
 
+  source_policy_documents = var.broker_infrastructure == null ? [] : [
+    data.aws_iam_policy_document.broker_infrastructure[each.key].json
+  ]
+
   statement {
     sid       = "BackendBucketMetadata"
     effect    = "Allow"

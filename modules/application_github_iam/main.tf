@@ -22,8 +22,8 @@ resource "aws_iam_role" "deployment" {
   path               = "/application-deployment/"
   assume_role_policy = data.aws_iam_policy_document.deployment_trust[each.key].json
 
-  # Initial ceiling permits backend IO only. Deployment grants and independently
-  # governed runtime-role ceilings are the following implementation step.
+  # Account-bootstrap owns both the grant and its matching permission ceiling.
+  # Optional broker infrastructure grants do not authorize runtime execution.
   permissions_boundary = aws_iam_policy.deployment[each.key].arn
   tags                 = local.tags
 }
