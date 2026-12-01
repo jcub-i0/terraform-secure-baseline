@@ -30,8 +30,9 @@ data "aws_iam_policy_document" "ecs_tasks_assume_role" {
 resource "aws_iam_role" "ecs_task_execution_roles" {
   for_each = var.workloads
 
-  name               = "${var.name_prefix}-${each.key}-ecs-execution"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume_role.json
+  name                 = "${var.name_prefix}-${each.key}-ecs-execution"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume_role.json
+  permissions_boundary = each.value.execution_permissions_boundary_arn
 
   tags = {
     Name        = "${var.name_prefix}-${each.key}-ecs-execution"
@@ -43,8 +44,9 @@ resource "aws_iam_role" "ecs_task_execution_roles" {
 resource "aws_iam_role" "ecs_task_roles" {
   for_each = var.workloads
 
-  name               = "${var.name_prefix}-${each.key}-ecs-task"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume_role.json
+  name                 = "${var.name_prefix}-${each.key}-ecs-task"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume_role.json
+  permissions_boundary = each.value.task_permissions_boundary_arn
 
   tags = {
     Name        = "${var.name_prefix}-${each.key}-ecs-task"

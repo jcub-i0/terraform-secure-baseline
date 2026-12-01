@@ -30,9 +30,24 @@ variable "workloads" {
     execution_ssm_parameter_arns  = optional(set(string), [])
     task_execution_kms_key_arns   = optional(set(string), [])
     task_role_managed_policy_arns = optional(set(string), [])
+
+    # Account-bootstrap owns these policies; this module only attaches them.
+    execution_permissions_boundary_arn = optional(string)
+    task_permissions_boundary_arn      = optional(string)
   }))
 
   default = {}
+
+  # An explicit empty string is treated as an absent boundary by the provider.
+  validation {
+    condition = alltrue(flatten([
+      for workload in values(var.workloads) : [
+        for arn in [workload.execution_permissions_boundary_arn, workload.task_permissions_boundary_arn] :
+        arn == null ? true : length(trimspace(arn)) > 0
+      ]
+    ]))
+    error_message = "Omit an optional workload boundary with null; an explicitly supplied boundary must not be empty."
+  }
 
   # Both pull inventories are IAM Resources. GuardDuty repositories may belong
   # to another account; require exact repository ARNs without restricting owner.

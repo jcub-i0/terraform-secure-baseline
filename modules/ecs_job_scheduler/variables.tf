@@ -30,16 +30,25 @@ variable "schedules" {
   description = "Optional job schedules. Every schedule is disabled by default."
 
   type = map(object({
-    job_key             = string
-    schedule_expression = string
-    timezone            = optional(string, "UTC")
-    enabled             = optional(bool, false)
+    job_key                  = string
+    schedule_expression      = string
+    timezone                 = optional(string, "UTC")
+    enabled                  = optional(bool, false)
+    permissions_boundary_arn = optional(string)
 
     maximum_retry_attempts       = optional(number, 3)
     maximum_event_age_in_seconds = optional(number, 3600)
   }))
 
   default = {}
+
+  validation {
+    condition = alltrue([
+      for schedule in values(var.schedules) :
+      schedule.permissions_boundary_arn == null ? true : length(trimspace(schedule.permissions_boundary_arn)) > 0
+    ])
+    error_message = "Omit an optional Scheduler boundary with null; an explicitly supplied boundary must not be empty."
+  }
 
   validation {
     condition = alltrue([

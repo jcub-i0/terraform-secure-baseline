@@ -61,9 +61,9 @@ data "aws_iam_policy_document" "scheduler_assume_role" {
 resource "aws_iam_role" "scheduler_execution" {
   for_each = var.schedules
 
-  name = "${var.name_prefix}-${each.key}-scheduler-execution"
-
-  assume_role_policy = data.aws_iam_policy_document.scheduler_assume_role[each.key].json
+  name                 = "${var.name_prefix}-${each.key}-scheduler-execution"
+  assume_role_policy   = data.aws_iam_policy_document.scheduler_assume_role[each.key].json
+  permissions_boundary = each.value.permissions_boundary_arn
 
   tags = {
     Name        = "${var.name_prefix}-${each.key}-scheduler-execution"

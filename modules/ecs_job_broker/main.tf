@@ -15,9 +15,12 @@ data "aws_iam_policy_document" "broker_trust" {
 resource "aws_iam_role" "broker_execution" {
   count = length(var.jobs) > 0 ? 1 : 0
 
-  name                 = "${var.name_prefix}-job-broker-execution"
-  assume_role_policy   = data.aws_iam_policy_document.broker_trust.json
-  permissions_boundary = var.permissions_boundary_arn
+  name               = "${var.name_prefix}-job-broker-execution"
+  assume_role_policy = data.aws_iam_policy_document.broker_trust.json
+  permissions_boundary = (
+    var.broker_permissions_boundary_arn != null ?
+    var.broker_permissions_boundary_arn : var.permissions_boundary_arn
+  )
 
   tags = {
     Name        = "${var.name_prefix}-job-broker-execution"
@@ -45,9 +48,12 @@ data "aws_iam_policy_document" "launcher_trust" {
 resource "aws_iam_role" "launcher" {
   for_each = var.jobs
 
-  name                 = "${var.name_prefix}-${each.key}-launcher"
-  assume_role_policy   = data.aws_iam_policy_document.launcher_trust[each.key].json
-  permissions_boundary = var.permissions_boundary_arn
+  name               = "${var.name_prefix}-${each.key}-launcher"
+  assume_role_policy = data.aws_iam_policy_document.launcher_trust[each.key].json
+  permissions_boundary = (
+    each.value.launcher_permissions_boundary_arn != null ?
+    each.value.launcher_permissions_boundary_arn : var.permissions_boundary_arn
+  )
 
   tags = {
     Name        = "${var.name_prefix}-${each.key}-launcher"
