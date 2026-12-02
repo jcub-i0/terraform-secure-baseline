@@ -7,7 +7,8 @@ The module reuses the account's existing GitHub OIDC provider.
 
 **Current scope:** dedicated backend access, with optional broker infrastructure,
 runtime-role management and broker Lambda deployment permissions. Account-bootstrap
-also owns the approved runtime-role boundaries. Protected artifact publication,
+also owns the runtime-role boundaries, including mandatory broker invocation and
+launcher-assumption restrictions. Protected artifact publication,
 application composition and the remaining deployment/invocation controls are still
 pending; these roles do not yet provide a complete application deployment workflow.
 
@@ -60,6 +61,16 @@ boundary; managed-policy attachments are limited to its approved list. Apply may
 pass the broker role to Lambda, workload roles to ECS tasks, and Scheduler roles
 to Scheduler; launcher roles receive no deployment `PassRole` grant. Boundary
 removal and managed-policy administration are explicitly denied.
+
+Each generated runtime boundary preserves the supplied ceiling's statements and
+adds a Deny on direct broker invocation, including its versions and aliases.
+It also denies assumption of registered launcher roles. Only the broker execution
+role can avoid that launcher Deny, using the expected unqualified broker function
+ARN in `lambda:SourceFunctionArn`; missing or different context is denied.
+Matching context still requires the existing permissions and launcher trust.
+These restrictions protect roles registered in `runtime_roles` when their generated
+boundaries are attached. The function-context check applies only to launcher
+assumption and does not authenticate incoming events.
 
 The optional `broker_lambda` scope adds configuration reads for Plan and deployment
 permissions for Apply on the named broker function and its event-source mappings.
@@ -171,12 +182,14 @@ the disabled state.
 
 ## Tests
 
-Coverage comprises **32 offline Terraform tests**: 23 module cases across
+Coverage comprises **36 offline Terraform tests**: 27 module cases across
 [deployment](tests/deployment.tftest.hcl) and
 [runtime authority](tests/runtime_authority.tftest.hcl), plus three wiring tests
 in each account root. They cover trust, backend/broker scope, exact role/boundary
 pairings, service-scoped `PassRole`, Lambda/artifact/KMS restrictions, separate
-ceilings and grants, policy size and rejected inputs. Module tests render policy
+ceilings and grants, policy size and rejected inputs. Four runtime-boundary cases
+cover invocation/launcher restrictions, preservation of caller statements,
+configurations without launchers and backend-only compatibility. Module tests render policy
 JSON locally with fixed AWS identity data; account tests use mocked AWS. All runs
 are plan-only and included in the Terraform Module Tests workflow. They do not
 establish effective authorization in a deployed AWS account.

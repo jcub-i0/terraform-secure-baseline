@@ -205,7 +205,7 @@ run "multiple_jobs_with_longer_names_fit_policy_limits" {
   assert {
     condition = (
       length(aws_iam_policy.runtime_boundary) == 9 && length(aws_iam_policy.runtime_role_management) == 3 &&
-      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
+      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
     )
     error_message = "Multiple independently bounded jobs must retain exact grants while fitting managed-policy size limits. Apply ceiling: ${length(aws_iam_policy.deployment_boundary["apply"].policy)}."
   }
@@ -252,4 +252,156 @@ run "reject_backend_key_for_lambda" {
     broker_lambda = merge(var.broker_lambda, { environment_cmk_arn = var.backend.cmk_arn })
   }
   expect_failures = [var.broker_lambda]
+}
+
+run "runtime_boundaries_restrict_invocation_and_launcher_assumption" {
+  command = plan
+
+  variables {
+    # Deliberately permissive fixtures prove the mandatory Deny statements
+    # survive alongside an Allow. These are not deployment recommendations.
+    runtime_roles = {
+      for name, role in merge(var.runtime_roles, {
+        "unit-dev-demo-report-launcher" = var.runtime_roles["unit-dev-demo-archive-launcher"]
+        }) : name => merge(role, {
+        boundary_policy_json = jsonencode({
+          Version = "2012-10-17"
+          Statement = [{
+            Sid      = "ApprovedApplicationPermissions"
+            Effect   = "Allow"
+            Action   = ["s3:GetObject", "sts:AssumeRole", "lambda:InvokeFunction"]
+            Resource = "*"
+          }]
+        })
+      })
+    }
+  }
+
+  assert {
+    condition = alltrue([for policy in values(aws_iam_policy.runtime_boundary) : (
+      length(jsondecode(policy.policy).Statement) == 3 &&
+      length([for s in jsondecode(policy.policy).Statement : s if(
+        try(s.Sid, "") == "ApprovedApplicationPermissions" && s.Effect == "Allow" &&
+        toset(flatten([s.Action])) == toset(["s3:GetObject", "sts:AssumeRole", "lambda:InvokeFunction"]) &&
+        s.Resource == "*"
+      )]) == 1 &&
+      length([for s in jsondecode(policy.policy).Statement : s if(
+        s.Effect == "Deny" && toset(flatten([s.Action])) == toset(["lambda:Invoke*"]) &&
+        toset(flatten([s.Resource])) == toset([
+          "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-demo-job-broker",
+          "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-demo-job-broker:*",
+        ]) && !can(s.Condition)
+      )]) == 1
+    )])
+    error_message = "Every registered runtime boundary must preserve the approved Allow and deny direct broker invocation, including versions and aliases."
+  }
+
+  assert {
+    condition = alltrue([for name, policy in aws_iam_policy.runtime_boundary : (
+      length([for s in jsondecode(policy.policy).Statement : s if(
+        s.Effect == "Deny" && toset(flatten([s.Action])) == toset(["sts:AssumeRole"]) &&
+        toset(flatten([s.Resource])) == toset([
+          "arn:aws:iam::123456789012:role/unit-dev-demo-archive-launcher",
+          "arn:aws:iam::123456789012:role/unit-dev-demo-report-launcher",
+        ]) &&
+        try(jsonencode(s.Condition), "{}") == (name == "unit-dev-demo-job-broker-execution" ? jsonencode({
+          ArnNotEqualsIfExists = {
+            "lambda:SourceFunctionArn" = "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-demo-job-broker"
+          }
+        }) : "{}")
+      )]) == 1
+    )])
+    error_message = "Only the broker may escape the launcher-assumption Deny, using its exact unqualified function ARN; missing or different source context is denied."
+  }
+}
+
+run "runtime_boundary_composition_preserves_caller_statement_ids" {
+  command = plan
+
+  variables {
+    runtime_roles = {
+      for name, role in var.runtime_roles : name => merge(role, {
+        boundary_policy_json = jsonencode({
+          Version = "2012-10-17"
+          Statement = [
+            {
+              Sid      = "DenyDirectBrokerInvocation"
+              Effect   = "Allow"
+              Action   = ["lambda:Invoke*", "sts:AssumeRole"]
+              Resource = "*"
+            },
+            {
+              Sid      = "DenyUnauthorizedLauncherAssumption"
+              Effect   = "Deny"
+              Action   = "s3:DeleteObject"
+              Resource = "arn:aws:s3:::unit-approved-data/*"
+            },
+          ]
+        })
+      })
+    }
+  }
+
+  assert {
+    condition = alltrue([for policy in values(aws_iam_policy.runtime_boundary) : (
+      length(jsondecode(policy.policy).Statement) == 4 &&
+      length([for s in jsondecode(policy.policy).Statement : s if(
+        try(s.Sid, "") == "DenyDirectBrokerInvocation" && s.Effect == "Allow" &&
+        toset(flatten([s.Action])) == toset(["lambda:Invoke*", "sts:AssumeRole"]) && s.Resource == "*"
+      )]) == 1 &&
+      length([for s in jsondecode(policy.policy).Statement : s if(
+        try(s.Sid, "") == "DenyUnauthorizedLauncherAssumption" && s.Effect == "Deny" &&
+        s.Action == "s3:DeleteObject" && s.Resource == "arn:aws:s3:::unit-approved-data/*"
+      )]) == 1 &&
+      toset(flatten([for s in jsondecode(policy.policy).Statement : s.Action if try(s.Sid, "") == "" && s.Effect == "Deny"])) == toset(["lambda:Invoke*", "sts:AssumeRole"])
+    )])
+    error_message = "Composition must retain both caller Allow and Deny statements while adding mandatory restrictions that cannot collide with caller statement IDs."
+  }
+}
+
+run "runtime_boundary_without_launchers" {
+  command = plan
+
+  variables {
+    broker_lambda = null
+    runtime_roles = {
+      "unit-dev-demo-archive-ecs-task" = var.runtime_roles["unit-dev-demo-archive-ecs-task"]
+    }
+  }
+
+  assert {
+    condition = alltrue([for policy in values(aws_iam_policy.runtime_boundary) : (
+      length(jsondecode(policy.policy).Statement) == 2 &&
+      length([for s in jsondecode(policy.policy).Statement : s if s.Effect == "Deny" && s.Action == "*" && s.Resource == "*"]) == 1 &&
+      length([for s in jsondecode(policy.policy).Statement : s if(
+        s.Effect == "Deny" && s.Action == "lambda:Invoke*" &&
+        toset(flatten([s.Resource])) == toset([
+          "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-demo-job-broker",
+          "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-demo-job-broker:*",
+        ])
+      )]) == 1
+    )])
+    error_message = "Without registered launchers, preserve the caller ceiling and broker invocation restriction without emitting an empty launcher-resource statement."
+  }
+}
+
+run "empty_runtime_roles_preserve_backend_only_deployment" {
+  command = plan
+
+  variables {
+    runtime_roles         = {}
+    broker_lambda         = null
+    broker_infrastructure = null
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_policy.runtime_boundary) == 0 &&
+      length(data.aws_iam_policy_document.runtime_boundary) == 0 &&
+      length(aws_iam_policy.deployment_boundary) == 0 &&
+      length(output.runtime_permissions_boundary_arns) == 0 &&
+      alltrue([for mode in ["plan", "apply"] : aws_iam_role.deployment[mode].permissions_boundary == aws_iam_policy.deployment[mode].arn])
+    )
+    error_message = "Backend-only deployments must retain their existing boundaries and create no runtime policies."
+  }
 }
