@@ -6,10 +6,10 @@ permission boundaries; they are separate from the application workload state.
 The module reuses the account's existing GitHub OIDC provider.
 
 **Current scope:** dedicated backend access, with optional broker infrastructure,
-runtime-role management, broker Lambda deployment and completion-delivery
-permissions. Account-bootstrap also owns the runtime-role boundaries, including
-mandatory broker invocation and
-launcher-assumption restrictions. Protected artifact publication,
+runtime-role management, broker Lambda deployment, completion-delivery and
+Scheduler infrastructure permissions. Account-bootstrap also owns the runtime-role
+boundaries, including mandatory broker invocation and launcher-assumption
+restrictions. Protected artifact publication,
 application composition and the remaining deployment/invocation controls are still
 pending; these roles do not yet provide a complete application deployment workflow.
 
@@ -26,11 +26,14 @@ pending; these roles do not yet provide a complete application deployment workfl
 Neither role receives state-object deletion or backend administration grants.
 Backend CMK encryption/decryption is restricted to the selected account, regional S3
 service and bucket ARN encryption context, matching the backend's S3 Bucket Keys.
-When `runtime_roles` is nonempty or `broker_completion_delivery` is configured,
-a separate deployment boundary limits the combined grants; it is never attached
-as a permission grant. Otherwise, each role's existing managed policy serves as
-both its grant and permissions boundary. All policies remain under account-bootstrap
-control.
+When `runtime_roles` is nonempty, or `broker_completion_delivery` or
+`scheduler_infrastructure` is configured, a separate deployment boundary limits
+the combined grants; it is never attached as a permission grant. Otherwise, each
+role's existing managed policy serves as both its grant and permissions boundary.
+All policies remain under account-bootstrap control. The separate boundary uses
+compact action families for Plan and Apply to conserve policy space; identity
+grants retain explicit actions, exact resources and conditions. Additional actions
+matching a boundary family receive no permission from the boundary alone.
 
 When `broker_infrastructure` is configured, the combined policy also permits:
 
@@ -93,6 +96,18 @@ These permissions cover the existing rule and alarms; the SNS topic is managed
 separately. Protected deployment must preserve the event pattern, DLQ, complete
 event payload, alarm configuration and disabled activation settings. The target
 ARN condition does not constrain the DLQ or input transformation.
+
+The optional `scheduler_infrastructure` scope lets Plan read the application
+schedule group, approved schedules, their failure queues and alarms. Apply can
+manage those same resources, with alarm actions restricted to the approved SNS
+topic and missing destination context rejected. Both roles deny metric publishing
+and manual alarm-state changes. Existing registered-role management and Scheduler
+`PassRole` permissions are reused.
+
+Scheduler IAM conditions do not restrict target ARN, input payload or enabled
+state. Protected configuration must preserve the broker request target, payload,
+execution role and disabled schedules pending qualification. Approved execution-role
+boundaries must separately constrain delivery and encryption permissions.
 
 ## Account Configuration
 
@@ -162,10 +177,28 @@ protected workflow approval of the code actually supplied to Lambda.
 runtime roles or Lambda deployment permissions. Its default `null` adds no
 completion-delivery grants.
 
+`scheduler_infrastructure` requires `broker_infrastructure`, a nonempty set of
+exact `schedule_keys` and an exact `alarm_topic_arn` in the same account and Region.
+Each key must have a `<name_prefix>-<key>-scheduler-execution` entry in
+`runtime_roles`. Keys identify entries in the
+[Scheduler module's](../ecs_job_scheduler/README.md) `schedules` map and can differ
+from the job keys in request payloads. Its default
+`null` adds no Scheduler grants; completion-delivery scope is not required.
+
+For an application entry with the `nightly` execution role already registered:
+
+```hcl
+scheduler_infrastructure = {
+  schedule_keys   = ["nightly"]
+  alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:example-dev-reports-alarms"
+}
+```
+
 ## Module Interface
 
-All inputs except `broker_infrastructure`, `runtime_roles`, `broker_lambda` and
-`broker_completion_delivery` are required; see [variables.tf](variables.tf).
+All inputs except `broker_infrastructure`, `runtime_roles`, `broker_lambda`,
+`broker_completion_delivery` and `scheduler_infrastructure` are required;
+see [variables.tf](variables.tf).
 
 | Input | Purpose |
 | --- | --- |
@@ -178,6 +211,7 @@ All inputs except `broker_infrastructure`, `runtime_roles`, `broker_lambda` and
 | `runtime_roles` | Exact runtime role names mapped to approved `boundary_policy_json` and optional `managed_policy_arns`; defaults to `{}` |
 | `broker_lambda` | Optional `environment_cmk_arn` and `artifact` containing `object_arn`, `version_id` and optional `cmk_arn`; defaults to `null` |
 | `broker_completion_delivery` | Optional approved `alarm_topic_arn` for completion-rule and broker failure-alarm permissions; defaults to `null` |
+| `scheduler_infrastructure` | Optional approved `schedule_keys` and `alarm_topic_arn` for Scheduler, failure-queue and alarm deployment; defaults to `null` |
 
 The [outputs](outputs.tf) are `roles`, containing `plan_role_arn` and
 `apply_role_arn`; `permissions_boundary_arns`, keyed by `plan` and `apply`; and
@@ -206,16 +240,18 @@ the disabled state.
 
 ## Tests
 
-Coverage comprises **45 offline Terraform tests**: 33 module cases across
+Coverage comprises **55 offline Terraform tests**: 40 module cases across
 [deployment](tests/deployment.tftest.hcl),
-[runtime authority](tests/runtime_authority.tftest.hcl) and
-[completion delivery](tests/completion_delivery.tftest.hcl), plus four wiring tests
+[runtime authority](tests/runtime_authority.tftest.hcl),
+[completion delivery](tests/completion_delivery.tftest.hcl) and
+[Scheduler infrastructure](tests/scheduler_infrastructure.tftest.hcl), plus five wiring tests
 in each account root. They cover trust, backend/broker scope, exact role/boundary
 pairings, service-scoped `PassRole`, Lambda/artifact/KMS restrictions, separate
 ceilings and grants, policy size and rejected inputs. Coverage also checks invocation
 and launcher restrictions, preservation of caller statements, optional-scope
 compatibility, exact delivery resources and required queue/SNS destination conditions.
+Scheduler cases cover approved resources and roles, Plan reads, alarm restrictions
+and rejected scope inputs; the combined policy-size case includes Scheduler.
 Module tests render policy JSON locally with fixed AWS identity data; account
 tests use mocked AWS. All runs are plan-only and included in the Terraform Module
-Tests workflow. They do not
-establish effective authorization in a deployed AWS account.
+Tests workflow. They do not establish effective authorization in a deployed AWS account.
