@@ -194,7 +194,8 @@ run "reject_foreign_role_namespace" {
 run "multiple_jobs_with_longer_names_fit_policy_limits" {
   command = plan
   variables {
-    name_prefix = "unit-platform-dev-customer"
+    broker_completion_delivery = { alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms" }
+    name_prefix                = "unit-platform-dev-customer"
     runtime_roles = {
       for suffix in [
         "job-broker-execution", "archive-launcher", "archive-ecs-execution", "archive-ecs-task", "archive-scheduler-execution",
@@ -205,7 +206,7 @@ run "multiple_jobs_with_longer_names_fit_policy_limits" {
   assert {
     condition = (
       length(aws_iam_policy.runtime_boundary) == 9 && length(aws_iam_policy.runtime_role_management) == 3 &&
-      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
+      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
     )
     error_message = "Multiple independently bounded jobs must retain exact grants while fitting managed-policy size limits. Apply ceiling: ${length(aws_iam_policy.deployment_boundary["apply"].policy)}."
   }
@@ -403,5 +404,40 @@ run "empty_runtime_roles_preserve_backend_only_deployment" {
       alltrue([for mode in ["plan", "apply"] : aws_iam_role.deployment[mode].permissions_boundary == aws_iam_policy.deployment[mode].arn])
     )
     error_message = "Backend-only deployments must retain their existing boundaries and create no runtime policies."
+  }
+}
+
+run "compact_boundary_preserves_sensitive_conditions" {
+  command = plan
+
+  assert {
+    condition = alltrue([for mode in ["plan", "apply"] : (
+      alltrue([for s in jsondecode(data.aws_iam_policy_document.backend_permissions[mode].json).Statement :
+        contains(jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement, { for k, v in s : k => v if k != "Sid" })
+      ]) &&
+      alltrue([for s in jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement :
+        !contains(flatten([s.Action]), "*") && !contains(flatten([s.Action]), "iam:*") && !contains(flatten([s.Action]), "lambda:*") if s.Effect == "Allow"
+      ]) &&
+      alltrue([for s in jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement :
+        toset(flatten([s.Action])) == toset(["lambda:ListTags"]) if s.Effect == "Allow" && contains(flatten([s.Resource]), "arn:aws:lambda:us-east-1:123456789012:event-source-mapping:*")
+      ]) &&
+      alltrue([for s in jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement :
+        try(s.Condition.ArnEquals["lambda:FunctionArn"], "") == "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-demo-job-broker" if contains(flatten([s.Action]), mode == "apply" ? "lambda:*EventSourceMapping" : "lambda:GetEventSourceMapping")
+      ])
+    )])
+    error_message = "Compaction must preserve exact backend statements and function-bound mapping operations without adding broad service permissions or mapping tag writes."
+  }
+
+  assert {
+    condition = (
+      length([for s in jsondecode(aws_iam_policy.deployment_boundary["apply"].policy).Statement : s if contains(flatten([s.Action]), "iam:PassRole")]) == 3 &&
+      alltrue([for s in jsondecode(aws_iam_policy.deployment_boundary["apply"].policy).Statement :
+        contains(["lambda.amazonaws.com", "ecs-tasks.amazonaws.com", "scheduler.amazonaws.com"], try(s.Condition.StringEquals["iam:PassedToService"], "")) if contains(flatten([s.Action]), "iam:PassRole")
+      ]) &&
+      alltrue([for s in jsondecode(aws_iam_policy.deployment_boundary["apply"].policy).Statement :
+        try(s.Condition.ArnLike["iam:PermissionsBoundary"], "") == "arn:aws:iam::123456789012:policy/application-runtime/unit-dev-demo-*-boundary" if contains(flatten([s.Action]), "iam:CreateRole") || contains(flatten([s.Action]), "iam:PutRolePermissionsBoundary")
+      ])
+    )
+    error_message = "Service-specific PassRole and required runtime-boundary conditions must stay separate from unconditional configuration operations."
   }
 }

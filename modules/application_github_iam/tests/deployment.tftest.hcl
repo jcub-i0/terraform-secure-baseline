@@ -59,6 +59,8 @@ run "protected_trust_and_initial_boundaries" {
   assert {
     condition = alltrue([
       for mode in ["plan", "apply"] : (
+        length(aws_iam_policy.broker_completion_delivery) == 0 &&
+        length(aws_iam_policy.deployment_boundary) == 0 &&
         aws_iam_role.deployment[mode].path == "/application-deployment/" &&
         aws_iam_role.deployment[mode].name == "unit-dev-demo-${mode}" &&
         aws_iam_role.deployment[mode].permissions_boundary == aws_iam_policy.deployment[mode].arn &&
