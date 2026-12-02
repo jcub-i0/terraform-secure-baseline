@@ -38,6 +38,7 @@ locals {
   runtime_launcher_role_arns = [
     for name, arn in local.runtime_role_arns : arn if endswith(name, "-launcher")
   ]
+  
   # Derive these exact ARNs so bootstrap does not need application-state outputs.
   runtime_boundary_arns = {
     for name in keys(var.runtime_roles) :
@@ -71,22 +72,76 @@ locals {
       "job-completion-dlq-delivery-failed",
     ] : "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-${suffix}"
   ]
-  deployment_boundary_enabled = local.runtime_enabled || var.broker_completion_delivery != null
+
+  # Match ecs_job_scheduler names without depending on application-owned state.
+  scheduler_keys       = var.scheduler_infrastructure == null ? toset([]) : var.scheduler_infrastructure.schedule_keys
+  scheduler_group_name = "${var.name_prefix}-job-schedules"
+  scheduler_group_arn  = "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_account}:schedule-group/${local.scheduler_group_name}"
+  scheduler_schedule_arns = [
+    for key in sort(local.scheduler_keys) :
+    "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_account}:schedule/${local.scheduler_group_name}/${var.name_prefix}-${key}"
+  ]
+  scheduler_dlq_arns = [
+    for key in sort(local.scheduler_keys) :
+    "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-${key}-scheduler-dlq"
+  ]
+  scheduler_alarm_arns = [
+    for key in sort(local.scheduler_keys) :
+    "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-${key}-scheduler-dlq-messages"
+  ]
+  deployment_boundary_enabled = local.runtime_enabled || var.broker_completion_delivery != null || var.scheduler_infrastructure != null
 
   # Compact only the ceiling; exact account-owned grants keep explicit actions.
-  # These families cover the existing operations. sqs:*Queue also matches
-  # PurgeQueue, which remains explicitly denied. Future matching AWS actions
-  # still require an independently approved grant; this boundary grants nothing.
+  # Apply-only families include reads and writes, so Plan uses the read map only.
+  # Matching additional/future actions still need an independently approved grant.
+  # sqs:*Queue also matches PurgeQueue, which remains explicitly denied.
   deployment_boundary_action_groups = {
-    "sqs:CreateQueue"            = "sqs:*Queue"
-    "sqs:DeleteQueue"            = "sqs:*Queue"
-    "sqs:TagQueue"               = "sqs:*Queue"
-    "sqs:UntagQueue"             = "sqs:*Queue"
-    "logs:PutRetentionPolicy"    = "logs:*RetentionPolicy"
-    "logs:DeleteRetentionPolicy" = "logs:*RetentionPolicy"
-    "logs:TagResource"           = "logs:*TagResource"
-    "logs:UntagResource"         = "logs:*TagResource"
-    "dynamodb:TagResource"       = "dynamodb:*TagResource"
-    "dynamodb:UntagResource"     = "dynamodb:*TagResource"
+    for mode in keys(local.deployment_environments) : mode => merge({
+      "dynamodb:DescribeTable"              = "dynamodb:Describe*"
+      "dynamodb:DescribeTimeToLive"         = "dynamodb:Describe*"
+      "dynamodb:DescribeContinuousBackups"  = "dynamodb:Describe*"
+      "iam:GetRole"                         = "iam:GetRole*"
+      "iam:GetRolePolicy"                   = "iam:GetRole*"
+      "iam:ListRolePolicies"                = "iam:List*Role*"
+      "iam:ListAttachedRolePolicies"        = "iam:List*Role*"
+      "iam:ListRoleTags"                    = "iam:List*Role*"
+      "iam:ListInstanceProfilesForRole"     = "iam:List*Role*"
+      "lambda:GetFunction"                  = "lambda:GetFunction*"
+      "lambda:GetFunctionConfiguration"     = "lambda:GetFunction*"
+      "lambda:GetFunctionCodeSigningConfig" = "lambda:GetFunction*"
+      "lambda:GetFunctionConcurrency"       = "lambda:GetFunction*"
+      }, mode == "apply" ? {
+      "sqs:CreateQueue"               = "sqs:*Queue"
+      "sqs:DeleteQueue"               = "sqs:*Queue"
+      "sqs:TagQueue"                  = "sqs:*Queue"
+      "sqs:UntagQueue"                = "sqs:*Queue"
+      "logs:PutRetentionPolicy"       = "logs:*RetentionPolicy"
+      "logs:DeleteRetentionPolicy"    = "logs:*RetentionPolicy"
+      "logs:TagResource"              = "logs:*TagResource"
+      "logs:UntagResource"            = "logs:*TagResource"
+      "dynamodb:TagResource"          = "dynamodb:*TagResource"
+      "dynamodb:UntagResource"        = "dynamodb:*TagResource"
+      "iam:TagRole"                   = "iam:*TagRole"
+      "iam:UntagRole"                 = "iam:*TagRole"
+      "lambda:TagResource"            = "lambda:*TagResource"
+      "lambda:UntagResource"          = "lambda:*TagResource"
+      "events:TagResource"            = "events:*TagResource"
+      "events:UntagResource"          = "events:*TagResource"
+      "events:PutTargets"             = "events:*Targets"
+      "events:RemoveTargets"          = "events:*Targets"
+      "cloudwatch:TagResource"        = "cloudwatch:*TagResource"
+      "cloudwatch:UntagResource"      = "cloudwatch:*TagResource"
+      "cloudwatch:DescribeAlarms"     = "cloudwatch:*Alarms"
+      "cloudwatch:DeleteAlarms"       = "cloudwatch:*Alarms"
+      "scheduler:GetSchedule"         = "scheduler:*Schedule"
+      "scheduler:CreateSchedule"      = "scheduler:*Schedule"
+      "scheduler:UpdateSchedule"      = "scheduler:*Schedule"
+      "scheduler:DeleteSchedule"      = "scheduler:*Schedule"
+      "scheduler:GetScheduleGroup"    = "scheduler:*ScheduleGroup"
+      "scheduler:CreateScheduleGroup" = "scheduler:*ScheduleGroup"
+      "scheduler:DeleteScheduleGroup" = "scheduler:*ScheduleGroup"
+      "scheduler:TagResource"         = "scheduler:*TagResource"
+      "scheduler:UntagResource"       = "scheduler:*TagResource"
+    } : {})
   }
 }
