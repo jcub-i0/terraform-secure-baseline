@@ -35,12 +35,13 @@ module "application_github_iam" {
   source   = "../../../modules/application_github_iam"
   for_each = var.enable_github_oidc ? var.application_deployments : {}
 
-  name_prefix           = "${local.name_prefix}-${each.key}"
-  environment           = var.environment
-  oidc_provider_arn     = try(module.platform_github_iam[0].oidc_provider_arn, null)
-  github                = each.value.github
-  backend               = each.value.backend
-  broker_infrastructure = each.value.broker_infrastructure
-  runtime_roles         = each.value.runtime_roles
-  broker_lambda         = each.value.broker_lambda
+  name_prefix                = "${local.name_prefix}-${each.key}"
+  environment                = var.environment
+  oidc_provider_arn          = try(module.platform_github_iam[0].oidc_provider_arn, null)
+  github                     = each.value.github
+  backend                    = each.value.backend
+  broker_infrastructure      = each.value.broker_infrastructure
+  runtime_roles              = each.value.runtime_roles
+  broker_lambda              = each.value.broker_lambda
+  broker_completion_delivery = each.value.broker_completion_delivery
 }

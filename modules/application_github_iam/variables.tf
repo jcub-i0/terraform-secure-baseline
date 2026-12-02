@@ -148,3 +148,19 @@ variable "broker_lambda" {
     error_message = "Lambda scope requires the approved broker role, exact regional CMKs distinct from the backend key, and a version-pinned artifact outside the state bucket."
   }
 }
+
+variable "broker_completion_delivery" {
+  description = "Optional completion-rule and broker failure-alarm deployment scope. Supply the approved regional SNS topic; null adds no delivery permissions."
+  type = object({
+    alarm_topic_arn = string
+  })
+  default = null
+
+  validation {
+    condition = var.broker_completion_delivery == null ? true : (
+      var.broker_infrastructure != null &&
+      can(regex("^arn:${data.aws_partition.current.partition}:sns:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:[^:*?\\s]+$", var.broker_completion_delivery.alarm_topic_arn))
+    )
+    error_message = "Completion delivery requires broker infrastructure scope and one exact SNS topic in this account and region."
+  }
+}

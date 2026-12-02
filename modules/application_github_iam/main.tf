@@ -9,10 +9,10 @@ resource "aws_iam_role" "deployment" {
   path               = "/application-deployment/"
   assume_role_policy = data.aws_iam_policy_document.deployment_trust[each.key].json
 
-  # Preserve the existing exact grant. Runtime authority adds a separate
+  # Preserve the existing exact grant. Additional scopes use a separate
   # account-owned ceiling; that ceiling is never attached as a permission grant.
   permissions_boundary = (
-    local.runtime_enabled ?
+    local.deployment_boundary_enabled ?
     aws_iam_policy.deployment_boundary[each.key].arn : aws_iam_policy.deployment[each.key].arn
   )
   tags = local.tags
