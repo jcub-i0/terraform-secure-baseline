@@ -69,3 +69,37 @@ locals {
     var.broker_lambda == null ? [] : [var.broker_lambda.environment_cmk_arn, var.broker_lambda.artifact.cmk_arn],
   )))
 }
+
+# Use the broker module's exact names without reading application-owned state.
+locals {
+  broker_completion_rule_arn  = "arn:${data.aws_partition.current.partition}:events:${local.regional_account}:rule/${var.name_prefix}-job-broker-completion"
+  broker_completion_queue_arn = "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-broker-completion"
+  broker_alarm_arns = [
+    for suffix in [
+      "broker-processing-dlq-messages",
+      "job-completion-processing-dlq-messages",
+      "job-completion-delivery-dlq-messages",
+      "job-completion-dlq-delivery-failed",
+    ] : "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-${suffix}"
+  ]
+  deployment_boundary_enabled = local.runtime_enabled || var.broker_completion_delivery != null
+}
+
+# Compact only the ceiling; exact account-owned grants keep explicit actions.
+# These families cover the existing operations. sqs:*Queue also matches
+# PurgeQueue, which remains explicitly denied. Future matching AWS actions
+# still require an independently approved grant; this boundary grants nothing.
+locals {
+  deployment_boundary_action_groups = {
+    "sqs:CreateQueue"            = "sqs:*Queue"
+    "sqs:DeleteQueue"            = "sqs:*Queue"
+    "sqs:TagQueue"               = "sqs:*Queue"
+    "sqs:UntagQueue"             = "sqs:*Queue"
+    "logs:PutRetentionPolicy"    = "logs:*RetentionPolicy"
+    "logs:DeleteRetentionPolicy" = "logs:*RetentionPolicy"
+    "logs:TagResource"           = "logs:*TagResource"
+    "logs:UntagResource"         = "logs:*TagResource"
+    "dynamodb:TagResource"       = "dynamodb:*TagResource"
+    "dynamodb:UntagResource"     = "dynamodb:*TagResource"
+  }
+}
