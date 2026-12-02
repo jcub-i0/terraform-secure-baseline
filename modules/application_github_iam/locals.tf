@@ -89,7 +89,7 @@ locals {
     for key in sort(local.scheduler_keys) :
     "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-${key}-scheduler-dlq-messages"
   ]
-  
+
   # Match ecs_task names so bootstrap can authorize deployment before the
   # application resources exist, without consuming application-owned state.
   ecs_task_keys = var.ecs_task_infrastructure == null ? toset([]) : var.ecs_task_infrastructure.job_keys
