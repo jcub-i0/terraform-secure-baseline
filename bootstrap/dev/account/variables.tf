@@ -131,6 +131,9 @@ variable "application_deployments" {
         cmk_arn    = optional(string)
       })
     }))
+    broker_completion_delivery = optional(object({
+      alarm_topic_arn = string
+    }))
     broker_infrastructure = optional(object({
       execution_ledger_cmk_arn = string
       broker_log_cmk_arn       = string
