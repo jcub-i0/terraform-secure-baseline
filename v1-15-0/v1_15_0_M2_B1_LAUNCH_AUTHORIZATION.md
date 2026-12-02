@@ -316,9 +316,10 @@ and failure alarms. PR #1009 also implements dedicated application backend
 storage in the existing environment state-bootstrap roots. The
 `application_github_iam` checkpoint adds account-owned Plan/Apply identities,
 exact backend grants, optional scoped broker infrastructure, runtime-role and
-Lambda deployment permissions, independently owned runtime boundaries with broker
+Lambda deployment permissions, completion-rule and failure-alarm permissions,
+independently owned runtime boundaries with broker
 invocation/launcher-assumption restrictions, and deployment-role runtime/data
-denials, with 36 offline Terraform tests.
+denials, with 45 offline Terraform tests.
 Broader deployment/invocation protections, gate initialization,
 delivery integration and key-policy wiring, lifecycle coordination, runtime
 monitoring, recovery, and live qualification remain open.
@@ -1413,11 +1414,11 @@ Plan/Apply environments after colon encoding and case folding. Plan can read
 the exact state object; Apply can also write it. Both can manage the exact lock
 object and use the backend CMK through regional S3 with the account/bucket
 conditions required by S3 Bucket Keys. Neither receives state-deletion or backend
-administration grants. Without runtime authority, each managed policy is attached
-to its role and used as that role's permissions boundary. Runtime authority adds
-a separate deployment ceiling; the existing exact grant stays attached and the
-broader ceiling is never attached as a permission grant. Backend-only access
-remains the default.
+administration grants. When neither runtime authority nor completion delivery is
+configured, each existing managed policy is attached to its role and used as its
+permissions boundary. Either scope selects a separate deployment ceiling; the exact
+grants stay attached and the broader ceiling is never attached as a permission grant.
+Backend-only access remains the default.
 GitHub repository/environment protections and trusted workflow code remain
 separately governed prerequisites; IAM trust alone does not establish them.
 
@@ -1489,9 +1490,10 @@ service-side SQS polling that does not carry this context. It does not authentic
 an incoming SQS-shaped event. The added statements omit Sids so composition
 preserves caller-supplied Allow and Deny statements without ID collisions. With
 no registered launchers, the launcher statement is omitted; an empty
-`runtime_roles` map retains backend-only behavior. Inputs, outputs, resource
-addresses, state ownership and activation settings are unchanged. These controls
-apply to registered roles with their generated boundaries attached; other
+`runtime_roles` map adds no runtime-role authority. These runtime restrictions
+preserve the existing role interfaces, resource addresses, state ownership and
+activation settings. These controls apply to registered roles with their generated
+boundaries attached; other
 identities and effective delivery still require separate protection and qualification.
 
 `broker_lambda` requires the approved broker role and grants deployment access to
@@ -1505,16 +1507,58 @@ protected publication and workflow approval remain required. Apply can change
 concurrency and mapping configuration, so the disabled state remains a protected
 deployment requirement, not an IAM-enforced activation lock.
 
-This authority checkpoint has **36 passing offline Terraform tests**, separate
-from the backend's 14 cases above: 27 module cases and three wiring cases per
+**Implemented completion-delivery deployment permissions:** the optional
+`broker_completion_delivery = { alarm_topic_arn }` input is forwarded through all
+three account roots. It requires `broker_infrastructure` and an exact SNS topic
+in the same account and Region, but does not require runtime roles or Lambda
+deployment scope. Its default `null` adds no delivery policies or attachments.
+
+The account-owned policies in
+[`broker_completion_delivery_policies.tf`](../modules/application_github_iam/broker_completion_delivery_policies.tf)
+grant Plan configuration/tag reads for the exact default-bus completion rule,
+its targets and the four broker failure alarms. Apply additionally receives rule,
+target and alarm lifecycle permissions. The alarms cover the request processing
+DLQ, both completion DLQs and EventBridge failure to deliver to its DLQ.
+`events:PutTargets` requires every target ARN to match the exact completion queue;
+`cloudwatch:PutMetricAlarm` requires the approved SNS destination through
+`cloudwatch:AlarmActions`. Both conditions reject missing context. Both roles
+explicitly deny `events:PutEvents`, `cloudwatch:PutMetricData` and
+`cloudwatch:SetAlarmState`.
+
+The separate deployment ceiling now supports completion scope without runtime
+authority. It combines compatible configuration statements and unconditional
+denials, and uses narrow action families to fit the managed-policy limit. Existing
+exact grants retain explicit actions; future actions matching a boundary pattern
+still require an independently approved grant. The ceiling selects the exact
+completion rule and application alarm namespace; the delivery grant selects the
+four exact alarms and enforces destination conditions. Backend statements are
+shared through `aws_iam_policy_document.backend_permissions`; final serialization
+still removes optional Sids. Backend conditions, service-scoped `PassRole`, required
+runtime boundaries, mapping function restrictions and artifact-version restrictions
+are preserved. The longer-name, two-job fixture with completion scope produces a
+5,956-character Apply ceiling; larger configurations remain subject to policy limits.
+
+The target condition does not cover `DeadLetterConfigArn` or input transformation.
+The complete ECS event, event pattern, DLQ, alarm settings and activation state
+remain protected deployment responsibilities. This checkpoint adds no event
+infrastructure or runtime activation: concurrency stays zero, both mappings and
+the completion rule remain disabled, and effective delivery/key-policy behavior
+still requires qualification.
+
+This authority checkpoint has **45 passing offline Terraform tests**, separate
+from the backend's 14 cases above: 33 module cases and four wiring cases per
 account root. Coverage includes exact role/boundary pairings, service-scoped
 `PassRole`, Lambda/artifact/KMS restrictions, separation of ceilings from grants,
 policy size and rejected inputs, alongside the existing trust/backend/broker cases.
-Four added cases cover invocation and launcher restrictions with permissive caller
+Four runtime-boundary cases cover invocation and launcher restrictions with permissive caller
 ceilings, preservation of caller Allow/Deny statement IDs, no-launcher configurations
-and backend-only compatibility. The multi-job size check now includes composed
-runtime boundaries.
-Account tests mock AWS to check defaults, provider/role wiring and boundary outputs.
+and backend-only compatibility. Five completion cases cover exact resources and
+destination conditions, completion-only authority, missing broker scope and
+foreign/wildcard topic rejection. A further case checks sensitive conditions after
+boundary compaction; the existing multi-job size case now includes completion grants.
+The backend assertion checks all statements in the shared document without filtering
+by Sid prefix. Account tests mock AWS to check defaults, provider/role wiring,
+boundary outputs and completion scope without runtime roles.
 The related boundary-attachment suites contain **51 cases** across
 `ecs_workload_iam` (12), `ecs_job_broker` (29) and `ecs_job_scheduler` (10).
 All runs are plan-only and included in the Terraform Module Tests workflow. This
