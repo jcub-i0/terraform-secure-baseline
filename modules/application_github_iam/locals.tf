@@ -9,12 +9,10 @@ locals {
     Environment = var.environment
     Terraform   = "true"
   }
-}
 
-# Derive exact ARNs from ecs_job_broker's naming convention so account-bootstrap
-# can define permissions before the broker resources exist. Both modules must use
-# the same name_prefix; keep these resource names aligned with the broker module.
-locals {
+  # Derive exact ARNs from ecs_job_broker's naming convention so account-bootstrap
+  # can define permissions before the broker resources exist. Both modules must use
+  # the same name_prefix; keep these resource names aligned with the broker module.
   regional_account = "${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}"
   broker_queue_arns = [
     for suffix in [
@@ -27,14 +25,11 @@ locals {
   ]
   broker_ledger_arn    = "arn:${data.aws_partition.current.partition}:dynamodb:${local.regional_account}:table/${var.name_prefix}-job-execution-ledger"
   broker_log_group_arn = "arn:${data.aws_partition.current.partition}:logs:${local.regional_account}:log-group:/aws/lambda/${var.name_prefix}-job-broker"
-}
 
-locals {
   broker_function_arn = "arn:${data.aws_partition.current.partition}:lambda:${local.regional_account}:function:${var.name_prefix}-job-broker"
   broker_mapping_arn  = "arn:${data.aws_partition.current.partition}:lambda:${local.regional_account}:event-source-mapping:*"
-}
 
-locals {
+  # Approved runtime-role authority.
   runtime_enabled = length(var.runtime_roles) > 0
   runtime_role_arns = {
     for name in keys(var.runtime_roles) :
@@ -55,23 +50,17 @@ locals {
       endswith(name, "-ecs-execution") || endswith(name, "-ecs-task") ? "ecs-tasks.amazonaws.com" : null
     )
   }
-}
 
-# Keep exact role/boundary conditions in bounded groups instead of widening IAM
-# resources when a single managed policy would exceed AWS's size limit.
-locals {
+  # Keep exact role/boundary conditions in bounded groups instead of widening IAM
+  # resources when a single managed policy would exceed AWS's size limit.
   runtime_role_groups = { for index, names in chunklist(sort(keys(var.runtime_roles)), 4) : tostring(index) => names }
-}
 
-locals {
   application_key_arns = var.broker_infrastructure == null ? [] : distinct(compact(concat(
     [var.broker_infrastructure.execution_ledger_cmk_arn, var.broker_infrastructure.broker_log_cmk_arn],
     var.broker_lambda == null ? [] : [var.broker_lambda.environment_cmk_arn, var.broker_lambda.artifact.cmk_arn],
   )))
-}
 
-# Use the broker module's exact names without reading application-owned state.
-locals {
+  # Use the broker module's exact names without reading application-owned state.
   broker_completion_rule_arn  = "arn:${data.aws_partition.current.partition}:events:${local.regional_account}:rule/${var.name_prefix}-job-broker-completion"
   broker_completion_queue_arn = "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-broker-completion"
   broker_alarm_arns = [
@@ -83,13 +72,11 @@ locals {
     ] : "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-${suffix}"
   ]
   deployment_boundary_enabled = local.runtime_enabled || var.broker_completion_delivery != null
-}
 
-# Compact only the ceiling; exact account-owned grants keep explicit actions.
-# These families cover the existing operations. sqs:*Queue also matches
-# PurgeQueue, which remains explicitly denied. Future matching AWS actions
-# still require an independently approved grant; this boundary grants nothing.
-locals {
+  # Compact only the ceiling; exact account-owned grants keep explicit actions.
+  # These families cover the existing operations. sqs:*Queue also matches
+  # PurgeQueue, which remains explicitly denied. Future matching AWS actions
+  # still require an independently approved grant; this boundary grants nothing.
   deployment_boundary_action_groups = {
     "sqs:CreateQueue"            = "sqs:*Queue"
     "sqs:DeleteQueue"            = "sqs:*Queue"
