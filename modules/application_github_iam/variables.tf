@@ -164,3 +164,27 @@ variable "broker_completion_delivery" {
     error_message = "Completion delivery requires broker infrastructure scope and one exact SNS topic in this account and region."
   }
 }
+
+variable "scheduler_infrastructure" {
+  description = "Optional deployment scope for approved schedules, their delivery-failure queues and alarms. Keys must match registered Scheduler execution roles; null adds no permissions."
+  type = object({
+    schedule_keys   = set(string)
+    alarm_topic_arn = string
+  })
+  default = null
+
+  validation {
+    condition = var.scheduler_infrastructure == null ? true : try(
+      var.broker_infrastructure != null &&
+      length(var.scheduler_infrastructure.schedule_keys) > 0 &&
+      alltrue([
+        for key in var.scheduler_infrastructure.schedule_keys :
+        can(regex("^[A-Za-z0-9_-]+$", key)) &&
+        contains(keys(var.runtime_roles), "${var.name_prefix}-${key}-scheduler-execution")
+      ]) &&
+      can(regex("^arn:${data.aws_partition.current.partition}:sns:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:[^:*?\\s]+$", var.scheduler_infrastructure.alarm_topic_arn)),
+      false
+    )
+    error_message = "Scheduler scope requires broker infrastructure, nonempty exact schedule keys with registered execution roles, and one exact SNS topic in this account and region."
+  }
+}
