@@ -195,7 +195,11 @@ run "multiple_jobs_with_longer_names_fit_policy_limits" {
   command = plan
   variables {
     broker_completion_delivery = { alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms" }
-    name_prefix                = "unit-platform-dev-customer"
+    scheduler_infrastructure = {
+      schedule_keys   = ["archive", "report"]
+      alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms"
+    }
+    name_prefix = "unit-platform-dev-customer"
     runtime_roles = {
       for suffix in [
         "job-broker-execution", "archive-launcher", "archive-ecs-execution", "archive-ecs-task", "archive-scheduler-execution",
@@ -206,7 +210,7 @@ run "multiple_jobs_with_longer_names_fit_policy_limits" {
   assert {
     condition = (
       length(aws_iam_policy.runtime_boundary) == 9 && length(aws_iam_policy.runtime_role_management) == 3 &&
-      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
+      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery), values(aws_iam_policy.scheduler_infrastructure)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
     )
     error_message = "Multiple independently bounded jobs must retain exact grants while fitting managed-policy size limits. Apply ceiling: ${length(aws_iam_policy.deployment_boundary["apply"].policy)}."
   }
@@ -400,6 +404,8 @@ run "empty_runtime_roles_preserve_backend_only_deployment" {
       length(aws_iam_policy.runtime_boundary) == 0 &&
       length(data.aws_iam_policy_document.runtime_boundary) == 0 &&
       length(aws_iam_policy.deployment_boundary) == 0 &&
+      length(aws_iam_policy.scheduler_infrastructure) == 0 &&
+      length(aws_iam_role_policy_attachment.scheduler_infrastructure) == 0 &&
       length(output.runtime_permissions_boundary_arns) == 0 &&
       alltrue([for mode in ["plan", "apply"] : aws_iam_role.deployment[mode].permissions_boundary == aws_iam_policy.deployment[mode].arn])
     )
@@ -409,6 +415,13 @@ run "empty_runtime_roles_preserve_backend_only_deployment" {
 
 run "compact_boundary_preserves_sensitive_conditions" {
   command = plan
+  variables {
+    broker_completion_delivery = { alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms" }
+    scheduler_infrastructure = {
+      schedule_keys   = ["archive"]
+      alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms"
+    }
+  }
 
   assert {
     condition = alltrue([for mode in ["plan", "apply"] : (
@@ -416,7 +429,7 @@ run "compact_boundary_preserves_sensitive_conditions" {
         contains(jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement, { for k, v in s : k => v if k != "Sid" })
       ]) &&
       alltrue([for s in jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement :
-        !contains(flatten([s.Action]), "*") && !contains(flatten([s.Action]), "iam:*") && !contains(flatten([s.Action]), "lambda:*") if s.Effect == "Allow"
+        alltrue([for a in flatten([s.Action]) : a != "*" && !can(regex("^[^:]+:\\*$", a))]) if s.Effect == "Allow"
       ]) &&
       alltrue([for s in jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement :
         toset(flatten([s.Action])) == toset(["lambda:ListTags"]) if s.Effect == "Allow" && contains(flatten([s.Resource]), "arn:aws:lambda:us-east-1:123456789012:event-source-mapping:*")
