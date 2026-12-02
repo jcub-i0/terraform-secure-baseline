@@ -4,15 +4,9 @@ data "aws_iam_policy_document" "deployment_boundary" {
   for_each = local.deployment_boundary_enabled ? local.deployment_environments : {}
 
   # Reuse the backend statements with their exact resources and conditions.
-  # Their statement IDs must retain the "Backend" prefix for this selection.
-  source_policy_documents = [jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      for statement in jsondecode(data.aws_iam_policy_document.deployment_permissions[each.key].json).Statement :
-      statement
-      if startswith(statement.Sid, "Backend")
-    ]
-  })]
+  source_policy_documents = [
+    data.aws_iam_policy_document.backend_permissions[each.key].json
+  ]
 
   # These unconditional denials have the same resource scope; combining them
   # saves policy space without changing their effect.
@@ -25,7 +19,7 @@ data "aws_iam_policy_document" "deployment_boundary" {
       ], var.broker_completion_delivery == null ? [] : [
       "events:PutEvents", "cloudwatch:PutMetricData", "cloudwatch:SetAlarmState",
     ])
-    
+
     resources = ["*"]
   }
 
@@ -127,7 +121,7 @@ data "aws_iam_policy_document" "deployment_boundary" {
       effect    = "Allow"
       actions   = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
       resources = ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*"]
-      
+
       # The exact grant additionally pairs each role with its one approved ARN.
       condition {
         test     = "ArnLike"

@@ -24,12 +24,9 @@ data "aws_iam_policy_document" "deployment_trust" {
   }
 }
 
-data "aws_iam_policy_document" "deployment_permissions" {
+# Reuse the same backend permissions in the deployment grant and its boundary.
+data "aws_iam_policy_document" "backend_permissions" {
   for_each = local.deployment_environments
-
-  source_policy_documents = var.broker_infrastructure == null ? [] : [
-    data.aws_iam_policy_document.broker_infrastructure[each.key].json
-  ]
 
   statement {
     sid       = "BackendBucketMetadata"
@@ -83,4 +80,15 @@ data "aws_iam_policy_document" "deployment_permissions" {
     actions   = ["kms:DescribeKey"]
     resources = [var.backend.cmk_arn]
   }
+}
+
+data "aws_iam_policy_document" "deployment_permissions" {
+  for_each = local.deployment_environments
+
+  source_policy_documents = concat(
+    var.broker_infrastructure == null ? [] : [
+      data.aws_iam_policy_document.broker_infrastructure[each.key].json
+    ],
+    [data.aws_iam_policy_document.backend_permissions[each.key].json],
+  )
 }
