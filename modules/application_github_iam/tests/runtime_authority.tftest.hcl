@@ -194,23 +194,24 @@ run "reject_foreign_role_namespace" {
 run "multiple_jobs_with_longer_names_fit_policy_limits" {
   command = plan
   variables {
+    ecs_task_infrastructure    = { job_keys = ["a", "b"] }
     broker_completion_delivery = { alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms" }
     scheduler_infrastructure = {
-      schedule_keys   = ["archive", "report"]
+      schedule_keys   = ["a", "b"]
       alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms"
     }
-    name_prefix = "unit-platform-dev-customer"
+    name_prefix = "tf-secure-baseline-staging-customer-one"
     runtime_roles = {
       for suffix in [
-        "job-broker-execution", "archive-launcher", "archive-ecs-execution", "archive-ecs-task", "archive-scheduler-execution",
-        "report-launcher", "report-ecs-execution", "report-ecs-task", "report-scheduler-execution",
-      ] : "unit-platform-dev-customer-${suffix}" => var.runtime_roles["unit-dev-demo-archive-ecs-task"]
+        "job-broker-execution", "a-launcher", "a-ecs-execution", "a-ecs-task", "a-scheduler-execution",
+        "b-launcher", "b-ecs-execution", "b-ecs-task", "b-scheduler-execution",
+      ] : "tf-secure-baseline-staging-customer-one-${suffix}" => var.runtime_roles["unit-dev-demo-archive-ecs-task"]
     }
   }
   assert {
     condition = (
       length(aws_iam_policy.runtime_boundary) == 9 && length(aws_iam_policy.runtime_role_management) == 3 &&
-      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery), values(aws_iam_policy.scheduler_infrastructure)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
+      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery), values(aws_iam_policy.scheduler_infrastructure), values(aws_iam_policy.ecs_task_infrastructure)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
     )
     error_message = "Multiple independently bounded jobs must retain exact grants while fitting managed-policy size limits. Apply ceiling: ${length(aws_iam_policy.deployment_boundary["apply"].policy)}."
   }
@@ -404,6 +405,8 @@ run "empty_runtime_roles_preserve_backend_only_deployment" {
       length(aws_iam_policy.runtime_boundary) == 0 &&
       length(data.aws_iam_policy_document.runtime_boundary) == 0 &&
       length(aws_iam_policy.deployment_boundary) == 0 &&
+      length(aws_iam_policy.ecs_task_infrastructure) == 0 &&
+      length(aws_iam_role_policy_attachment.ecs_task_infrastructure) == 0 &&
       length(aws_iam_policy.scheduler_infrastructure) == 0 &&
       length(aws_iam_role_policy_attachment.scheduler_infrastructure) == 0 &&
       length(output.runtime_permissions_boundary_arns) == 0 &&
@@ -416,6 +419,7 @@ run "empty_runtime_roles_preserve_backend_only_deployment" {
 run "compact_boundary_preserves_sensitive_conditions" {
   command = plan
   variables {
+    ecs_task_infrastructure    = { job_keys = ["archive"] }
     broker_completion_delivery = { alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms" }
     scheduler_infrastructure = {
       schedule_keys   = ["archive"]
