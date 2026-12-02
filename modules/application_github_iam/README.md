@@ -6,8 +6,9 @@ permission boundaries; they are separate from the application workload state.
 The module reuses the account's existing GitHub OIDC provider.
 
 **Current scope:** dedicated backend access, with optional broker infrastructure,
-runtime-role management and broker Lambda deployment permissions. Account-bootstrap
-also owns the runtime-role boundaries, including mandatory broker invocation and
+runtime-role management, broker Lambda deployment and completion-delivery
+permissions. Account-bootstrap also owns the runtime-role boundaries, including
+mandatory broker invocation and
 launcher-assumption restrictions. Protected artifact publication,
 application composition and the remaining deployment/invocation controls are still
 pending; these roles do not yet provide a complete application deployment workflow.
@@ -25,10 +26,11 @@ pending; these roles do not yet provide a complete application deployment workfl
 Neither role receives state-object deletion or backend administration grants.
 Backend CMK encryption/decryption is restricted to the selected account, regional S3
 service and bucket ARN encryption context, matching the backend's S3 Bucket Keys.
-Without runtime-role authority, each role's managed policy is both its grant and
-permissions boundary. When `runtime_roles` is nonempty, a separate deployment
-boundary limits the combined grants; it is never attached as a permission grant.
-All of these policies remain under account-bootstrap control.
+When `runtime_roles` is nonempty or `broker_completion_delivery` is configured,
+a separate deployment boundary limits the combined grants; it is never attached
+as a permission grant. Otherwise, each role's existing managed policy serves as
+both its grant and permissions boundary. All policies remain under account-bootstrap
+control.
 
 When `broker_infrastructure` is configured, the combined policy also permits:
 
@@ -80,6 +82,18 @@ approved S3 artifact version. KMS use is restricted to the approved keys and
 Lambda/S3 service paths. This scope grants no artifact publishing, Lambda
 invocation or Lambda resource-policy administration.
 
+The optional `broker_completion_delivery` scope lets Plan read the completion
+EventBridge rule, its targets and the four broker failure alarms. Apply can also
+manage those resources. The exact grants restrict target writes to the broker's
+completion queue and alarm actions to the approved SNS topic, rejecting missing
+destination context. Both roles explicitly deny `events:PutEvents`,
+`cloudwatch:PutMetricData` and `cloudwatch:SetAlarmState`.
+
+These permissions cover the existing rule and alarms; the SNS topic is managed
+separately. Protected deployment must preserve the event pattern, DLQ, complete
+event payload, alarm configuration and disabled activation settings. The target
+ARN condition does not constrain the DLQ or input transformation.
+
 ## Account Configuration
 
 The existing `dev`, `staging` and `prod` account roots call this module through
@@ -104,10 +118,14 @@ application_deployments = {
       lock_object_arn  = "arn:aws:s3:::example-dev-reports-state/application.tfstate.tflock"
       cmk_arn          = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
     }
-    # Optional; omit to retain backend-only permissions.
+    # Optional broker infrastructure permissions.
     broker_infrastructure = {
       execution_ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
       broker_log_cmk_arn       = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
+    }
+    # Optional; requires broker_infrastructure above.
+    broker_completion_delivery = {
+      alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:example-dev-reports-alarms"
     }
   }
 }
@@ -139,10 +157,15 @@ An artifact CMK is optional. These CMKs must be in the same account and Region a
 distinct from the backend key. The artifact-read restriction does not replace
 protected workflow approval of the code actually supplied to Lambda.
 
+`broker_completion_delivery` requires `broker_infrastructure` and an exact
+`alarm_topic_arn` in the same account and Region. It can be configured before
+runtime roles or Lambda deployment permissions. Its default `null` adds no
+completion-delivery grants.
+
 ## Module Interface
 
-All inputs except `broker_infrastructure`, `runtime_roles` and `broker_lambda`
-are required; see [variables.tf](variables.tf).
+All inputs except `broker_infrastructure`, `runtime_roles`, `broker_lambda` and
+`broker_completion_delivery` are required; see [variables.tf](variables.tf).
 
 | Input | Purpose |
 | --- | --- |
@@ -154,6 +177,7 @@ are required; see [variables.tf](variables.tf).
 | `broker_infrastructure` | Optional approved `execution_ledger_cmk_arn` and `broker_log_cmk_arn`; defaults to `null` |
 | `runtime_roles` | Exact runtime role names mapped to approved `boundary_policy_json` and optional `managed_policy_arns`; defaults to `{}` |
 | `broker_lambda` | Optional `environment_cmk_arn` and `artifact` containing `object_arn`, `version_id` and optional `cmk_arn`; defaults to `null` |
+| `broker_completion_delivery` | Optional approved `alarm_topic_arn` for completion-rule and broker failure-alarm permissions; defaults to `null` |
 
 The [outputs](outputs.tf) are `roles`, containing `plan_role_arn` and
 `apply_role_arn`; `permissions_boundary_arns`, keyed by `plan` and `apply`; and
@@ -182,14 +206,16 @@ the disabled state.
 
 ## Tests
 
-Coverage comprises **36 offline Terraform tests**: 27 module cases across
-[deployment](tests/deployment.tftest.hcl) and
-[runtime authority](tests/runtime_authority.tftest.hcl), plus three wiring tests
+Coverage comprises **45 offline Terraform tests**: 33 module cases across
+[deployment](tests/deployment.tftest.hcl),
+[runtime authority](tests/runtime_authority.tftest.hcl) and
+[completion delivery](tests/completion_delivery.tftest.hcl), plus four wiring tests
 in each account root. They cover trust, backend/broker scope, exact role/boundary
 pairings, service-scoped `PassRole`, Lambda/artifact/KMS restrictions, separate
-ceilings and grants, policy size and rejected inputs. Four runtime-boundary cases
-cover invocation/launcher restrictions, preservation of caller statements,
-configurations without launchers and backend-only compatibility. Module tests render policy
-JSON locally with fixed AWS identity data; account tests use mocked AWS. All runs
-are plan-only and included in the Terraform Module Tests workflow. They do not
+ceilings and grants, policy size and rejected inputs. Coverage also checks invocation
+and launcher restrictions, preservation of caller statements, optional-scope
+compatibility, exact delivery resources and required queue/SNS destination conditions.
+Module tests render policy JSON locally with fixed AWS identity data; account
+tests use mocked AWS. All runs are plan-only and included in the Terraform Module
+Tests workflow. They do not
 establish effective authorization in a deployed AWS account.
