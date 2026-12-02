@@ -16,8 +16,10 @@ data "aws_iam_policy_document" "deployment_boundary" {
       "ecs:RunTask", "ecs:StartTask", "ecs:ExecuteCommand", "lambda:Invoke*", "sts:AssumeRole",
       "sqs:*Message*", "sqs:PurgeQueue", "dynamodb:*Item", "dynamodb:Query", "dynamodb:Scan", "dynamodb:GetRecords", "dynamodb:PartiQL*",
       "iam:DeleteRolePermissionsBoundary", "iam:CreatePolicy*", "iam:DeletePolicy*", "iam:SetDefaultPolicyVersion",
-      ], var.broker_completion_delivery == null ? [] : [
-      "events:PutEvents", "cloudwatch:PutMetricData", "cloudwatch:SetAlarmState",
+      ],
+      var.broker_completion_delivery == null ? [] : ["events:PutEvents"],
+      var.broker_completion_delivery == null && var.scheduler_infrastructure == null ? [] : [
+        "cloudwatch:PutMetricData", "cloudwatch:SetAlarmState",
     ])
 
     resources = ["*"]
@@ -46,45 +48,57 @@ data "aws_iam_policy_document" "deployment_boundary" {
   # Exact grants retain delivery conditions. Keep backend I/O,
   # keys, PassRole, role creation and mapping operations in separate statements.
   # Mapping ARNs must stay out: Lambda function tagging must not grant mapping
-  # tag writes. Exact delivery grants select four alarms within this namespace.
+  # tag writes. Exact delivery grants select the approved failure alarms.
   statement {
     effect = "Allow"
-    actions = distinct(concat(
-      flatten([
-        for s in data.aws_iam_policy_document.broker_infrastructure[each.key].statement :
-        [for action in s.actions : lookup(local.deployment_boundary_action_groups, action, action) if !startswith(action, "kms:")] if s.effect == "Allow" && s.sid != "RegionalLogGroupDiscovery"
-      ]),
+    # Translate configuration actions through the mode's reviewed families.
+    # Unmapped actions remain literal; deduplicate only after translation.
+    actions = distinct([
+      for action in concat(
+        flatten([
+          for s in data.aws_iam_policy_document.broker_infrastructure[each.key].statement :
+          [for action in s.actions : action if !startswith(action, "kms:")] if s.effect == "Allow" && s.sid != "RegionalLogGroupDiscovery"
+        ]),
 
-      var.broker_completion_delivery == null ? [] : flatten([
-        for s in data.aws_iam_policy_document.broker_completion_delivery[each.key].statement : tolist(s.actions) if s.effect == "Allow"
-      ]),
+        var.broker_completion_delivery == null ? [] : flatten([
+          for s in data.aws_iam_policy_document.broker_completion_delivery[each.key].statement : tolist(s.actions) if s.effect == "Allow"
+        ]),
 
-      local.runtime_enabled ? concat([
-        "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListRoleTags",
-        "iam:GetPolicy*", "iam:ListPolicyVersions",
-        ], each.key == "apply" ? [
-        "iam:DeleteRole", "iam:UpdateRole", "iam:*RolePolicy", "iam:TagRole", "iam:UntagRole", "iam:ListInstanceProfilesForRole",
-      ] : []) : [],
+        var.scheduler_infrastructure == null ? [] : flatten([
+          for s in data.aws_iam_policy_document.scheduler_infrastructure[each.key].statement : tolist(s.actions) if s.effect == "Allow"
+        ]),
 
-      var.broker_lambda == null ? [] : concat([
-        "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetFunctionCodeSigningConfig",
-        "lambda:GetFunctionConcurrency", "lambda:ListVersionsByFunction", "lambda:ListTags",
-        ], each.key == "apply" ? [
-        "lambda:CreateFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration",
-        "lambda:DeleteFunction", "lambda:PutFunctionConcurrency", "lambda:TagResource", "lambda:UntagResource",
-      ] : []),
-    ))
+        local.runtime_enabled ? concat([
+          "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListRoleTags",
+          "iam:GetPolicy*", "iam:ListPolicyVersions",
+          ], each.key == "apply" ? [
+          "iam:DeleteRole", "iam:UpdateRole", "iam:*RolePolicy", "iam:TagRole", "iam:UntagRole", "iam:ListInstanceProfilesForRole",
+        ] : []) : [],
+
+        var.broker_lambda == null ? [] : concat([
+          "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetFunctionCodeSigningConfig",
+          "lambda:GetFunctionConcurrency", "lambda:ListVersionsByFunction", "lambda:ListTags",
+          ], each.key == "apply" ? [
+          "lambda:CreateFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration",
+          "lambda:DeleteFunction", "lambda:PutFunctionConcurrency", "lambda:TagResource", "lambda:UntagResource",
+        ] : []),
+      ) : lookup(local.deployment_boundary_action_groups[each.key], action, action)
+    ])
 
     resources = distinct(concat([
       "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-broker-*",
       "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-completion-*",
       local.broker_ledger_arn, local.broker_log_group_arn, "${local.broker_log_group_arn}:*",
-      ], var.broker_completion_delivery == null ? [] : [
-      local.broker_completion_rule_arn,
-      "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-*",
-      ], local.runtime_enabled ? concat([
-        "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*",
-        "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${var.name_prefix}-*-boundary",
+      ], var.broker_completion_delivery == null ? [] : [local.broker_completion_rule_arn],
+      var.broker_completion_delivery == null && var.scheduler_infrastructure == null ? [] : [
+        "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-*",
+        ], var.scheduler_infrastructure == null ? [] : [
+        local.scheduler_group_arn,
+        "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_account}:schedule/${local.scheduler_group_name}/${var.name_prefix}-*",
+        "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-*-scheduler-dlq",
+        ], local.runtime_enabled ? concat([
+          "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*",
+          "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${var.name_prefix}-*-boundary",
       ], flatten([for role in values(var.runtime_roles) : tolist(role.managed_policy_arns)])) : [],
       var.broker_lambda == null ? [] : [local.broker_function_arn],
     ))

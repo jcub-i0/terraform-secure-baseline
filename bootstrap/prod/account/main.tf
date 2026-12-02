@@ -44,4 +44,5 @@ module "application_github_iam" {
   runtime_roles              = each.value.runtime_roles
   broker_lambda              = each.value.broker_lambda
   broker_completion_delivery = each.value.broker_completion_delivery
+  scheduler_infrastructure   = each.value.scheduler_infrastructure
 }

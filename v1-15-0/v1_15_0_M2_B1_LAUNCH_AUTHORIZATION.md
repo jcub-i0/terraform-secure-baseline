@@ -316,10 +316,11 @@ and failure alarms. PR #1009 also implements dedicated application backend
 storage in the existing environment state-bootstrap roots. The
 `application_github_iam` checkpoint adds account-owned Plan/Apply identities,
 exact backend grants, optional scoped broker infrastructure, runtime-role and
-Lambda deployment permissions, completion-rule and failure-alarm permissions,
+Lambda deployment permissions, scoped completion and Scheduler delivery
+infrastructure grants,
 independently owned runtime boundaries with broker
 invocation/launcher-assumption restrictions, and deployment-role runtime/data
-denials, with 45 offline Terraform tests.
+denials, with 55 offline Terraform tests.
 Broader deployment/invocation protections, gate initialization,
 delivery integration and key-policy wiring, lifecycle coordination, runtime
 monitoring, recovery, and live qualification remain open.
@@ -1414,10 +1415,11 @@ Plan/Apply environments after colon encoding and case folding. Plan can read
 the exact state object; Apply can also write it. Both can manage the exact lock
 object and use the backend CMK through regional S3 with the account/bucket
 conditions required by S3 Bucket Keys. Neither receives state-deletion or backend
-administration grants. When neither runtime authority nor completion delivery is
-configured, each existing managed policy is attached to its role and used as its
-permissions boundary. Either scope selects a separate deployment ceiling; the exact
-grants stay attached and the broader ceiling is never attached as a permission grant.
+administration grants. When runtime authority, completion delivery and Scheduler
+infrastructure scope are all absent, each existing managed policy is attached to
+its role and used as its permissions boundary. Any of these scopes selects a
+separate deployment ceiling; the exact grants stay attached and the broader
+ceiling is never attached as a permission grant.
 Backend-only access remains the default.
 GitHub repository/environment protections and trusted workflow code remain
 separately governed prerequisites; IAM trust alone does not establish them.
@@ -1525,19 +1527,6 @@ DLQ, both completion DLQs and EventBridge failure to deliver to its DLQ.
 explicitly deny `events:PutEvents`, `cloudwatch:PutMetricData` and
 `cloudwatch:SetAlarmState`.
 
-The separate deployment ceiling now supports completion scope without runtime
-authority. It combines compatible configuration statements and unconditional
-denials, and uses narrow action families to fit the managed-policy limit. Existing
-exact grants retain explicit actions; future actions matching a boundary pattern
-still require an independently approved grant. The ceiling selects the exact
-completion rule and application alarm namespace; the delivery grant selects the
-four exact alarms and enforces destination conditions. Backend statements are
-shared through `aws_iam_policy_document.backend_permissions`; final serialization
-still removes optional Sids. Backend conditions, service-scoped `PassRole`, required
-runtime boundaries, mapping function restrictions and artifact-version restrictions
-are preserved. The longer-name, two-job fixture with completion scope produces a
-5,956-character Apply ceiling; larger configurations remain subject to policy limits.
-
 The target condition does not cover `DeadLetterConfigArn` or input transformation.
 The complete ECS event, event pattern, DLQ, alarm settings and activation state
 remain protected deployment responsibilities. This checkpoint adds no event
@@ -1545,8 +1534,64 @@ infrastructure or runtime activation: concurrency stays zero, both mappings and
 the completion rule remain disabled, and effective delivery/key-policy behavior
 still requires qualification.
 
-This authority checkpoint has **45 passing offline Terraform tests**, separate
-from the backend's 14 cases above: 33 module cases and four wiring cases per
+**Implemented scoped Scheduler deployment permissions:** the optional
+`scheduler_infrastructure = { schedule_keys, alarm_topic_arn }` input is forwarded
+through all three account roots. It requires broker infrastructure scope, nonempty
+exact schedule keys with registered `<name_prefix>-<key>-scheduler-execution`
+roles, and one exact SNS topic in the same account and Region. Keys identify the
+Scheduler module's `schedules` entries, not necessarily their payload job keys.
+The default `null` adds no policies or attachments; completion scope is not required.
+
+The account-owned policies in
+[`scheduler_infrastructure_policies.tf`](../modules/application_github_iam/scheduler_infrastructure_policies.tf)
+give Plan configuration reads on the exact application schedule group, approved
+schedules, per-schedule DLQs and alarms. Apply receives their lifecycle permissions;
+alarm writes require every action destination to match the approved SNS topic,
+with missing context rejected. Both roles deny `cloudwatch:PutMetricData` and
+`cloudwatch:SetAlarmState`. Existing role-management and service-scoped `PassRole`
+grants are reused; the new policy adds no queue message or runtime execution grants.
+
+Scheduler exposes no IAM condition for target ARN, payload or disabled state.
+Protected configuration must preserve those settings and the intended execution
+role. Registered execution-role ceilings must constrain broker/DLQ delivery and
+encryption access; `PassRole` alone does not bind each schedule to one role.
+The group remains application-dedicated, and group deletion requires protected
+lifecycle sequencing and live authorization qualification. Deployment policies and
+boundaries remain account-bootstrap-owned; application resource ownership and
+existing outputs are unchanged. This checkpoint does not activate schedules.
+
+**Deployment-boundary compaction:** the combined configuration statement now
+translates actions through separate Plan/Apply maps before deduplication. Shared
+read families include `lambda:GetFunction*`, `iam:GetRole*`, `iam:List*Role*` and
+`dynamodb:Describe*`; Apply additionally uses lifecycle/tagging families such as
+`scheduler:*Schedule`, `scheduler:*ScheduleGroup` and `scheduler:*TagResource`.
+Some read families match additional metadata APIs. Existing identity grants retain
+explicit actions, exact resources and conditions; the ceiling itself grants no
+permissions. Additional or future matching actions still need a separate grant.
+
+The ceiling adds the exact schedule group and application-scoped schedule/DLQ
+namespaces, and includes the alarm namespace when either delivery scope is present.
+Exact grants select individual schedules, queues and alarms and enforce alarm
+destinations. Completion scope still works without runtime roles. Backend statements
+remain shared through `aws_iam_policy_document.backend_permissions`, and final
+serialization removes optional Sids. Backend conditions and exact KMS grant
+restrictions are preserved, alongside the separate service-scoped `PassRole`,
+required runtime-boundary, function-bound mapping and artifact-version statements.
+Mapping ARNs remain outside the
+general configuration statement, preserving the restriction on mapping tag writes.
+
+The longer-name, two-job fixture including completion and Scheduler scope renders
+a **4,151-character Plan boundary** and **5,937-character Apply boundary**, leaving
+207 characters under the 6,144-character managed-policy limit, excluding whitespace,
+for Apply. Scheduler's
+exact Plan/Apply grants are 1,447/2,307 characters. These are fixture measurements,
+not capacity guarantees for other names, policy lists or additional scopes; future
+extensions must retain policy-size checks. The existing identity grants remain
+unchanged by compaction, and broker concurrency, mappings and completion-rule
+activation settings are unchanged.
+
+This authority checkpoint has **55 passing offline Terraform tests**, separate
+from the backend's 14 cases above: 40 module cases and five wiring cases per
 account root. Coverage includes exact role/boundary pairings, service-scoped
 `PassRole`, Lambda/artifact/KMS restrictions, separation of ceilings from grants,
 policy size and rejected inputs, alongside the existing trust/backend/broker cases.
@@ -1554,11 +1599,15 @@ Four runtime-boundary cases cover invocation and launcher restrictions with perm
 ceilings, preservation of caller Allow/Deny statement IDs, no-launcher configurations
 and backend-only compatibility. Five completion cases cover exact resources and
 destination conditions, completion-only authority, missing broker scope and
-foreign/wildcard topic rejection. A further case checks sensitive conditions after
-boundary compaction; the existing multi-job size case now includes completion grants.
+foreign/wildcard topic rejection. Seven Scheduler cases cover Plan reads, exact
+resources and role passing, alarm destinations, unregistered/wildcard/empty schedule
+keys and foreign/wildcard topic rejection. A further case checks sensitive
+conditions after boundary compaction; the existing multi-job size case now includes
+both completion and Scheduler grants.
 The backend assertion checks all statements in the shared document without filtering
 by Sid prefix. Account tests mock AWS to check defaults, provider/role wiring,
-boundary outputs and completion scope without runtime roles.
+boundary outputs, completion scope without runtime roles and configured Scheduler
+scope with registered execution roles.
 The related boundary-attachment suites contain **51 cases** across
 `ecs_workload_iam` (12), `ecs_job_broker` (29) and `ecs_job_scheduler` (10).
 All runs are plan-only and included in the Terraform Module Tests workflow. This

@@ -174,3 +174,58 @@ run "completion_scope_selects_separate_boundary" {
     error_message = "The account root must forward completion delivery independently of runtime roles and select its separate deployment ceiling."
   }
 }
+
+run "scheduler_scope_reuses_registered_runtime_roles" {
+  command = plan
+  variables {
+    enable_github_oidc  = true
+    owner_github        = "example"
+    repo_github         = "foundation"
+    tf_state_bucket_arn = "arn:aws:s3:::unit-foundation-state"
+    application_deployments = {
+      demo = {
+        github = {
+          repository        = "example/platform"
+          plan_environment  = "demo-prod-plan"
+          apply_environment = "demo-prod-apply"
+        }
+        backend = {
+          bucket_arn       = "arn:aws:s3:::unit-prod-demo-state"
+          state_object_arn = "arn:aws:s3:::unit-prod-demo-state/application.tfstate"
+          lock_object_arn  = "arn:aws:s3:::unit-prod-demo-state/application.tfstate.tflock"
+          cmk_arn          = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+        }
+        broker_infrastructure = {
+          execution_ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+          broker_log_cmk_arn       = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
+        }
+        scheduler_infrastructure = {
+          schedule_keys   = ["archive"]
+          alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms"
+        }
+        runtime_roles = {
+          "unit-prod-demo-archive-scheduler-execution" = {
+            boundary_policy_json = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Deny", Action = "*", Resource = "*" }] })
+          }
+        }
+      }
+    }
+  }
+  override_resource {
+    target          = module.platform_github_iam[0].aws_iam_openid_connect_provider.github
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+  }
+  override_resource {
+    target          = module.application_github_iam["demo"].aws_iam_policy.deployment_boundary["apply"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:policy/application-deployment/unit-prod-demo-apply-boundary" }
+  }
+  assert {
+    condition = (
+      module.application_github_iam["demo"].permissions_boundary_arns["apply"] == "arn:aws:iam::123456789012:policy/application-deployment/unit-prod-demo-apply-boundary" &&
+      toset(keys(output.application_runtime_permissions_boundary_arns["demo"])) == toset(["unit-prod-demo-archive-scheduler-execution"])
+    )
+    error_message = "The account root must forward Scheduler infrastructure and its registered execution role and select the separate deployment ceiling."
+  }
+}
