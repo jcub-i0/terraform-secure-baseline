@@ -316,8 +316,9 @@ and failure alarms. PR #1009 also implements dedicated application backend
 storage in the existing environment state-bootstrap roots. The
 `application_github_iam` checkpoint adds account-owned Plan/Apply identities,
 exact backend grants, optional scoped broker infrastructure, runtime-role and
-Lambda deployment permissions, independently owned runtime boundaries and
-deployment-role runtime/data denials, with 32 offline Terraform tests.
+Lambda deployment permissions, independently owned runtime boundaries with broker
+invocation/launcher-assumption restrictions, and deployment-role runtime/data
+denials, with 36 offline Terraform tests.
 Broader deployment/invocation protections, gate initialization,
 delivery integration and key-policy wiring, lifecycle coordination, runtime
 monitoring, recovery, and live qualification remain open.
@@ -1065,9 +1066,9 @@ kind and producer attribution. Body fields cannot select that trusted route or
 identity. Creating this object, matching queue ARN or `SenderId`, or checking
 event shape does not authenticate an invocation. Tests simulate the trusted
 boundary. The production bootstrap checks queue and sender metadata. Request and
-completion queue restrictions are now defined, but concrete AWS invocation restrictions,
-deployment protections, and bypass prevention still require implementation and
-qualification.
+completion queue restrictions and invocation/launcher restrictions for registered
+runtime roles are now defined. Protection against other identities, deployment
+controls and remaining bypass prevention still require integration and qualification.
 
 Requests load the supplied protected catalog and require its application/environment
 to match runtime scope before admission. Completion uses the original launch
@@ -1473,6 +1474,26 @@ boundaries. Valid legacy optional behavior and the broker's shared-boundary fall
 are preserved; explicit broker/launcher values take precedence. These attachment
 interfaces do not themselves wire the protected application composition.
 
+The generated runtime ceilings now add mandatory restrictions alongside the
+supplied policy. All registered runtime roles, including the broker and launchers,
+receive a `lambda:Invoke*` Deny on this application's broker ARN and its qualified
+versions/aliases. A second Deny covers `sts:AssumeRole` on the exact registered
+launcher ARNs. It is unconditional for other runtime roles; for the broker role,
+`ArnNotEqualsIfExists` on `lambda:SourceFunctionArn` denies missing or different
+function context. The expected ARN is unqualified, so it does not pin a version.
+Matching context only avoids this Deny; the existing grant, approved ceiling and
+launcher trust must still authorize assumption.
+
+The source-function condition applies only to launcher assumption, preserving
+service-side SQS polling that does not carry this context. It does not authenticate
+an incoming SQS-shaped event. The added statements omit Sids so composition
+preserves caller-supplied Allow and Deny statements without ID collisions. With
+no registered launchers, the launcher statement is omitted; an empty
+`runtime_roles` map retains backend-only behavior. Inputs, outputs, resource
+addresses, state ownership and activation settings are unchanged. These controls
+apply to registered roles with their generated boundaries attached; other
+identities and effective delivery still require separate protection and qualification.
+
 `broker_lambda` requires the approved broker role and grants deployment access to
 the named function and its mappings, plus read-only access to one S3 artifact
 version outside the state bucket. Mapping creation uses `Resource = "*"` with an
@@ -1484,11 +1505,15 @@ protected publication and workflow approval remain required. Apply can change
 concurrency and mapping configuration, so the disabled state remains a protected
 deployment requirement, not an IAM-enforced activation lock.
 
-This authority checkpoint has **32 passing offline Terraform tests**, separate
-from the backend's 14 cases above: 23 module cases and three wiring cases per
+This authority checkpoint has **36 passing offline Terraform tests**, separate
+from the backend's 14 cases above: 27 module cases and three wiring cases per
 account root. Coverage includes exact role/boundary pairings, service-scoped
 `PassRole`, Lambda/artifact/KMS restrictions, separation of ceilings from grants,
 policy size and rejected inputs, alongside the existing trust/backend/broker cases.
+Four added cases cover invocation and launcher restrictions with permissive caller
+ceilings, preservation of caller Allow/Deny statement IDs, no-launcher configurations
+and backend-only compatibility. The multi-job size check now includes composed
+runtime boundaries.
 Account tests mock AWS to check defaults, provider/role wiring and boundary outputs.
 The related boundary-attachment suites contain **51 cases** across
 `ecs_workload_iam` (12), `ecs_job_broker` (29) and `ecs_job_scheduler` (10).
