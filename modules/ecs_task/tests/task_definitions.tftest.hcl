@@ -50,10 +50,11 @@ run "independent_jobs" {
   assert {
     condition = (
       length(aws_ecs_task_definition.jobs) == 2 &&
-      length(aws_cloudwatch_log_group.job_logs) == 2
+      length(aws_cloudwatch_log_group.job_logs) == 2 &&
+      alltrue([for task in values(aws_ecs_task_definition.jobs) : task.skip_destroy == false])
     )
 
-    error_message = "Two jobs must produce two task definitions and log groups."
+    error_message = "Two jobs must produce two task definitions and log groups, retaining the existing deregistration default."
   }
 
   assert {
@@ -314,4 +315,25 @@ run "reject_missing_dependency" {
   }
 
   expect_failures = [var.tasks]
+}
+
+
+run "protected_deployment_retains_task_definitions" {
+  command = plan
+  variables {
+    retain_task_definitions = true
+    tasks = {
+      worker = {
+        image              = "worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        cpu                = 256
+        memory             = 512
+        execution_role_arn = "arn:aws:iam::123456789012:role/worker-execution"
+        task_role_arn      = "arn:aws:iam::123456789012:role/worker-task"
+      }
+    }
+  }
+  assert {
+    condition     = aws_ecs_task_definition.jobs["worker"].skip_destroy == true
+    error_message = "Protected deployments must retain task-definition revisions for separate retirement."
+  }
 }
