@@ -138,6 +138,9 @@ variable "application_deployments" {
       schedule_keys   = set(string)
       alarm_topic_arn = string
     }))
+    ecs_task_infrastructure = optional(object({
+      job_keys = set(string)
+    }))
     broker_infrastructure = optional(object({
       execution_ledger_cmk_arn = string
       broker_log_cmk_arn       = string

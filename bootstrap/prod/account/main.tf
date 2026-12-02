@@ -45,4 +45,5 @@ module "application_github_iam" {
   broker_lambda              = each.value.broker_lambda
   broker_completion_delivery = each.value.broker_completion_delivery
   scheduler_infrastructure   = each.value.scheduler_infrastructure
+  ecs_task_infrastructure    = each.value.ecs_task_infrastructure
 }
