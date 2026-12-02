@@ -38,7 +38,7 @@ locals {
   runtime_launcher_role_arns = [
     for name, arn in local.runtime_role_arns : arn if endswith(name, "-launcher")
   ]
-  
+
   # Derive these exact ARNs so bootstrap does not need application-state outputs.
   runtime_boundary_arns = {
     for name in keys(var.runtime_roles) :
