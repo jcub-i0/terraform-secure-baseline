@@ -68,6 +68,11 @@ data "aws_iam_policy_document" "deployment_boundary" {
           for s in data.aws_iam_policy_document.scheduler_infrastructure[each.key].statement : tolist(s.actions) if s.effect == "Allow"
         ]),
 
+        var.ecs_task_infrastructure == null ? [] : flatten([
+          for s in data.aws_iam_policy_document.ecs_task_infrastructure[each.key].statement :
+          tolist(s.actions) if s.effect == "Allow" && s.sid != "RegionalTaskDefinitionRead"
+        ]),
+
         local.runtime_enabled ? concat([
           "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListRoleTags",
           "iam:GetPolicy*", "iam:ListPolicyVersions",
@@ -86,9 +91,11 @@ data "aws_iam_policy_document" "deployment_boundary" {
     ])
 
     resources = distinct(concat([
-      "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-broker-*",
-      "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-completion-*",
-      local.broker_ledger_arn, local.broker_log_group_arn, "${local.broker_log_group_arn}:*",
+      # Compact broker namespaces only in this ceiling. Exact grants still
+      # select individual queues and the one broker log group; the log pattern
+      # covers both ARN forms and can also match names with a broker suffix.
+      "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-*",
+      local.broker_ledger_arn, "${local.broker_log_group_arn}*",
       ], var.broker_completion_delivery == null ? [] : [local.broker_completion_rule_arn],
       var.broker_completion_delivery == null && var.scheduler_infrastructure == null ? [] : [
         "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-*",
@@ -101,12 +108,19 @@ data "aws_iam_policy_document" "deployment_boundary" {
           "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${var.name_prefix}-*-boundary",
       ], flatten([for role in values(var.runtime_roles) : tolist(role.managed_policy_arns)])) : [],
       var.broker_lambda == null ? [] : [local.broker_function_arn],
+      var.ecs_task_infrastructure == null ? [] : [
+        "arn:${data.aws_partition.current.partition}:ecs:${local.regional_account}:task-definition/${var.name_prefix}-job-*:*",
+        "arn:${data.aws_partition.current.partition}:logs:${local.regional_account}:log-group:/aws/ecs/${var.name_prefix}/jobs/*",
+      ],
     ))
   }
 
   statement {
-    effect    = "Allow"
-    actions   = ["logs:DescribeLogGroups"]
+    effect = "Allow"
+    actions = concat(
+      ["logs:DescribeLogGroups"],
+      var.ecs_task_infrastructure == null ? [] : ["ecs:DescribeTaskDefinition"],
+    )
     resources = ["*"]
 
     condition {
