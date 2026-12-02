@@ -188,3 +188,26 @@ variable "scheduler_infrastructure" {
     error_message = "Scheduler scope requires broker infrastructure, nonempty exact schedule keys with registered execution roles, and one exact SNS topic in this account and region."
   }
 }
+
+variable "ecs_task_infrastructure" {
+  description = "Optional deployment scope for approved job task families and log groups. Each job requires registered ECS execution and task roles; null adds no permissions."
+  type = object({
+    job_keys = set(string)
+  })
+  default = null
+
+  validation {
+    condition = var.ecs_task_infrastructure == null ? true : try(
+      var.broker_infrastructure != null &&
+      length(var.ecs_task_infrastructure.job_keys) > 0 &&
+      alltrue([
+        for key in var.ecs_task_infrastructure.job_keys :
+        can(regex("^[A-Za-z0-9_-]+$", key)) &&
+        contains(keys(var.runtime_roles), "${var.name_prefix}-${key}-ecs-execution") &&
+        contains(keys(var.runtime_roles), "${var.name_prefix}-${key}-ecs-task")
+      ]),
+      false
+    )
+    error_message = "Task deployment requires broker infrastructure and nonempty exact job keys with registered ECS execution and task roles."
+  }
+}

@@ -119,3 +119,11 @@ variable "tasks" {
     error_message = "Primary container dependencies must reference existing sidecars. COMPLETE and SUCCESS require nonessential sidecars. HEALTHY is not yet supported."
   }
 }
+
+
+variable "retain_task_definitions" {
+  description = "Keep task-definition revisions registered when replaced or removed. Retained revisions leave Terraform management and require separate protected retirement."
+  type        = bool
+  default     = false
+  nullable    = false
+}

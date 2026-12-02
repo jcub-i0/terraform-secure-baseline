@@ -89,7 +89,19 @@ locals {
     for key in sort(local.scheduler_keys) :
     "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-${key}-scheduler-dlq-messages"
   ]
-  deployment_boundary_enabled = local.runtime_enabled || var.broker_completion_delivery != null || var.scheduler_infrastructure != null
+
+  # Match ecs_task names so bootstrap can authorize deployment before the
+  # application resources exist, without consuming application-owned state.
+  ecs_task_keys = var.ecs_task_infrastructure == null ? toset([]) : var.ecs_task_infrastructure.job_keys
+  ecs_task_definition_arns = [
+    for key in sort(local.ecs_task_keys) :
+    "arn:${data.aws_partition.current.partition}:ecs:${local.regional_account}:task-definition/${var.name_prefix}-job-${key}:*"
+  ]
+  ecs_task_log_group_arns = [
+    for key in sort(local.ecs_task_keys) :
+    "arn:${data.aws_partition.current.partition}:logs:${local.regional_account}:log-group:/aws/ecs/${var.name_prefix}/jobs/${key}"
+  ]
+  deployment_boundary_enabled = local.runtime_enabled || var.broker_completion_delivery != null || var.scheduler_infrastructure != null || var.ecs_task_infrastructure != null
 
   # Compact only the ceiling; exact account-owned grants keep explicit actions.
   # Apply-only families include reads and writes, so Plan uses the read map only.
@@ -97,20 +109,33 @@ locals {
   # sqs:*Queue also matches PurgeQueue, which remains explicitly denied.
   deployment_boundary_action_groups = {
     for mode in keys(local.deployment_environments) : mode => merge({
+      "sqs:GetQueueAttributes"              = "sqs:GetQueue*"
+      "sqs:GetQueueUrl"                     = "sqs:GetQueue*"
       "dynamodb:DescribeTable"              = "dynamodb:Describe*"
       "dynamodb:DescribeTimeToLive"         = "dynamodb:Describe*"
       "dynamodb:DescribeContinuousBackups"  = "dynamodb:Describe*"
+      "iam:ListPolicyVersions"              = "iam:List*"
+      "lambda:ListTags"                     = "lambda:List*"
+      "lambda:ListVersionsByFunction"       = "lambda:List*"
       "iam:GetRole"                         = "iam:GetRole*"
       "iam:GetRolePolicy"                   = "iam:GetRole*"
-      "iam:ListRolePolicies"                = "iam:List*Role*"
-      "iam:ListAttachedRolePolicies"        = "iam:List*Role*"
-      "iam:ListRoleTags"                    = "iam:List*Role*"
-      "iam:ListInstanceProfilesForRole"     = "iam:List*Role*"
+      "iam:ListRolePolicies"                = "iam:List*"
+      "iam:ListAttachedRolePolicies"        = "iam:List*"
+      "iam:ListRoleTags"                    = "iam:List*"
+      "iam:ListInstanceProfilesForRole"     = "iam:List*"
       "lambda:GetFunction"                  = "lambda:GetFunction*"
       "lambda:GetFunctionConfiguration"     = "lambda:GetFunction*"
       "lambda:GetFunctionCodeSigningConfig" = "lambda:GetFunction*"
       "lambda:GetFunctionConcurrency"       = "lambda:GetFunction*"
       }, mode == "apply" ? {
+      "ecs:TagResource"               = "ecs:*TagResource"
+      "ecs:UntagResource"             = "ecs:*TagResource"
+      "logs:CreateLogGroup"           = "logs:*LogGroup"
+      "logs:DeleteLogGroup"           = "logs:*LogGroup"
+      "events:DescribeRule"           = "events:*Rule"
+      "events:PutRule"                = "events:*Rule"
+      "events:DeleteRule"             = "events:*Rule"
+      "events:ListTargetsByRule"      = "events:*Rule"
       "sqs:CreateQueue"               = "sqs:*Queue"
       "sqs:DeleteQueue"               = "sqs:*Queue"
       "sqs:TagQueue"                  = "sqs:*Queue"

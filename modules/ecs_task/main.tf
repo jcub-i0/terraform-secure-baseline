@@ -17,6 +17,7 @@ resource "aws_ecs_task_definition" "jobs" {
   for_each = var.tasks
 
   family                   = "${var.name_prefix}-job-${each.key}"
+  skip_destroy             = var.retain_task_definitions
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
 
