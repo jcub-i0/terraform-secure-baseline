@@ -325,6 +325,8 @@ The foundation now has opt-in, non-secret SSM contract publication; protected
 application deployments must retain task-definition revisions for platform retirement.
 PR #1020 adds foundation-owned application job keys, scoped service key policies,
 consumer encryption permissions, and optional publication of selected job keys.
+PR #1021 adds the application-side foundation-contract reader with 42 mocked,
+plan-only Terraform runs, including publisher compatibility coverage.
 Broader deployment/invocation protections, gate initialization,
 application composition and delivery integration, lifecycle coordination, runtime
 monitoring, recovery, and live qualification remain open.
@@ -1651,9 +1653,9 @@ cannot establish that approval. The application must resolve the contract during
 Plan; an independently authorized coordinator must recheck the current publication
 under the shared environment lease before Apply and hold the lease through
 acceptance. Changed or missing publication/version evidence requires a fresh
-plan and approval. Consumer checks, approval storage and that coordinator/lease
-remain unimplemented. No publication field activates the broker or proves live
-connectivity, authorization or health.
+plan and approval. PR #1021 implements the Terraform reader checks described below;
+approval storage and that coordinator/lease remain unimplemented. No publication
+field activates the broker or proves live connectivity, authorization or health.
 
 **Deployment-boundary compaction:** the combined configuration statement now
 translates actions through separate Plan/Apply maps before deduplication. Shared
@@ -1745,10 +1747,10 @@ infrastructure grants. Protect broker invocation, launcher assumption,
 direct launches, gate writes and deployment-control changes from other identities.
 The scoped deployment-role permissions do not complete these controls or the
 broader protected-writer contract; broker activation remains disabled.
-Protected artifact publication, foundation-contract consumer validation and the
-independently authorized release coordinator/shared lease remain integration work,
-alongside the application composition. Protected retirement of retained task
-revisions and its live qualification also remain required. No ordinary
+Protected artifact publication and application composition, including wiring the
+implemented foundation-contract reader, remain open. The independently authorized
+release coordinator/shared lease also remains required, as do protected retirement
+of retained task revisions and its live qualification. No ordinary
 image-publishing identity becomes the privileged application-state writer.
 
 Resolve administrative-operation integration during this design. Applications
@@ -1831,6 +1833,55 @@ concurrency remains zero, both mappings and the completion rule remain disabled,
 default to disabled. Activation requires live positive/negative qualification of
 the actual KMS service/encryption contexts, queue delivery, ledger access, and logs,
 including failed Scheduler deliveries reaching the approved encrypted DLQs.
+
+#### Application foundation-contract reader (PR #1021)
+
+**Implemented offline:**
+[`application_foundation_contract`](../modules/application_foundation_contract/README.md)
+reads the current, unqualified SSM parameter through the existing exact Plan-only
+permission, with decryption disabled. It creates no AWS resources or IAM grants
+and does not read foundation state. Required inputs bind the expected account,
+Region and environment to independently supplied publication name, ARN, AWS
+version, digest and foundation source revision. A changed publication fails;
+the reader does not retrieve history or labels to reuse an obsolete approval.
+
+The reader accepts the reviewed schema-v1 fields, including omission of
+`application_job_keys` when jobs are not selected. It rejects unknown fields,
+malformed values, target/revision mismatches, missing selections and invalid
+foundation ARN scopes. GuardDuty participation requires the exact regional agent
+repository reference; disabled participation requires `null`. Both database
+lifecycle eligibility flags must remain `false` for this reader version.
+
+The four guarded outputs are `foundation`, `ecr_repositories`,
+`job_infrastructure` and `publication`. Shared references are explicitly projected
+and subnet maps preserve AZ keys. Repository selection defaults to empty;
+`job_application_id = null` returns no job infrastructure. Selecting an application
+requires its admission gate and all four dedicated job keys, without fallback.
+Every output enforces the document checks. Output filtering does not conceal
+fields from the SSM reader or application Terraform state.
+
+The publication output includes `terraform_value_sha256`, computed before JSON
+decoding or reserialization. Terraform normalizes Unicode strings; the protected
+release process must independently verify the exact UTF-8 Value bytes. Expected
+metadata must not be derived from the same parameter being checked. All inputs
+must be known during Plan; the protected workflow must reject deferred reads and
+unknown publication metadata. Eligibility/approval storage, epoch and saved-plan
+binding, the shared release lease, and the independent pre-Apply recheck remain
+unimplemented. Matching reader outputs do not authorize deployment.
+
+**Coverage:** all 42 mocked, plan-only runs in the
+[`reader` suite](../modules/application_foundation_contract/tests/reader.tftest.hcl)
+passed in the implementation review, including one existing-publisher fixture
+run and its reader compatibility check. Cases cover current and legacy v1
+documents, exact publication/target matching, selections, malformed or unsupported
+documents, reference scopes, GuardDuty metadata and rejected lifecycle eligibility.
+Terraform validation, formatting and whitespace checks also passed. The module
+and its tracked provider lockfile are included in Terraform Module Tests.
+This is offline contract coverage, not live AWS authorization or drift evidence.
+
+Application-root wiring remains separate work. Broker concurrency stays zero,
+both queue mappings and the completion rule remain disabled, and schedules
+default to disabled pending qualification.
 
 #### Focused acceptance cases
 

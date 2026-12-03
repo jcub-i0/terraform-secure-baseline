@@ -78,6 +78,11 @@ with this parameter's exact path. It grants Application Plan only
 `ssm:GetParameter`, without foundation-state access. Apply receives no additional
 SSM permission.
 
+Use the [`application_foundation_contract` reader](../application_foundation_contract/README.md)
+to check the current publication during Plan against independently supplied
+approval metadata and select the references your application needs. Selecting
+a job application requires its admission gate and all four dedicated job keys.
+
 Publication is not deployment approval. Terraform can write the parameter before
 the rest of Foundation Apply finishes. The protected release process must read
 the exact SSM Value bytes after a successful full Apply and validation, then bind
@@ -85,7 +90,7 @@ the parameter identity, AWS version, digest, source revision, eligibility epoch
 and application saved-plan digest to its approval. It must recheck the current
 publication before Apply under the shared environment release lease.
 
-That coordinator, consumer validation and release lease remain separate work.
+The protected release coordinator and shared lease remain separate work.
 Keep workload activation disabled pending qualification; neither this parameter
 nor its Terraform output proves deployment eligibility.
 
@@ -94,5 +99,7 @@ nor its Terraform output proves deployment eligibility.
 [Offline tests](tests/publication.tftest.hcl) cover the allowlisted document,
 source revision, GuardDuty metadata, optional job-key inventory, exact byte limit
 and multibyte overflow. Baseline and environment suites cover optional publication
-and wiring. These are
-mocked, plan-only checks, not live AWS qualification.
+and wiring. The [reader suite](../application_foundation_contract/tests/reader.tftest.hcl)
+has 42 mocked, plan-only runs covering publisher compatibility, publication
+matching, reference selection, and rejection cases. These checks are not live
+AWS qualification.
