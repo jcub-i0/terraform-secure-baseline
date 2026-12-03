@@ -95,3 +95,11 @@ output "rds_configuration" {
     )
   }
 }
+
+output "rds_engine" {
+  description = "Database engine and actual version observed during provider refresh."
+  value = {
+    engine         = aws_db_instance.main.engine
+    engine_version = aws_db_instance.main.engine_version_actual
+  }
+}
