@@ -249,7 +249,7 @@ run "scheduler_iam_policy_contract" {
 
   assert {
     condition = (
-      length(data.aws_iam_policy_document.scheduler_delivery["archive"].statement) == 3 &&
+      length(data.aws_iam_policy_document.scheduler_delivery["archive"].statement) == 4 &&
       {
         for s in data.aws_iam_policy_document.scheduler_delivery["archive"].statement :
         s.sid => {
@@ -272,7 +272,12 @@ run "scheduler_iam_policy_contract" {
           ])
         }
 
-        UseEncryptedSQSQueues = {
+        UseRequestQueueKey = {
+          effect    = "Allow"
+          actions   = toset(["kms:GenerateDataKey", "kms:Decrypt"])
+          resources = toset([var.broker_request_queue_cmk_arn])
+        }
+        UseSchedulerDLQKey = {
           effect = "Allow"
           actions = toset([
             "kms:GenerateDataKey",
