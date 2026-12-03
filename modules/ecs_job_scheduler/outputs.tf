@@ -27,3 +27,16 @@ output "schedules" {
     }
   }
 }
+
+output "execution_roles" {
+  description = "Scheduler producer identities independent of schedule and delivery-policy creation."
+
+  value = {
+    for schedule_key, role in aws_iam_role.scheduler_execution :
+    schedule_key => {
+      arn       = role.arn
+      name      = role.name
+      unique_id = role.unique_id
+    }
+  }
+}

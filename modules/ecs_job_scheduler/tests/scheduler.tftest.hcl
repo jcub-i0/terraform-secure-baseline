@@ -43,7 +43,8 @@ run "empty_schedules" {
       length(aws_iam_role_policy.scheduler_delivery) == 0 &&
       length(aws_cloudwatch_metric_alarm.scheduler_dlq_visible) == 0 &&
       output.schedule_group == null &&
-      length(output.schedules) == 0
+      length(output.schedules) == 0 &&
+      length(output.execution_roles) == 0
     )
 
     error_message = "Empty schedules must create no Scheduler-owned resources."
@@ -365,4 +366,35 @@ run "reject_blank_scheduler_boundary" {
     }
   }
   expect_failures = [var.schedules]
+}
+
+run "producer_identity_output" {
+  command = plan
+
+  variables {
+    schedules = {
+      report = {
+        job_key             = "report"
+        schedule_expression = "rate(1 day)"
+      }
+    }
+  }
+
+  override_resource {
+    target          = aws_iam_role.scheduler_execution["report"]
+    override_during = plan
+    values = {
+      arn       = "arn:aws:iam::123456789012:role/unit-test-dev-report-scheduler-execution"
+      unique_id = "AROAEXAMPLEIDENTITY123"
+    }
+  }
+
+  assert {
+    condition = (
+      output.execution_roles.report.arn == "arn:aws:iam::123456789012:role/unit-test-dev-report-scheduler-execution" &&
+      output.execution_roles.report.name == "unit-test-dev-report-scheduler-execution" &&
+      output.execution_roles.report.unique_id == "AROAEXAMPLEIDENTITY123"
+    )
+    error_message = "Producer identity must expose the IAM unique ID, distinct from the role name, without requiring schedule creation."
+  }
 }
