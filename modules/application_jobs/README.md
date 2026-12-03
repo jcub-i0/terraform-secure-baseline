@@ -1,0 +1,81 @@
+# Application Jobs
+
+Composes standalone ECS jobs, workload IAM, a protected job broker, and optional
+Scheduler schedules for one application/environment in application-owned state.
+It reads approved foundation references through `application_foundation_contract`;
+the foundation continues to own the cluster, repositories, admission gate, and keys.
+
+Runtime delivery is disabled: the broker Lambda and event-source mappings are
+absent, schedules are forced to `DISABLED`, and the completion rule is disabled.
+There is no activation input in this version. Protected artifact/catalog approval
+and live qualification are required before runtime activation.
+
+## Inputs
+
+| Input | Purpose |
+| --- | --- |
+| `cloud_name`, `environment`, `application_id` | Derive the account-bootstrap naming scope `<cloud>-<environment>-<application>` |
+| `account_id`, `primary_region` | Expected deployment target |
+| `expected_publication` | Independently approved parameter name, ARN, version, value SHA-256, and foundation revision |
+| `runtime_permissions_boundary_arns` | Account-bootstrap output map keyed by exact runtime role name |
+| `jobs` | Required nonempty map of job configurations |
+| `schedules` | Optional map targeting declared job keys; defaults to `{}` |
+| `admission_generation` | Protected catalog generation; required when schedules are configured |
+| `on_demand_producer_role_arns` | Additional exact queue producer identities; defaults to `[]` |
+| `retained_completion_job_keys` | Previous job families whose completion events still need coverage; defaults to `[]` |
+
+The expected parameter path is `/<cloud_name>/<environment>/contracts/foundation/v1`.
+Supply release inputs independently of the parameter being checked and keep them
+known during Plan. The reader's protected-release requirements still apply.
+
+Each job specifies `repository_key`, `image_digest`, `cpu`, and `memory`. Images
+are constructed from the selected foundation repository URL and immutable digest.
+Sidecars use the same repository-key/digest model. Optional task settings include
+architecture, command, environment, secret references, volumes, mounts, ephemeral
+storage, and container dependencies. See [variables.tf](variables.tf) for the shape.
+
+Secret references do not grant IAM access. Set `execution_secret_arns`,
+`execution_ssm_parameter_arns`, and `task_execution_kms_key_arns` explicitly for
+startup access; `task_role_managed_policy_arns` controls application task policies.
+Supply secret references, not secret values, in configuration.
+
+Every generated role must have its exact account-owned
+`application-runtime/<role-name>-boundary` policy. Account bootstrap owns these
+policies and the deployer's scope; this module only attaches them. Extra boundary
+entries are ignored. There is no shared-boundary fallback.
+
+Scheduler roles are added to the request queue's producer allowlist alongside
+explicit on-demand roles. With neither, all request submissions are denied.
+On-demand producers still need separate SQS/KMS identity grants and approved broker
+catalog entries. Queue authorization alone does not authorize a job.
+
+The application request key encrypts the request queue, processing DLQ, and
+Scheduler DLQs; separate completion, ledger, and log keys protect those resources.
+Foundation configuration must approve each Scheduler DLQ in its key policy.
+
+## Outputs
+
+| Output | Contents |
+| --- | --- |
+| `name_prefix` | Derived application naming scope |
+| `foundation_publication` | Observed publication identity, including `terraform_value_sha256` |
+| `foundation`, `job_infrastructure` | Reviewed shared references, selected gate, and four job keys |
+| `jobs` | Per-job task definition, execution/task/launcher roles, and log group |
+| `broker` | Execution role, request queue, processing DLQ, ledger, logs, and completion transport |
+| `scheduler` | Group, disabled schedules, and execution roles with IAM unique IDs |
+
+These outputs support release preparation; they are not catalog approval or proof
+of effective IAM, networking, or runtime health. The publication digest describes
+the Terraform string, not an independently verified raw-byte approval.
+
+Task-definition revisions are retained for protected platform cleanup.
+`retained_completion_job_keys` preserves event-filter coverage only: it does not
+retain removed job roles or log groups. Drain jobs before removing their support
+resources, and retire old families only after pending tasks and events are resolved.
+
+## Testing
+
+Native plan-only tests cover composition, disabled delivery, first plans with
+unknown resource identities, and security-relevant input relationships. AWS reads
+are overridden; tests do not create AWS resources. Effective IAM/KMS permissions,
+delivery, lifecycle coordination, and application behavior require live qualification.
