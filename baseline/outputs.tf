@@ -564,3 +564,8 @@ output "foundation_application_contract" {
   description = "Foundation publication metadata, or null when disabled; not deployment approval."
   value       = var.foundation_application_contract == null ? null : module.foundation_application_contract[0].publication
 }
+
+output "application_job_cmk_arns" {
+  description = "Foundation-owned application job key ARNs keyed by application ID."
+  value       = module.security.application_job_cmk_arns
+}
