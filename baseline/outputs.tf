@@ -559,3 +559,8 @@ output "job_admission_gates" {
     application => gate.admission_gate
   }
 }
+
+output "foundation_application_contract" {
+  description = "Foundation publication metadata, or null when disabled; not deployment approval."
+  value       = var.foundation_application_contract == null ? null : module.foundation_application_contract[0].publication
+}
