@@ -96,7 +96,7 @@ data "aws_iam_policy_document" "scheduler_delivery" {
       sid       = "UseRequestQueueKey"
       effect    = "Allow"
       actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
-      resources = [var.broker_request_queue_cmk_arn]
+      resources = [statement.value]
 
       condition {
         test     = "StringEquals"
