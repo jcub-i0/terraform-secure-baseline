@@ -219,3 +219,27 @@ run "reject_multibyte_payload_even_when_character_count_fits" {
   variables { foundation = merge(var.foundation, { database = merge(var.foundation.database, { database_name = "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" }) }) }
   expect_failures = [aws_ssm_parameter.foundation]
 }
+
+run "publishes_optional_application_job_keys" {
+  command = plan
+  variables { foundation = merge(var.foundation, { application_job_keys = { reports = {
+    request_queue_cmk_arn    = "arn:aws:kms:us-east-1:123456789012:key/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    completion_queue_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    execution_ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/cccccccc-cccc-cccc-cccc-cccccccccccc"
+    logs_cmk_arn             = "arn:aws:kms:us-east-1:123456789012:key/dddddddd-dddd-dddd-dddd-dddddddddddd"
+  } } }) }
+  assert {
+    condition     = jsonencode(jsondecode(aws_ssm_parameter.foundation.insecure_value).application_job_keys) == jsonencode(var.foundation.application_job_keys)
+    error_message = "The optional job-key inventory must be published exactly."
+  }
+}
+run "job_key_inventory_cannot_bypass_byte_limit" {
+  command = plan
+  variables { foundation = merge(var.foundation, { application_job_keys = { for app in ["one", "two", "three", "four"] : app => {
+    request_queue_cmk_arn    = "arn:aws:kms:us-east-1:123456789012:key/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    completion_queue_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    execution_ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/cccccccc-cccc-cccc-cccc-cccccccccccc"
+    logs_cmk_arn             = "arn:aws:kms:us-east-1:123456789012:key/dddddddd-dddd-dddd-dddd-dddddddddddd"
+  } } }) }
+  expect_failures = [aws_ssm_parameter.foundation]
+}
