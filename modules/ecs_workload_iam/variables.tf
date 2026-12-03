@@ -25,6 +25,7 @@ variable "workloads" {
     ecr_repository_arns                 = set(string)
     guardduty_agent_ecr_repository_arns = optional(set(string), [])
     log_group_arns                      = set(string)
+    log_cmk_arn                         = optional(string)
 
     execution_secret_arns         = optional(set(string), [])
     execution_ssm_parameter_arns  = optional(set(string), [])
@@ -102,5 +103,21 @@ variable "workloads" {
     ]))
 
     error_message = "execution_secret_arns must contain exact full Secrets Manager secret ARNs, including the six-character suffix, without wildcard resources or ECS selectors."
+  }
+
+  # A supplied log key grants service-mediated use only for exact workload groups.
+  validation {
+    condition = alltrue([
+      for workload in values(var.workloads) : workload.log_cmk_arn == null ? true : (
+        can(regex("^arn:${data.aws_partition.current.partition}:kms:${var.primary_region}:${var.account_id}:key/[A-Za-z0-9-]+$", workload.log_cmk_arn)) &&
+        length(workload.log_group_arns) > 0 &&
+        alltrue([
+          for arn in workload.log_group_arns :
+          startswith(arn, "arn:${data.aws_partition.current.partition}:logs:${var.primary_region}:${var.account_id}:log-group:") &&
+          length(regexall("[*?]", arn)) == 0
+        ])
+      )
+    ])
+    error_message = "An optional log CMK must be an exact same-account/Region key ARN with nonempty, exact same-account/Region log group ARNs."
   }
 }

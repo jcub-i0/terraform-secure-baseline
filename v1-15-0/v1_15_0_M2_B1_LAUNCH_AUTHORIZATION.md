@@ -323,8 +323,10 @@ invocation/launcher-assumption restrictions, and deployment-role runtime/data
 denials, with 70 offline Terraform cases across the module and account roots.
 The foundation now has opt-in, non-secret SSM contract publication; protected
 application deployments must retain task-definition revisions for platform retirement.
+PR #1020 adds foundation-owned application job keys, scoped service key policies,
+consumer encryption permissions, and optional publication of selected job keys.
 Broader deployment/invocation protections, gate initialization,
-delivery integration and key-policy wiring, lifecycle coordination, runtime
+application composition and delivery integration, lifecycle coordination, runtime
 monitoring, recovery, and live qualification remain open.
 
 **Scope:** Request-schema-v2 parsing, producer-to-job policy evaluation,
@@ -340,7 +342,8 @@ acknowledgement/retry decisions, and offline regression coverage. Terraform
 configures a 60-second Lambda timeout and 360-second request/completion queue
 visibility; it also defines per-application foundation gates, their keys, scoped
 broker access, Scheduler generation inputs, request-queue producer restrictions,
-and the ECS EventBridge-to-SQS completion path. Invocation, consumption, and the
+the ECS EventBridge-to-SQS completion path, and foundation-owned application job
+encryption with approved Scheduler DLQ scopes. Invocation, consumption, and the
 completion rule remain disabled.
 C4-A is a working subdivision, not a newly approved roadmap milestone.
 
@@ -1043,8 +1046,8 @@ The broker receives only receive/delete/attribute access to the completion queue
 and decrypt access to its exact CMK through regional SQS with that queue's
 encryption context. No send, DLQ-consumption, or replay grants are added.
 
-The external application-owned CMK policy must separately authorize EventBridge's
-`kms:GenerateDataKey` and `kms:Decrypt` operations. The module neither creates that
+The externally supplied application-dedicated CMK policy must separately authorize
+EventBridge's `kms:GenerateDataKey` and `kms:Decrypt` operations. The module neither creates that
 key nor manages its policy. The `broker_completion_delivery` output groups `queue`,
 `dlqs.delivery`, `dlqs.processing`, `rule`, and `event_source_mapping_uuid`;
 the protected runtime package must bind its `completion_queue_arn` to `queue.arn`.
@@ -1364,8 +1367,8 @@ and runtime bootstrap source with scripted and SDK-stubbed coverage and simulate
 protected delivery. Terraform implementation also covers the 60/360-second
 settings, foundation gates and keys, scoped broker gate permissions, schema-v2
 Scheduler payloads, request-queue producer restrictions, and completion-event
-transport, consumer IAM, failure queues, and alarms while activation remains
-disabled. It does not authorize AWS
+transport, consumer IAM, failure queues, alarms, and application-job encryption
+keys/service policies while activation remains disabled. It does not authorize AWS
 execution, completion-event infrastructure deployment, or ECS task launches.
 Before actual AWS execution, implement and approve the concrete policies and
 provisioning for the accepted deployment/invocation authority split, gate controller
@@ -1385,7 +1388,7 @@ The cohesive offline execution path and runtime bootstrap are implemented.
 Remaining implementation includes enforcing the approved deployment/invocation
 authority split, protected artifact publication and foundation-release eligibility,
 gate initialization and lifecycle
-operations, protected request/completion delivery integration and key-policy wiring,
+operations, protected application composition and request/completion delivery integration,
 runtime monitoring beyond the defined failure alarms, and protected recovery.
 Artifact approval and live positive/negative qualification also remain required.
 The approved authority split does
@@ -1446,9 +1449,11 @@ Both roles may describe the approved ledger/log CMKs. Apply may use the ledger
 key only through regional DynamoDB with the table/account encryption context;
 grant creation is limited to service-mediated AWS-resource grants on that key.
 The keys must belong to the same account and Region and differ from the backend
-CMK. This adds no key-policy administration; service key-policy integration remains
-required. The infrastructure document contributes to each role's exact grant and
-deployment ceiling, preserving backend permissions and account-bootstrap ownership.
+CMK. This adds no key-policy administration; application-job service key policies
+are foundation-owned under PR #1020, with composition and effective authorization
+still requiring qualification. The infrastructure document contributes to each
+role's exact grant and deployment ceiling, preserving backend permissions and
+account-bootstrap ownership.
 
 When enabled, explicit denials on both deployment roles cover direct ECS launches
 and ECS Exec, Lambda invocation, role assumption, SQS message operations, and
@@ -1605,6 +1610,7 @@ default to empty. The foundation is the sole Terraform writer of one Standard-ti
 SSM `String` parameter at `/<cloud_name>/<environment>/contracts/foundation/v1`.
 Exact map lookups reject nonexistent repository/gate selections; no application
 outputs or foundation remote-state access are introduced.
+PR #1020 extends this inventory with optional application-job keys, as recorded below.
 
 The implemented schema fixes `schema_version = 1`, records provider account and
 Region, environment and the full lowercase 40-character source SHA, and preserves
@@ -1718,7 +1724,7 @@ metadata, the exact 4,096-byte boundary and multibyte overflow; wiring tests cov
 default opt-out and selected inventory. The `ecs_task` suite separately has
 **nine cases**, including legacy retention defaults and explicit revision retention.
 These totals overlap existing suites and must not be added as independent evidence.
-The related boundary-attachment suites contain **51 cases** across
+The earlier boundary-attachment checkpoint covered **51 cases** across
 `ecs_workload_iam` (12), `ecs_job_broker` (29) and `ecs_job_scheduler` (10).
 All runs are plan-only. This records offline coverage, not effective AWS
 authorization or runtime qualification.
@@ -1754,6 +1760,77 @@ or approved schema extension. Any selected path must preserve admission,
 accounting and lifecycle fencing without granting arbitrary ECS overrides.
 Application-specific CLI commands and tenant-operation semantics stay outside
 the broker. See the [generic interface reconciliation](./v1_15_0_M0_C2_C4_CONSOLIDATED_INTERFACE_DESIGN.md#9-current-generic-requirements-and-adopter-boundary).
+
+#### Application-job encryption (PR #1020)
+
+**Implemented offline:** `modules/security` creates four dedicated keys and aliases
+per application selected by `job_encryption_applications`. The keys remain in
+foundation state; application state owns the broker, queues, ledger, Scheduler,
+and job log groups. This preserves the approved state/authority split without
+application-state reads or direct application-role principals in key policies.
+
+| Output field in `application_job_cmk_arns[application]` | Intended resources |
+|---|---|
+| `request_queue_cmk_arn` | Broker request queue, processing DLQ, and approved Scheduler DLQs |
+| `completion_queue_cmk_arn` | Completion queue and its delivery/processing DLQs |
+| `execution_ledger_cmk_arn` | Broker execution ledger |
+| `logs_cmk_arn` | Broker and application ECS job log groups |
+
+All four keys have rotation enabled and a 30-day deletion window, with no
+`prevent_destroy` guard. Preserve old keys while retained ciphertext or backups
+need them. The approved composition reuses the existing foundation Lambda key
+for broker Lambda configuration; admission-gate and state-backend keys remain
+independently owned and scoped.
+
+The baseline and all three environment roots forward the default-empty
+`job_encryption_applications` set and `job_scheduler_dlq_schedule_keys` map and
+expose the key map. The latter maps registered application IDs to literal schedule
+keys. It authorizes `scheduler.amazonaws.com` for `GenerateDataKey`/`Decrypt` only
+with the exact approved DLQ encryption contexts; absent or empty entries add no
+Scheduler service grant. Application and schedule identifiers reject wildcard
+authorization scopes. New schedules need foundation approval before activation.
+
+Policies retain account IAM delegation. Completion service access is limited to
+the exact completion and delivery-DLQ contexts, with rule/account checks retained
+in queue policies. Regional CloudWatch Logs access covers the broker group and
+`/aws/ecs/<foundation-prefix>-<application>/jobs/*`;
+key-description access is separate from cryptographic context conditions.
+The application broker/Scheduler prefix must be
+`<foundation-prefix>-<application>`, matching the names derived by foundation.
+
+Broker request/ledger/log permissions now bind cryptographic use to the intended
+service, caller account, and resource context, with separate metadata grants.
+Scheduler role policies pair each queue with its key, omit the request-key grant
+when its optional CMK input is null, and use the execution-role account for
+`kms:CallerAccount`, including cross-account request queues. Destination resource
+policies remain separate requirements. `ecs_workload_iam.workloads[*].log_cmk_arn`
+adds optional log-key grants for exact same-account/Region groups; startup-secret
+decryption inputs retain their existing meaning. These grants do not bypass the
+account-owned runtime boundaries or add application key-administration authority.
+
+The publication selector `foundation_application_contract.job_encryption_applications`
+publishes only selected applications under optional schema-v1 `application_job_keys`.
+Missing selections fail. An empty selection omits the field and preserves the
+previous JSON bytes; selected keys remain subject to the existing 4,096-byte UTF-8
+limit. The Scheduler approval inventory is foundation policy configuration, not a
+new publication field. Consumer approval and protected application composition
+remain separate implementation work.
+
+**Focused validation for the corrected implementation:** 35 plan-only Terraform
+cases passed: 13 Scheduler cases, six security-key cases plus four publication
+wiring cases through the baseline, and four publication cases per environment
+root. They cover exact service scopes and key separation, absent Scheduler grants,
+wildcard scopes and unknown-application rejection, optional request keys,
+cross-account caller conditions, and selected key publication. Validation of all five roots,
+formatting, and whitespace checks also passed. These are overlapping focused
+suites, not a new aggregate milestone total. The unchanged broker encryption,
+workload log-key, and publication-module suites provide additional offline contracts.
+
+Validation changed no AWS resources and did not qualify runtime delivery. Lambda
+concurrency remains zero, both mappings and the completion rule remain disabled, and schedules
+default to disabled. Activation requires live positive/negative qualification of
+the actual KMS service/encryption contexts, queue delivery, ledger access, and logs,
+including failed Scheduler deliveries reaching the approved encrypted DLQs.
 
 #### Focused acceptance cases
 

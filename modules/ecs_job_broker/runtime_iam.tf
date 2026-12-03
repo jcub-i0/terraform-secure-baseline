@@ -29,6 +29,18 @@ data "aws_iam_policy_document" "broker_runtime" {
       variable = "kms:ViaService"
       values   = ["sqs.${data.aws_region.current.region}.amazonaws.com"]
     }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:CallerAccount"
+      values   = [split(":", var.approved_cluster_arn)[4]]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:aws:sqs:arn"
+      values   = [aws_sqs_queue.broker_requests[0].arn]
+    }
   }
 
   statement {
@@ -54,8 +66,7 @@ data "aws_iam_policy_document" "broker_runtime" {
     actions = [
       "kms:Encrypt",
       "kms:Decrypt",
-      "kms:GenerateDataKey",
-      "kms:DescribeKey"
+      "kms:GenerateDataKey"
     ]
 
     resources = [var.execution_ledger_cmk_arn]
@@ -64,6 +75,44 @@ data "aws_iam_policy_document" "broker_runtime" {
       test     = "StringEquals"
       variable = "kms:ViaService"
       values   = ["dynamodb.${data.aws_region.current.region}.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:CallerAccount"
+      values   = [split(":", var.approved_cluster_arn)[4]]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:aws:dynamodb:tableName"
+      values   = [aws_dynamodb_table.execution_ledger[0].name]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:aws:dynamodb:subscriberId"
+      values   = [split(":", var.approved_cluster_arn)[4]]
+    }
+  }
+
+  # Key metadata requests do not carry a cryptographic encryption context.
+  statement {
+    sid       = "DescribeExecutionLedgerKey"
+    effect    = "Allow"
+    actions   = ["kms:DescribeKey"]
+    resources = [var.execution_ledger_cmk_arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["dynamodb.${data.aws_region.current.region}.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:CallerAccount"
+      values   = [split(":", var.approved_cluster_arn)[4]]
     }
   }
 
@@ -79,6 +128,50 @@ data "aws_iam_policy_document" "broker_runtime" {
     resources = [
       "${aws_cloudwatch_log_group.broker[0].arn}:*"
     ]
+  }
+
+  statement {
+    sid       = "UseBrokerLogKey"
+    effect    = "Allow"
+    actions   = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]
+    resources = [var.broker_log_cmk_arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["logs.${data.aws_region.current.region}.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:CallerAccount"
+      values   = [split(":", var.approved_cluster_arn)[4]]
+    }
+
+    condition {
+      test     = "ArnEquals"
+      variable = "kms:EncryptionContext:aws:logs:arn"
+      values   = [aws_cloudwatch_log_group.broker[0].arn]
+    }
+  }
+
+  statement {
+    sid       = "DescribeBrokerLogKey"
+    effect    = "Allow"
+    actions   = ["kms:DescribeKey"]
+    resources = [var.broker_log_cmk_arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["logs.${data.aws_region.current.region}.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:CallerAccount"
+      values   = [split(":", var.approved_cluster_arn)[4]]
+    }
   }
 
   dynamic "statement" {

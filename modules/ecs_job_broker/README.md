@@ -347,11 +347,26 @@ Each launcher is restricted to:
 
 Launcher authorization does not independently enforce task network configuration, concurrency, idempotency, or lifecycle fencing. These require protected runtime admission controls.
 
+## Encryption Key Ownership
+
+The broker consumes externally supplied keys. The baseline creates four [foundation-owned application job keys](../security/README.md#application-job-keys). Map the selected `application_job_keys` entry from the approved foundation publication as follows:
+
+| Published field | Broker input |
+|---|---|
+| `request_queue_cmk_arn` | `broker_request_queue_cmk_arn` |
+| `completion_queue_cmk_arn` | `completion_delivery.queue_cmk_arn` |
+| `execution_ledger_cmk_arn` | `execution_ledger_cmk_arn` |
+| `logs_cmk_arn` | `broker_log_cmk_arn` |
+
+Broker Lambda configuration can reuse the published foundation `security.lambda_kms_key_arn` as `broker_lambda_cmk_arn`.
+
+Use `<foundation-name-prefix>-<application-id>` as the broker's `name_prefix` so its queues and log group match the service key policies. Keys remain in foundation state; broker resources remain in application state. Key references and publication do not activate delivery or establish effective authorization.
+
 ## Broker Request Queue
 
 When `jobs` is nonempty, the module creates one standard SQS queue named `${name_prefix}-job-broker-requests`:
 
-- **Encryption at rest:** SSE-KMS with the externally supplied application-owned customer-managed KMS key (`broker_request_queue_cmk_arn`). The module does not create the key or grant KMS permissions.
+- **Encryption at rest:** SSE-KMS with the externally supplied application-dedicated customer-managed KMS key (`broker_request_queue_cmk_arn`). The module does not create the key or manage its key policy.
 - **Encryption in transit:** The queue resource policy denies `sqs:*` requests when `aws:SecureTransport` is `false`. This policy does not itself grant producers or consumers queue access.
 - **Producer restriction:** `request_producer_role_arns` defaults to `[]`, which explicitly denies every new request submission. When configured, the policy denies submissions from any principal outside that exact role allowlist, including requests without principal identity.
 - **Visibility timeout:** 360 seconds, six times the configured 60-second Lambda timeout, with a zero-second batching window.
@@ -370,7 +385,7 @@ The queue does not authenticate request-body claims, enforce job admission, prov
 
 When `jobs` is nonempty, the module creates a separate standard SQS DLQ named `${name_prefix}-job-broker-processing-dlq` for requests that repeatedly fail **broker processing**. This is distinct from the per-schedule delivery-failure DLQs managed by `ecs_job_scheduler`.
 
-- **Encryption:** SSE-KMS using the same externally supplied `broker_request_queue_cmk_arn` as the request queue; the module does not create or authorize the key.
+- **Encryption:** SSE-KMS using the same externally supplied `broker_request_queue_cmk_arn` as the request queue; the module does not create the key or manage its key policy.
 - **Retention:** 14 days (1,209,600 seconds), longer than the request queue's four-day retention.
 - **Redrive admission:** A `byQueue` redrive allow policy restricts the DLQ to the module's broker request queue.
 - **Transport protection:** A queue policy denies requests with `aws:SecureTransport = false`.
@@ -397,7 +412,7 @@ When `jobs` is nonempty, the module creates one DynamoDB table named `${name_pre
 
 - **Primary key:** `pk` (string partition key); no sort key or secondary indexes.
 - **Capacity:** On-demand (`PAY_PER_REQUEST`).
-- **Encryption at rest:** Server-side encryption enabled with the externally supplied application-owned customer-managed KMS key (`execution_ledger_cmk_arn`). The module neither creates that key nor grants key access.
+- **Encryption at rest:** Server-side encryption enabled with the externally supplied application-dedicated customer-managed KMS key (`execution_ledger_cmk_arn`). The module does not create the key or manage its key policy.
 - **Recovery:** Point-in-time recovery enabled.
 - **Deletion protection:** Enabled to guard against accidental table deletion; deliberate destruction requires a separately authorized protection change.
 - **Retention:** No DynamoDB TTL configured. Durable request identities are initially retained without automatic expiry or cleanup, and expiration must not remove an unresolved execution reservation.
@@ -418,14 +433,17 @@ The broker execution role receives an inline runtime policy with these permissio
 | Resource | Allowed operations |
 |---|---|
 | Broker request queue | `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` on the exact queue ARN |
-| Request queue CMK | `kms:Decrypt`, limited by `kms:ViaService` to regional SQS |
+| Request queue CMK | `kms:Decrypt` on the exact key, limited to regional SQS, the account, and the request queue's encryption context |
 | Completion queue, when configured | `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` on the exact completion queue ARN |
 | Completion queue CMK, when configured | `kms:Decrypt` on the exact key, limited to regional SQS and the completion queue's encryption context |
 | Execution ledger | `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:ConditionCheckItem` on the exact table ARN |
-| Ledger CMK | `kms:Encrypt`, `kms:Decrypt`, `kms:GenerateDataKey`, `kms:DescribeKey`, limited by `kms:ViaService` to regional DynamoDB |
+| Ledger CMK | `kms:Encrypt`, `kms:Decrypt`, `kms:GenerateDataKey` through regional DynamoDB with the table/account encryption context; separate `kms:DescribeKey` access |
 | Admission gate, when configured | `dynamodb:GetItem` and `dynamodb:ConditionCheckItem` on the exact foundation table ARN; no gate-write grant |
 | Gate CMK, when configured | `kms:Decrypt` on the exact key, limited to regional DynamoDB and the gate table/account encryption context |
 | Broker log group | `logs:CreateLogStream`, `logs:PutLogEvents` for its log streams |
+| Broker log CMK | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*` through regional CloudWatch Logs with the exact log-group/account context; separate `kms:DescribeKey` access |
+
+Key-description grants are scoped to the key, service, and caller account without an encryption-context condition.
 
 The runtime policy does not grant `ecs:RunTask` or `iam:PassRole`. Those operations remain restricted to dedicated per-job launcher roles, which the broker may assume through its separately scoped `sts:AssumeRole` policy. The log group is created by Terraform; the broker runtime policy does not grant `logs:CreateLogGroup`.
 
@@ -466,8 +484,8 @@ The mappings and completion rule must not be enabled, Lambda reserved concurrenc
 | `request_producer_role_arns` | Set of exact IAM role ARNs in the approved cluster's account and partition permitted to submit requests; SQS/KMS grants and catalog authorization remain separate | `[]` (deny all submissions) |
 | `admission_gate` | Foundation gate references: `{ table_arn, cmk_arn }`; adds scoped read/check and decrypt access | `null` (no gate access) |
 | `completion_delivery` | Completion queue CMK and revision-free task-definition family ARNs; requires configured jobs | `null` (no completion resources) |
-| `broker_request_queue_cmk_arn` | Application-owned CMK ARN for SSE-KMS encryption of the broker request queue | Required when `jobs` is nonempty; otherwise `null` |
-| `execution_ledger_cmk_arn` | Application-owned CMK ARN for DynamoDB ledger encryption | Required when `jobs` is nonempty; otherwise `null` |
+| `broker_request_queue_cmk_arn` | Application-dedicated CMK ARN for SSE-KMS encryption of the broker request queue | Required when `jobs` is nonempty; otherwise `null` |
+| `execution_ledger_cmk_arn` | Application-dedicated CMK ARN for DynamoDB ledger encryption | Required when `jobs` is nonempty; otherwise `null` |
 | `broker_log_cmk_arn` | Externally supplied CMK ARN for CloudWatch broker logs | Required when `jobs` is nonempty; otherwise `null` |
 | `cloudwatch_retention_days` | Approved CloudWatch log retention period supplied by the application composition | Required when `jobs` is nonempty; otherwise `null` |
 | `broker_lambda_package` | S3 ZIP artifact coordinates (`bucket`, `key`, `version_id`) for optional Lambda creation | `null` (no Lambda) |

@@ -129,3 +129,49 @@ run "publishes_selected_foundation_inventory" {
     error_message = "Foundation must publish schema v1 in its own namespace."
   }
 }
+
+override_resource {
+  target          = module.baseline.module.security.aws_kms_key.application_job_requests["reports"]
+  override_during = plan
+  values          = { arn = "arn:aws:kms:us-east-1:123456789012:key/00000001-0000-0000-0000-000000000000", key_id = "00000001-0000-0000-0000-000000000000" }
+}
+override_resource {
+  target          = module.baseline.module.security.aws_kms_key.application_job_completion["reports"]
+  override_during = plan
+  values          = { arn = "arn:aws:kms:us-east-1:123456789012:key/00000002-0000-0000-0000-000000000000", key_id = "00000002-0000-0000-0000-000000000000" }
+}
+override_resource {
+  target          = module.baseline.module.security.aws_kms_key.application_job_ledger["reports"]
+  override_during = plan
+  values          = { arn = "arn:aws:kms:us-east-1:123456789012:key/00000003-0000-0000-0000-000000000000", key_id = "00000003-0000-0000-0000-000000000000" }
+}
+override_resource {
+  target          = module.baseline.module.security.aws_kms_key.application_job_logs["reports"]
+  override_during = plan
+  values          = { arn = "arn:aws:kms:us-east-1:123456789012:key/00000004-0000-0000-0000-000000000000", key_id = "00000004-0000-0000-0000-000000000000" }
+}
+run "job_keys_created_but_not_published_without_selection" {
+  command = plan
+  variables {
+    job_encryption_applications     = ["reports", "billing"]
+    foundation_application_contract = { foundation_revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  }
+  assert {
+    condition     = toset(keys(output.application_job_cmk_arns)) == toset(["reports", "billing"]) && length(toset(values(output.application_job_cmk_arns.reports))) == 4
+    error_message = "Environment/baseline wiring must return independent job keys for the requested applications."
+  }
+}
+run "selected_job_keys_change_publication" {
+  command = plan
+  variables {
+    job_encryption_applications = ["reports", "billing"]
+    foundation_application_contract = {
+      foundation_revision         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      job_encryption_applications = ["reports"]
+    }
+  }
+  assert {
+    condition     = output.foundation_application_contract.value_sha256 != run.job_keys_created_but_not_published_without_selection.foundation_application_contract.value_sha256
+    error_message = "Selecting job keys must affect the publication through every calling layer."
+  }
+}

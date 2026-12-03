@@ -49,6 +49,8 @@ module "baseline" {
   waf_sampled_requests_enabled           = var.waf_sampled_requests_enabled
   ecs_services                           = var.ecs_services
   job_admission_applications             = var.job_admission_applications
+  job_encryption_applications            = var.job_encryption_applications
+  job_scheduler_dlq_schedule_keys        = var.job_scheduler_dlq_schedule_keys
   foundation_application_contract        = var.foundation_application_contract
   fargate_platform_version               = var.fargate_platform_version
   additional_interface_endpoint_services = var.additional_interface_endpoint_services

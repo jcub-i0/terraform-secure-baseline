@@ -61,6 +61,12 @@ variable "foundation" {
     monitoring = object({
       alarm_topic_arn = string
     })
+    application_job_keys = optional(map(object({
+      request_queue_cmk_arn    = string
+      completion_queue_cmk_arn = string
+      execution_ledger_cmk_arn = string
+      logs_cmk_arn             = string
+    })), {})
     job_admission_gates = map(object({
       table_arn = string
       cmk_arn   = string

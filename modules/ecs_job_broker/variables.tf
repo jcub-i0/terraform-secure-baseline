@@ -38,7 +38,7 @@ variable "jobs" {
 }
 
 variable "broker_request_queue_cmk_arn" {
-  description = "Application-owned CMK ARN for broker request queue encryption"
+  description = "Externally supplied application-dedicated CMK ARN for broker request queue encryption"
   type        = string
   default     = null
 
@@ -56,7 +56,7 @@ variable "broker_request_queue_cmk_arn" {
 }
 
 variable "execution_ledger_cmk_arn" {
-  description = "Application-owned customer-managed KMS key ARN for execution ledger encryption"
+  description = "Externally supplied application-dedicated customer-managed KMS key ARN for execution ledger encryption"
   type        = string
   default     = null
 
@@ -74,7 +74,7 @@ variable "execution_ledger_cmk_arn" {
 }
 
 variable "broker_log_cmk_arn" {
-  description = "Application-owned CMK ARN for broker Lambda logs"
+  description = "Externally supplied application-dedicated CMK ARN for broker Lambda logs"
   type        = string
   default     = null
 

@@ -225,7 +225,9 @@ module "security" {
   secops_event_bus_name          = module.automation.secops_event_bus_name
   sec_notifs_eventbridge_dlq_arn = module.monitoring.sec_notifs_eventbridge_dlq_arn
 
-  job_admission_applications = var.job_admission_applications
+  job_admission_applications      = var.job_admission_applications
+  job_encryption_applications     = var.job_encryption_applications
+  job_scheduler_dlq_schedule_keys = var.job_scheduler_dlq_schedule_keys
 }
 
 module "job_admission_gate" {
@@ -570,6 +572,10 @@ module "foundation_application_contract" {
     }
     monitoring = {
       alarm_topic_arn = module.monitoring.secops_topic_arn
+    }
+    application_job_keys = {
+      for application in var.foundation_application_contract.job_encryption_applications :
+      application => module.security.application_job_cmk_arns[application]
     }
     job_admission_gates = {
       for application in var.foundation_application_contract.job_admission_applications :

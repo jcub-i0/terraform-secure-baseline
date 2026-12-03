@@ -89,19 +89,58 @@ data "aws_iam_policy_document" "scheduler_delivery" {
     resources = [aws_sqs_queue.scheduler_dlq[each.key].arn]
   }
 
+  dynamic "statement" {
+    for_each = var.broker_request_queue_cmk_arn == null ? [] : [var.broker_request_queue_cmk_arn]
+
+    content {
+      sid       = "UseRequestQueueKey"
+      effect    = "Allow"
+      actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+      resources = [statement.value]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["sqs.${split(":", var.broker_request_queue_arn)[3]}.amazonaws.com"]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:CallerAccount"
+        values   = [data.aws_caller_identity.current[0].account_id]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:EncryptionContext:aws:sqs:arn"
+        values   = [var.broker_request_queue_arn]
+      }
+    }
+  }
+
   statement {
-    sid    = "UseEncryptedSQSQueues"
-    effect = "Allow"
+    sid       = "UseSchedulerDLQKey"
+    effect    = "Allow"
+    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+    resources = [var.dlq_kms_key_arn]
 
-    actions = [
-      "kms:GenerateDataKey",
-      "kms:Decrypt"
-    ]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["sqs.${split(":", aws_sqs_queue.scheduler_dlq[each.key].arn)[3]}.amazonaws.com"]
+    }
 
-    resources = distinct(compact([
-      var.dlq_kms_key_arn,
-      var.broker_request_queue_cmk_arn
-    ]))
+    condition {
+      test     = "StringEquals"
+      variable = "kms:CallerAccount"
+      values   = [data.aws_caller_identity.current[0].account_id]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:aws:sqs:arn"
+      values   = [aws_sqs_queue.scheduler_dlq[each.key].arn]
+    }
   }
 }
 

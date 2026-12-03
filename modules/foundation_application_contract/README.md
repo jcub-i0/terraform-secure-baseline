@@ -11,22 +11,24 @@ Publication is disabled by default through the baseline's optional
 `foundation_application_contract` input. The `dev`, `staging` and `prod` environment
 roots forward this input and expose the resulting publication metadata.
 
-To configure publication, select existing foundation repositories and admission
-gates and supply the full reviewed source commit. Replace the SHA placeholder:
+To configure publication, select existing foundation repositories, admission
+gates, and application job keys, and supply the full reviewed source commit.
+Replace the SHA placeholder:
 
 ```hcl
 foundation_application_contract = {
-  foundation_revision        = "<full-reviewed-40-character-commit-sha>"
-  ecr_repository_keys        = ["worker"]
-  job_admission_applications = ["reports"]
+  foundation_revision         = "<full-reviewed-40-character-commit-sha>"
+  ecr_repository_keys         = ["worker"]
+  job_admission_applications  = ["reports"]
+  job_encryption_applications = ["reports"]
 }
 ```
 
-The selected keys must exist in the foundation's `repositories` and
-`job_admission_applications` inputs. Missing selections fail rather than being
-silently omitted. Both selection sets default to empty; setting the whole input
-to `null` creates no publication. Instantiating this module directly creates one
-parameter.
+The selected entries must exist in the foundation's `repositories`,
+`job_admission_applications`, and `job_encryption_applications` inputs. Missing
+selections fail rather than being silently omitted. All selection sets default
+to empty; setting the whole input to `null` creates no publication. Instantiating
+this module directly creates one parameter.
 
 ## Published Contract
 
@@ -42,6 +44,12 @@ Subnet maps retain Availability Zone keys. Database engine version reflects the
 provider's observation at refresh, and database lifecycle eligibility flags remain
 `false`. The exact fields are defined in [variables.tf](variables.tf) and
 [locals.tf](locals.tf).
+
+Selected job keys appear under `application_job_keys`, keyed by application ID,
+with `request_queue_cmk_arn`, `completion_queue_cmk_arn`, `execution_ledger_cmk_arn`,
+and `logs_cmk_arn`. Creating [application job keys](../security/README.md#application-job-keys)
+does not automatically publish them. With no selection, this optional schema-v1
+field is omitted and existing payload bytes are preserved; the same byte limit applies.
 
 The foundation wiring excludes master credentials and the master-secret ARN.
 Do not supply application secrets, credentials or customer data in any field:
@@ -83,7 +91,8 @@ nor its Terraform output proves deployment eligibility.
 
 ## Tests
 
-[Eight offline tests](tests/publication.tftest.hcl) cover the allowlisted document,
-source revision, GuardDuty metadata, exact byte limit and multibyte overflow.
-Baseline and environment suites cover optional publication and wiring. These are
+[Offline tests](tests/publication.tftest.hcl) cover the allowlisted document,
+source revision, GuardDuty metadata, optional job-key inventory, exact byte limit
+and multibyte overflow. Baseline and environment suites cover optional publication
+and wiring. These are
 mocked, plan-only checks, not live AWS qualification.

@@ -61,7 +61,7 @@ resources. Review the state/ownership migration and central realization before
 applying that change, rather than toggling it as a repair shortcut.
 
 The seven shared KMS keys, SSM setting, Inspector product subscription, and two child
-module calls are unconditional. Admission keys are created only for configured
+module calls are unconditional. Admission and application job keys are created only for configured
 application IDs. Inspector enablement and Config recording have
 their own flags. The reusable module has no `deployment_profile` or
 `production_retirement_mode` input and cannot infer those controls itself.
@@ -269,12 +269,13 @@ The current key set includes:
 | Backup Vault CMK | AWS Backup vault encryption |
 | RDS Insights CMK | Performance/Database Insights encryption; separate from DB storage, secrets, and log groups |
 | Job admission CMK, per configured application | Foundation-owned DynamoDB admission gate encryption |
+| Application job CMKs, per configured application | Four foundation-owned keys for request delivery, completion delivery, the execution ledger, and job logs |
 
 Set `job_admission_applications` to the stable application IDs that need admission gates; its default `[]` creates no admission keys. The module creates a key and alias per ID and exposes `job_admission_gate_cmk_arns`. The baseline uses that map to configure the [admission gate module](../ecs_job_admission_gate/README.md).
 
 All keys have rotation enabled and a 30-day deletion window. Logs, EBS,
 Secrets Manager, ECR, and Backup keys explicitly have `prevent_destroy = false`;
-the Lambda, RDS Insights, and admission keys have no `prevent_destroy` guard. These settings do not change with
+the Lambda, RDS Insights, admission, and application job keys have no `prevent_destroy` guard. These settings do not change with
 the workload profile or retirement mode. Source comments are not protection.
 
 The Terraform state CMK is owned by the separate state stack, not this module.
@@ -282,6 +283,27 @@ Do not conflate the logs or Secrets Manager key with RDS storage encryption;
 inspect the [database resource](../database/main.tf) for that separate boundary.
 Key rotation and aliases do not preserve a key scheduled for deletion or make
 its encrypted data immutable.
+
+---
+
+### Application Job Keys
+
+Set `job_encryption_applications` to the stable application IDs requiring job encryption; the default `[]` creates no job keys. Each `application_job_cmk_arns[application]` entry contains:
+
+| Field | Intended use |
+|---|---|
+| `request_queue_cmk_arn` | Broker request queue, processing DLQ, and Scheduler DLQs |
+| `completion_queue_cmk_arn` | Broker completion queue and its delivery/processing DLQs |
+| `execution_ledger_cmk_arn` | DynamoDB execution ledger |
+| `logs_cmk_arn` | Broker and ECS job log groups |
+
+The keys remain in foundation state while application state owns the queues, ledger, and log groups. Broker Lambda configuration can reuse the existing foundation `lambda_cmk_arn`; admission-gate and application-backend keys remain separate.
+
+Use `<foundation-name-prefix>-<application-id>` as the broker and Scheduler module prefix. Job log groups must use `/aws/ecs/<foundation-name-prefix>-<application-id>/jobs/<job>`. Service key policies rely on these names.
+
+Approve Scheduler DLQs with `job_scheduler_dlq_schedule_keys`, for example `{ reports = ["archive", "refresh"] }`. Values are keys from the application's `schedules` map. The Scheduler service grant covers only those exact DLQs; an omitted application or empty set adds no grant. Update this foundation inventory before activating a new schedule.
+
+The baseline and environment roots forward both inputs and expose `application_job_cmk_arns`. Select the required applications in the [foundation publication](../foundation_application_contract/README.md) for protected application consumers. Key references alone grant no access: consumer IAM, boundaries, and effective service permissions must also be qualified. Retain keys while encrypted messages, logs, or backups still need them.
 
 ---
 
@@ -592,6 +614,8 @@ a notification is not proof that a control was successfully disabled.
 | `manage_securityhub_v2_locally` | Whether this module enables Security Hub V2 directly in the workload account. Defaults to `true`; centrally governed workload roots set it to `false` | No |
 | `manage_guardduty_locally` | Whether this module owns the GuardDuty detector and detector features. Defaults to `true`; centrally governed workload roots set it to `false` | No |
 | `job_admission_applications` | Set of stable application IDs requiring admission keys. Defaults to `[]` | No |
+| `job_encryption_applications` | Set of application IDs requiring four dedicated job keys. Defaults to `[]` | No |
+| `job_scheduler_dlq_schedule_keys` | Map of application IDs to approved Scheduler schedule-key sets; applications must be in `job_encryption_applications`. Defaults to `{}` | No |
 
 [variables.tf](variables.tf) defines these inputs. The 10 required scalar
 identifier/naming fields above are `string`; `guardduty_features` is a required
@@ -656,6 +680,7 @@ read it at a workload root.
 | `ecr_cmk_arn` | ARN of the ECR repository KMS CMK |
 | `ecr_cmk_alias_arn` | ARN of the ECR KMS alias |
 | `job_admission_gate_cmk_arns` | Admission CMK ARNs keyed by application ID; empty when no applications are configured |
+| `application_job_cmk_arns` | Request, completion, ledger, and log CMK ARNs keyed by application ID; empty when no job keys are configured |
 | `tamper_detection_rule_name` | Name of the tamper detection EventBridge rule from the child module |
 | `tamper_detection_rule_arn` | ARN of the tamper detection EventBridge rule from the child module |
 

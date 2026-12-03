@@ -113,3 +113,39 @@ variable "job_admission_applications" {
   default     = []
   nullable    = false
 }
+
+variable "job_encryption_applications" {
+  description = "Stable application IDs requiring foundation-owned request, completion, ledger, and log CMKs. Empty creates no job keys."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  # These names become IAM encryption-context scopes, not just resource names.
+  validation {
+    condition = alltrue([
+      for application in var.job_encryption_applications :
+      can(regex("^[A-Za-z0-9_-]+$", application))
+    ]) && (length(var.job_encryption_applications) == 0 || length(regexall("[*?]", var.name_prefix)) == 0)
+    error_message = "Job encryption application IDs must be nonempty alphanumeric, underscore, or hyphen identifiers without path separators or IAM wildcards; the foundation prefix must not contain IAM wildcards."
+  }
+}
+
+variable "job_scheduler_dlq_schedule_keys" {
+  description = "Approved Scheduler schedule keys by application ID, used only to scope request-key access to exact Scheduler DLQs."
+  type        = map(set(string))
+  default     = {}
+  nullable    = false
+
+  # Application membership and literal names bound the KMS service grant.
+  validation {
+    condition = alltrue([
+      for application, schedule_keys in var.job_scheduler_dlq_schedule_keys :
+      contains(var.job_encryption_applications, application) &&
+      alltrue([
+        for schedule_key in schedule_keys :
+        can(regex("^[A-Za-z0-9_-]+$", schedule_key))
+      ])
+    ])
+    error_message = "Scheduler DLQ approvals must name configured job-encryption applications and literal nonempty schedule keys without IAM wildcards or path separators."
+  }
+}

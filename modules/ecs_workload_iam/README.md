@@ -51,6 +51,7 @@ The custom execution policy permits:
 - `ecr:BatchCheckLayerAvailability`, `ecr:GetDownloadUrlForLayer`, and `ecr:BatchGetImage` on only the workload's `ecr_repository_arns`.
 - The same three pull actions on exactly `guardduty_agent_ecr_repository_arns`, only when that set is non-empty. Otherwise the `AllowGuardDutyAgentImagePulls` statement is omitted.
 - `logs:CreateLogStream` and `logs:PutLogEvents` on stream ARNs (`<log-group-arn>:*`) beneath only the workload's `log_group_arns`.
+- Optional `log_cmk_arn` permissions for encryption through regional CloudWatch Logs, restricted to the workload's exact log groups and account, with separate key-description access.
 - `secretsmanager:GetSecretValue` on only `execution_secret_arns`, only when that set is non-empty.
 - `ssm:GetParameters` on only `execution_ssm_parameter_arns`, only when that set is non-empty.
 - `kms:Decrypt` on only `task_execution_kms_key_arns`, only when that set is non-empty.
@@ -58,6 +59,8 @@ The custom execution policy permits:
 The module does not attach the AWS-managed `AmazonECSTaskExecutionRolePolicy`. Its generated grants contain no `iam:PassRole`, and it does not automatically add the ECR encryption CMK to execution-role permissions.
 
 `task_execution_kms_key_arns` defaults to `[]`. It is needed only when ECS startup secret injection requires execution-role decryption with a customer-managed KMS key. It is **not** a list of all baseline-managed CMKs. Take the key identity from the referenced secret or parameter, not from the set of keys the baseline creates. A populated set grants exactly the declared keys, subject to the key policy. Application-initiated AWS SDK and KMS calls use the separate task role.
+
+For encrypted job logs, set the workload's optional `log_cmk_arn` to the same key supplied to `ecs_task.logs_cmk_arn`. It defaults to `null` and is separate from startup-secret decryption. The key policy must also permit the regional CloudWatch Logs service; the baseline provides [foundation-owned application log keys](../security/README.md#application-job-keys).
 
 In the baseline, `guardduty_agent_ecr_repository_arns` is populated only for protected `production` and `development` services, with the exact regional repository:
 
@@ -96,6 +99,7 @@ map(object({
   ecr_repository_arns                 = set(string)
   guardduty_agent_ecr_repository_arns = optional(set(string), [])
   log_group_arns                      = set(string)
+  log_cmk_arn                         = optional(string)
   execution_secret_arns               = optional(set(string), [])
   execution_ssm_parameter_arns        = optional(set(string), [])
   task_execution_kms_key_arns         = optional(set(string), [])
@@ -110,7 +114,7 @@ These values become IAM `Resource` entries verbatim, so variable validation reje
 - **KMS:** keys must be key ARNs. Key IDs and aliases are rejected.
 - **Secrets Manager:** secrets must be full ARNs, including the six-character suffix, without ECS JSON-key or version selectors.
 
-`log_group_arns` is not format-validated. Supply exact log-group ARNs without the `:*` suffix; the module adds it.
+Supply exact `log_group_arns` without the `:*` suffix; the module adds it. When `log_cmk_arn` is set, the key and nonempty log-group inventory must use exact ARNs in the configured account and Region. Omitting the key preserves the existing log-group input behavior.
 
 `task_role_managed_policy_arns` does **not** feed the execution policy. It only creates attachments on the application task role.
 
@@ -170,6 +174,7 @@ module "job_iam" {
   workloads = {
     report = {
       ecr_repository_arns = [aws_ecr_repository.report.arn]
+      log_cmk_arn         = var.logs_cmk_arn
       log_group_arns = [
         "arn:${data.aws_partition.current.partition}:logs:${var.primary_region}:${var.account_id}:log-group:/aws/ecs/${local.name_prefix}/jobs/report"
       ]
@@ -180,7 +185,8 @@ module "job_iam" {
 module "jobs" {
   source = "../modules/ecs_task"
 
-  # ... naming, logs_cmk_arn, retention ...
+  # ... naming, retention ...
+  logs_cmk_arn = var.logs_cmk_arn
 
   tasks = {
     report = {
@@ -223,6 +229,8 @@ Resource types, names, and instance keys are unchanged; use this mapping when co
 - The four output contracts and attachment-readiness omission.
 - Rejection of wildcard SSM, KMS, Secrets Manager, ECR, and GuardDuty repository scopes, and of cross-account managed policies.
 - A direct `ecs_task` composition through [tests/fixtures/ecs_task_composition](tests/fixtures/ecs_task_composition/main.tf). It verifies there is no dependency cycle and that the IAM log-group ARNs match the log groups `ecs_task` creates.
+
+[Log encryption tests](tests/log_encryption.tftest.hcl) cover optional key grants and reject wildcard log groups or foreign-account log keys.
 
 ```sh
 terraform -chdir=modules/ecs_workload_iam init -backend=false -lockfile=readonly

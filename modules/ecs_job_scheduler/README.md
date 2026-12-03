@@ -161,7 +161,7 @@ The role's trust policy is restricted to:
 
 Execution policies grant `sqs:SendMessage` to the configured broker-request queue and the schedule's own DLQ.
 
-When customer-managed KMS keys are used, the role receives the corresponding `kms:GenerateDataKey` and `kms:Decrypt` permissions scoped to the configured key ARNs.
+When customer-managed KMS keys are used, the role receives `kms:GenerateDataKey` and `kms:Decrypt` permissions pairing each key with its exact queue encryption context and regional SQS service. The caller-account condition identifies the execution role's account, including when the request queue belongs to another account. Omitting `broker_request_queue_cmk_arn` omits only the request-key grant; DLQ-key access remains configured.
 
 The Scheduler execution role does not receive `ecs:RunTask` or `iam:PassRole` permissions.
 
@@ -173,11 +173,11 @@ A Scheduler request does not bypass those protections.
 
 The module uses externally supplied customer-managed KMS keys.
 
-For application-owned scheduling resources, a dedicated application CMK can protect both Scheduler DLQs and the broker-request queue.
+The baseline's foundation-owned application request key can protect both Scheduler DLQs and the broker-request queue. Pass its `request_queue_cmk_arn` to both `dlq_kms_key_arn` and `broker_request_queue_cmk_arn`.
 
 The module does not create, rotate, or modify KMS keys or their resource policies.
 
-The application infrastructure must provide compatible KMS key policies and IAM permissions for Scheduler delivery, SQS encryption, and authorized consumers.
+Use `<foundation-name-prefix>-<application-id>` as this module's `name_prefix`. In the foundation, configure `job_scheduler_dlq_schedule_keys`, for example `{ reports = ["archive"] }`, with the keys from this module's `schedules` map. This authorizes the Scheduler service for those exact DLQs. Missing or empty approval adds no service grant; approve additional schedule keys before activation. See [application job keys](../security/README.md#application-job-keys).
 
 The module configures SQS DLQ encryption using `dlq_kms_key_arn`. It does not configure a customer-managed KMS key for EventBridge Scheduler's own stored target-payload encryption.
 
@@ -257,11 +257,10 @@ terraform -chdir=modules/ecs_job_scheduler init \
   -backend=false \
   -lockfile=readonly
 
-terraform -chdir=modules/ecs_job_scheduler test \
-  -filter=tests/scheduler.tftest.hcl
+terraform -chdir=modules/ecs_job_scheduler test
 ```
 
-The test suite covers empty and default-disabled configurations, schema-v2 payloads and Scheduler context tokens, required generation and queue/key inputs, invalid schedule configuration, and scoped IAM delivery permissions.
+The test suite covers empty and default-disabled configurations, schema-v2 payloads and Scheduler context tokens, required generation and queue/key inputs, invalid schedule configuration, and scoped IAM delivery permissions. Encryption cases cover distinct keys, an omitted request CMK, and cross-account request delivery conditions.
 
 Tests use nonproduction credentials and an overridden AWS caller-identity data source.
 

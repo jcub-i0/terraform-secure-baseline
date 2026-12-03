@@ -1032,11 +1032,26 @@ variable "job_admission_applications" {
 }
 
 variable "foundation_application_contract" {
-  description = "Opt-in foundation publication. Select only the ECR repositories and admission gates required by approved application consumers."
+  description = "Opt-in foundation publication. Select only the ECR repositories, admission gates, and job keys required by approved application consumers."
   type = object({
-    foundation_revision        = string
-    ecr_repository_keys        = optional(set(string), [])
-    job_admission_applications = optional(set(string), [])
+    foundation_revision         = string
+    ecr_repository_keys         = optional(set(string), [])
+    job_admission_applications  = optional(set(string), [])
+    job_encryption_applications = optional(set(string), [])
   })
   default = null
+}
+
+variable "job_encryption_applications" {
+  description = "Stable application IDs requiring foundation-owned request, completion, ledger, and log CMKs. Empty creates no job keys."
+  type        = set(string)
+  default     = []
+  nullable    = false
+}
+
+variable "job_scheduler_dlq_schedule_keys" {
+  description = "Approved Scheduler schedule keys by application ID, used only to scope request-key access to exact Scheduler DLQs."
+  type        = map(set(string))
+  default     = {}
+  nullable    = false
 }

@@ -73,3 +73,15 @@ output "job_admission_gate_cmk_arns" {
     application => key.arn
   }
 }
+
+output "application_job_cmk_arns" {
+  description = "Foundation-owned, application-dedicated job key ARNs keyed by application ID."
+  value = {
+    for application in var.job_encryption_applications : application => {
+      request_queue_cmk_arn    = aws_kms_key.application_job_requests[application].arn
+      completion_queue_cmk_arn = aws_kms_key.application_job_completion[application].arn
+      execution_ledger_cmk_arn = aws_kms_key.application_job_ledger[application].arn
+      logs_cmk_arn             = aws_kms_key.application_job_logs[application].arn
+    }
+  }
+}
