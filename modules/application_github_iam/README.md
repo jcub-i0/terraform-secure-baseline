@@ -6,11 +6,11 @@ permission boundaries; they are separate from the application workload state.
 The module reuses the account's existing GitHub OIDC provider.
 
 **Current scope:** dedicated backend access, with optional broker infrastructure,
-runtime-role management, broker Lambda deployment, completion-delivery and
-Scheduler infrastructure permissions. Account-bootstrap also owns the runtime-role
-boundaries, including mandatory broker invocation and launcher-assumption
-restrictions. Protected artifact publication,
-application composition and the remaining deployment/invocation controls are still
+runtime-role management, broker Lambda deployment, completion-delivery, Scheduler
+and ECS task deployment permissions, plus Plan-only foundation-contract reads.
+Account-bootstrap also owns the runtime-role boundaries, including mandatory
+broker invocation and launcher-assumption restrictions. Protected artifact
+publication, application composition and the remaining deployment/invocation controls are still
 pending; these roles do not yet provide a complete application deployment workflow.
 
 ## Permissions
@@ -26,9 +26,10 @@ pending; these roles do not yet provide a complete application deployment workfl
 Neither role receives state-object deletion or backend administration grants.
 Backend CMK encryption/decryption is restricted to the selected account, regional S3
 service and bucket ARN encryption context, matching the backend's S3 Bucket Keys.
-When `runtime_roles` is nonempty, or `broker_completion_delivery` or
-`scheduler_infrastructure` is configured, a separate deployment boundary limits
-the combined grants; it is never attached as a permission grant. Otherwise, each
+When `runtime_roles` is nonempty, or `broker_completion_delivery`,
+`scheduler_infrastructure` or `ecs_task_infrastructure` is configured, a separate
+deployment boundary limits the combined grants; it is never attached as a
+permission grant. Otherwise, each
 role's existing managed policy serves as both its grant and permissions boundary.
 All policies remain under account-bootstrap control. The separate boundary uses
 compact action families for Plan and Apply to conserve policy space; identity
@@ -109,6 +110,29 @@ state. Protected configuration must preserve the broker request target, payload,
 execution role and disabled schedules pending qualification. Approved execution-role
 boundaries must separately constrain delivery and encryption permissions.
 
+The optional `ecs_task_infrastructure` scope lets Plan read task-definition and
+job log-group metadata. Apply can register revisions in the approved task families,
+manage their tags, and manage the corresponding job log groups, retention and KMS
+associations. Task-definition descriptions require regional access with
+`Resource = "*"`, so both roles can also describe other task definitions in that
+Region. Store secrets as references, not literal task-definition environment values.
+
+This scope grants no task launch, task-definition deregistration/deletion or log-data
+access. Protected application compositions must set
+[`ecs_task.retain_task_definitions`](../ecs_task/variables.tf) to `true` from their
+first deployment. Replaced or removed revisions remain registered and leave
+Terraform management; separate protected platform cleanup owns their retirement.
+The module's legacy retention default remains `false`.
+
+The optional `foundation_contract_parameter_name` grants **Plan only**
+`ssm:GetParameter` on one exact parameter in the current account and Region.
+The read is included in Plan's grant and active permissions boundary; Apply gains
+no SSM access. It adds no recursive parameter reads, parameter writes, foundation
+state access or KMS decryption. Reading resource references grants no authority
+over those resources. The [foundation contract](../foundation_application_contract/README.md)
+must be resolved during Plan; an independently authorized release coordinator
+must recheck publication eligibility before Apply. That coordinator remains pending.
+
 ## Account Configuration
 
 The existing `dev`, `staging` and `prod` account roots call this module through
@@ -156,7 +180,7 @@ For broker permissions, supply independently approved ledger/log CMKs in that
 same account and Region, distinct from the backend CMK. The account roots derive
 `name_prefix` as `<cloud_name>-<environment>-<application map key>`; use that
 prefix for the broker resources. Omitting `broker_infrastructure` leaves it
-`null` and preserves backend-only access.
+`null` and adds no broker permissions.
 
 For runtime authority, supply `runtime_roles` keyed by each exact module-generated
 role name, with independently approved `boundary_policy_json` and an optional
@@ -194,11 +218,31 @@ scheduler_infrastructure = {
 }
 ```
 
+`ecs_task_infrastructure` requires `broker_infrastructure` and a nonempty set of
+`job_keys` matching the [task module's](../ecs_task/README.md) `jobs` map. Each key
+requires both `<name_prefix>-<key>-ecs-execution` and
+`<name_prefix>-<key>-ecs-task` entries in `runtime_roles`. Existing service-scoped
+`PassRole` permissions are reused; protected configuration must bind each job to
+its approved role pair. The default `null` adds no task-deployment permissions.
+
+For an application entry with the `archive` role pair already registered:
+
+```hcl
+ecs_task_infrastructure = {
+  job_keys = ["archive"]
+}
+```
+
+`foundation_contract_parameter_name` is independent of the broker scopes and
+defaults to `null`. Supply the foundation's literal parameter path, for example
+`/example/dev/contracts/foundation/v1`, without wildcards, IAM policy variables,
+labels or version selectors. Its namespace uses foundation `cloud_name` and
+`environment`, not the application-specific `name_prefix`.
+
 ## Module Interface
 
-All inputs except `broker_infrastructure`, `runtime_roles`, `broker_lambda`,
-`broker_completion_delivery` and `scheduler_infrastructure` are required;
-see [variables.tf](variables.tf).
+`name_prefix`, `environment`, `oidc_provider_arn`, `github` and `backend` are required.
+The deployment scopes below are optional; see [variables.tf](variables.tf).
 
 | Input | Purpose |
 | --- | --- |
@@ -212,6 +256,8 @@ see [variables.tf](variables.tf).
 | `broker_lambda` | Optional `environment_cmk_arn` and `artifact` containing `object_arn`, `version_id` and optional `cmk_arn`; defaults to `null` |
 | `broker_completion_delivery` | Optional approved `alarm_topic_arn` for completion-rule and broker failure-alarm permissions; defaults to `null` |
 | `scheduler_infrastructure` | Optional approved `schedule_keys` and `alarm_topic_arn` for Scheduler, failure-queue and alarm deployment; defaults to `null` |
+| `ecs_task_infrastructure` | Optional approved `job_keys` for task-family and job log-group deployment; defaults to `null` |
+| `foundation_contract_parameter_name` | Optional exact foundation parameter path readable by Plan only; defaults to `null` |
 
 The [outputs](outputs.tf) are `roles`, containing `plan_role_arn` and
 `apply_role_arn`; `permissions_boundary_arns`, keyed by `plan` and `apply`; and
@@ -240,18 +286,22 @@ the disabled state.
 
 ## Tests
 
-Coverage comprises **55 offline Terraform tests**: 40 module cases across
+Coverage comprises **70 offline Terraform tests**: 52 module cases across
 [deployment](tests/deployment.tftest.hcl),
 [runtime authority](tests/runtime_authority.tftest.hcl),
-[completion delivery](tests/completion_delivery.tftest.hcl) and
-[Scheduler infrastructure](tests/scheduler_infrastructure.tftest.hcl), plus five wiring tests
+[completion delivery](tests/completion_delivery.tftest.hcl),
+[Scheduler infrastructure](tests/scheduler_infrastructure.tftest.hcl),
+[ECS task deployment](tests/ecs_task_infrastructure.tftest.hcl) and
+[foundation-contract reads](tests/foundation_contract.tftest.hcl), plus six wiring tests
 in each account root. They cover trust, backend/broker scope, exact role/boundary
 pairings, service-scoped `PassRole`, Lambda/artifact/KMS restrictions, separate
 ceilings and grants, policy size and rejected inputs. Coverage also checks invocation
 and launcher restrictions, preservation of caller statements, optional-scope
 compatibility, exact delivery resources and required queue/SNS destination conditions.
-Scheduler cases cover approved resources and roles, Plan reads, alarm restrictions
-and rejected scope inputs; the combined policy-size case includes Scheduler.
+Task cases cover approved families/log groups, required roles, regional reads,
+absent launch/retirement grants and rejected job keys. Contract cases cover default
+opt-out, exact Plan-only reads and rejected parameter scopes. The combined
+policy-size case includes completion, Scheduler, task deployment and contract reads.
 Module tests render policy JSON locally with fixed AWS identity data; account
 tests use mocked AWS. All runs are plan-only and included in the Terraform Module
 Tests workflow. They do not establish effective authorization in a deployed AWS account.
