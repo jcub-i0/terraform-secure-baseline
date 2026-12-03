@@ -1,0 +1,11 @@
+# Illustrative values only. Use application_state_backends[application].backend
+# from the reviewed state-bootstrap output for this application/environment.
+bucket       = "example-dev-reports-state"
+key          = "application.tfstate"
+region       = "us-east-1"
+encrypt      = true
+kms_key_id   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
+use_lockfile = true
+
+# The backend authenticates independently of the AWS provider configuration.
+allowed_account_ids = ["123456789012"]
