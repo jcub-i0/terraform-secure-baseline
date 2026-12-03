@@ -316,11 +316,13 @@ and failure alarms. PR #1009 also implements dedicated application backend
 storage in the existing environment state-bootstrap roots. The
 `application_github_iam` checkpoint adds account-owned Plan/Apply identities,
 exact backend grants, optional scoped broker infrastructure, runtime-role and
-Lambda deployment permissions, scoped completion and Scheduler delivery
-infrastructure grants,
+Lambda deployment permissions, scoped completion, Scheduler and ECS task
+infrastructure grants, Plan-only foundation-contract reads,
 independently owned runtime boundaries with broker
 invocation/launcher-assumption restrictions, and deployment-role runtime/data
-denials, with 55 offline Terraform tests.
+denials, with 70 offline Terraform cases across the module and account roots.
+The foundation now has opt-in, non-secret SSM contract publication; protected
+application deployments must retain task-definition revisions for platform retirement.
 Broader deployment/invocation protections, gate initialization,
 delivery integration and key-policy wiring, lifecycle coordination, runtime
 monitoring, recovery, and live qualification remain open.
@@ -591,7 +593,9 @@ creates a dedicated CMK and alias per application; `baseline/main.tf` calls
 `modules/ecs_job_admission_gate` with the corresponding key ARN. Each table uses
 on-demand capacity, CMK encryption, point-in-time recovery, and deletion protection,
 with no TTL or Terraform-managed items. The `job_admission_gates` output exposes
-table/key references by application ID for future protected publication.
+table/key references by application ID. The opt-in foundation contract now
+publishes explicitly selected gate references; protected publication eligibility
+remains separate.
 
 Broker resources remain in application state. The optional `admission_gate`
 input grants exact-table `GetItem`/`ConditionCheckItem` access and exact-key
@@ -601,7 +605,7 @@ and Region, and the gate must be distinct from the ledger. No gate-write grant
 is added; omitting the input adds no gate access.
 
 These are Terraform implementations, not deployed qualification. Protected
-publication, complete deployment/invocation controls, the gate controller,
+publication approval, complete deployment/invocation controls, the gate controller,
 and initialization remain pending. An empty gate table authorizes no jobs.
 The existing broad foundation administrative role is not an ordinary application
 deployment identity; foundation ownership alone does not establish independent
@@ -1379,7 +1383,8 @@ and protected recovery.
 
 The cohesive offline execution path and runtime bootstrap are implemented.
 Remaining implementation includes enforcing the approved deployment/invocation
-authority split, protected publication, gate initialization and lifecycle
+authority split, protected artifact publication and foundation-release eligibility,
+gate initialization and lifecycle
 operations, protected request/completion delivery integration and key-policy wiring,
 runtime monitoring beyond the defined failure alarms, and protected recovery.
 Artifact approval and live positive/negative qualification also remain required.
@@ -1389,7 +1394,7 @@ not by itself provision or qualify these controls, or activate the broker.
 Keep Lambda reserved concurrency at zero, both SQS mappings and the completion
 rule disabled, and schedules disabled throughout unqualified development.
 
-#### Application backend and next deployment-authority checkpoint
+#### Application backend and deployment authority
 
 PR #1009 implements `modules/application_state_backend`, called through the
 default-empty `application_state_backends` map in `bootstrap/<env>/state`.
@@ -1415,8 +1420,8 @@ Plan/Apply environments after colon encoding and case folding. Plan can read
 the exact state object; Apply can also write it. Both can manage the exact lock
 object and use the backend CMK through regional S3 with the account/bucket
 conditions required by S3 Bucket Keys. Neither receives state-deletion or backend
-administration grants. When runtime authority, completion delivery and Scheduler
-infrastructure scope are all absent, each existing managed policy is attached to
+administration grants. When runtime authority, completion delivery, Scheduler and
+ECS task infrastructure scope are all absent, each existing managed policy is attached to
 its role and used as its permissions boundary. Any of these scopes selects a
 separate deployment ceiling; the exact grants stay attached and the broader
 ceiling is never attached as a permission grant.
@@ -1560,11 +1565,97 @@ lifecycle sequencing and live authorization qualification. Deployment policies a
 boundaries remain account-bootstrap-owned; application resource ownership and
 existing outputs are unchanged. This checkpoint does not activate schedules.
 
+**Implemented scoped ECS task deployment permissions (PR #1018):** the optional
+`ecs_task_infrastructure = { job_keys }` input is forwarded through all three
+account roots. It requires broker infrastructure and a nonempty literal job
+inventory, with registered `<name_prefix>-<key>-ecs-execution` and
+`<name_prefix>-<key>-ecs-task` roles for every key. Its default `null` adds no
+policies or attachments.
+
+Both roles can describe task definitions in the configured Region and read tags
+for the selected task families and job log groups. `DescribeTaskDefinition`
+requires `Resource = "*"` with `aws:RequestedRegion`; this can expose other
+regional task definitions, including literal environment values. Secrets must be
+references. Apply can register and tag revisions of
+`<name_prefix>-job-<key>:*` and manage the corresponding
+`/aws/ecs/<name_prefix>/jobs/<key>` log groups, retention and KMS associations.
+Existing ECS service-scoped `PassRole` grants are reused. They do not enforce a
+per-family role pair; protected composition and the catalog must bind each job
+to its reviewed execution/task roles. This scope adds no task launch, log-data,
+KMS cryptographic, deregistration or task-definition deletion grants.
+
+Protected applications must use `ecs_task.retain_task_definitions = true` from
+their first deployment. This maps to the provider's `skip_destroy`, retaining
+revisions on replacement or removal. Retained revisions remain registered/ACTIVE
+and leave Terraform management; they are not launched by retention itself.
+Ordinary module behavior remains unchanged with the default `false`. AWS does
+not support family-scoped `DeregisterTaskDefinition` authority, so the application
+Apply role receives none. Retirement belongs to separate protected platform
+cleanup after reconciliation; no cleanup implementation is added here. Retaining
+definitions does not change job-log-group deletion behavior.
+
+**Implemented foundation publication and Plan read (PR #1019):**
+[`foundation_application_contract`](../modules/foundation_application_contract/README.md)
+implements the publisher and reader-permission portions of the
+[C1 publication design](v1_15_0_M0_C_REUSABLE_MODULE_INTERFACES.md).
+The baseline and all three environment roots accept the optional
+`foundation_application_contract = { foundation_revision, ecr_repository_keys,
+job_admission_applications }` input. It defaults to `null`; both selection sets
+default to empty. The foundation is the sole Terraform writer of one Standard-tier
+SSM `String` parameter at `/<cloud_name>/<environment>/contracts/foundation/v1`.
+Exact map lookups reject nonexistent repository/gate selections; no application
+outputs or foundation remote-state access are introduced.
+
+The implemented schema fixes `schema_version = 1`, records provider account and
+Region, environment and the full lowercase 40-character source SHA, and preserves
+AZ-keyed network maps. It projects individual database attributes, including
+observed `engine_version_actual`, ECS/GuardDuty metadata and selected ECR entries
+with `owner = "foundation"`. Compared with the C1 illustration, it also publishes
+the Lambda key ARN, CloudWatch retention, alarm-topic ARN and selected admission
+gate table/key pairs. Both database lifecycle capability flags remain `false`.
+GuardDuty participation requires an exact agent repository ARN; disabled
+participation publishes `null`. Master credentials/master-secret ARN and arbitrary
+output objects are excluded. Values must remain non-secret; typed projection
+does not sanitize secrets inserted into otherwise permitted strings. Every reader
+can see the whole document, including all selected application gate references.
+
+Serialization has a hard 4,096-byte UTF-8 limit with no truncation or automatic
+tier upgrade. The byte check uses Base64 length, including padding adjustment,
+instead of counting Unicode characters. The `publication` output contains name,
+ARN, AWS version, schema version and the Terraform-generated value digest;
+version/digest remain outside the JSON. Unknown resource references can defer
+value/size checks until Apply. A full source SHA is provenance, not approval or
+a unique publication identity.
+
+Account-bootstrap forwards optional `foundation_contract_parameter_name` to
+`application_github_iam`. It adds only `ssm:GetParameter` on that exact parameter
+in the current account/Region to Plan's grant and active boundary. Wildcards, IAM
+policy variables and label/version selectors are rejected in the configured path.
+The default `null` adds no SSM access. Apply gains no read permission; recursive
+reads, parameter mutation, foundation backend access and KMS decryption are not
+granted. The namespace is the foundation's cloud/environment, not the application's
+resource prefix. SSM selection during retrieval does not replace independent
+version/approval checks.
+
+Publication can precede a failed Foundation Apply. Only protected validation
+after a successful full Apply may approve the exact AWS-returned name/ARN,
+version and digest of the retrieved Value bytes, bound to the source revision,
+eligibility epoch and saved application-plan digest. Terraform outputs alone
+cannot establish that approval. The application must resolve the contract during
+Plan; an independently authorized coordinator must recheck the current publication
+under the shared environment lease before Apply and hold the lease through
+acceptance. Changed or missing publication/version evidence requires a fresh
+plan and approval. Consumer checks, approval storage and that coordinator/lease
+remain unimplemented. No publication field activates the broker or proves live
+connectivity, authorization or health.
+
 **Deployment-boundary compaction:** the combined configuration statement now
 translates actions through separate Plan/Apply maps before deduplication. Shared
-read families include `lambda:GetFunction*`, `iam:GetRole*`, `iam:List*Role*` and
-`dynamodb:Describe*`; Apply additionally uses lifecycle/tagging families such as
-`scheduler:*Schedule`, `scheduler:*ScheduleGroup` and `scheduler:*TagResource`.
+read families include `lambda:GetFunction*`, `lambda:List*`, `iam:GetRole*`,
+`iam:List*`, `sqs:GetQueue*` and `dynamodb:Describe*`. Apply additionally uses
+lifecycle/tagging families including `scheduler:*Schedule`,
+`scheduler:*ScheduleGroup`, `scheduler:*TagResource`, `ecs:*TagResource`,
+`logs:*LogGroup` and `events:*Rule`.
 Some read families match additional metadata APIs. Existing identity grants retain
 explicit actions, exact resources and conditions; the ceiling itself grants no
 permissions. Additional or future matching actions still need a separate grant.
@@ -1580,19 +1671,26 @@ required runtime-boundary, function-bound mapping and artifact-version statement
 Mapping ARNs remain outside the
 general configuration statement, preserving the restriction on mapping tag writes.
 
-The longer-name, two-job fixture including completion and Scheduler scope renders
-a **4,151-character Plan boundary** and **5,937-character Apply boundary**, leaving
-207 characters under the 6,144-character managed-policy limit, excluding whitespace,
-for Apply. Scheduler's
-exact Plan/Apply grants are 1,447/2,307 characters. These are fixture measurements,
-not capacity guarantees for other names, policy lists or additional scopes; future
-extensions must retain policy-size checks. The existing identity grants remain
-unchanged by compaction, and broker concurrency, mappings and completion-rule
-activation settings are unchanged.
+PR #1018 adds task-family and job-log namespaces to the ceiling. Its broker SQS
+namespace is compacted to `<name_prefix>-job-*`, and the broker log-group ceiling
+uses a trailing `*` that can also match suffixed names. Exact identity grants still
+select individual resources. These ceiling patterns can match additional or future
+actions/resources; they do not themselves grant permissions, and effective IAM
+and resource-policy behavior still requires qualification.
 
-This authority checkpoint has **55 passing offline Terraform tests**, separate
-from the backend's 14 cases above: 40 module cases and five wiring cases per
-account root. Coverage includes exact role/boundary pairings, service-scoped
+The longer-name, two-job fixture with all deployment scopes rendered
+**4,303/6,117 characters for Plan/Apply** after PR #1018. PR #1019's exact
+Plan-only SSM statement changes that to **4,459/6,117 characters**, leaving
+**27 characters** under the 6,144-character Apply boundary limit, excluding
+whitespace. The Apply boundary is unchanged by the contract-read scope.
+These are fixture measurements, not capacity guarantees for other names, policy
+lists or scopes; future extensions must retain policy-size checks. Compaction
+preserves the existing exact identity grants and sensitive conditions. Broker
+concurrency, mappings and completion-rule activation settings remain unchanged.
+
+**Current offline coverage:** application authority comprises **70 Terraform
+cases**: 52 module cases and six wiring cases per account root, separate from the
+backend's 14 cases above. Coverage includes exact role/boundary pairings, service-scoped
 `PassRole`, Lambda/artifact/KMS restrictions, separation of ceilings from grants,
 policy size and rejected inputs, alongside the existing trust/backend/broker cases.
 Four runtime-boundary cases cover invocation and launcher restrictions with permissive caller
@@ -1601,17 +1699,29 @@ and backend-only compatibility. Five completion cases cover exact resources and
 destination conditions, completion-only authority, missing broker scope and
 foreign/wildcard topic rejection. Seven Scheduler cases cover Plan reads, exact
 resources and role passing, alarm destinations, unregistered/wildcard/empty schedule
-keys and foreign/wildcard topic rejection. A further case checks sensitive
-conditions after boundary compaction; the existing multi-job size case now includes
-both completion and Scheduler grants.
+keys and foreign/wildcard topic rejection. Seven task-deployment cases cover
+regional reads, exact families/log groups, absent launch/retirement grants, missing
+role pairs and invalid job inventories. Five contract-read cases cover default
+opt-out, exact Plan-only access and wildcard/selector/policy-variable rejection.
+A further case checks sensitive conditions after boundary compaction; the
+multi-job size case includes completion, Scheduler, task deployment and SSM reads.
 The backend assertion checks all statements in the shared document without filtering
 by Sid prefix. Account tests mock AWS to check defaults, provider/role wiring,
 boundary outputs, completion scope without runtime roles and configured Scheduler
-scope with registered execution roles.
+and task scopes with registered execution roles. Root inputs forward the exact
+contract parameter name; detailed policy rendering is tested in the IAM module.
+
+The PR #1019 reference passed **105 offline cases**: the 70 authority cases above,
+eight publication-module cases, 12 baseline cases and five cases per environment
+root. Publication tests cover the allowlisted schema, full source SHA, GuardDuty
+metadata, the exact 4,096-byte boundary and multibyte overflow; wiring tests cover
+default opt-out and selected inventory. The `ecs_task` suite separately has
+**nine cases**, including legacy retention defaults and explicit revision retention.
+These totals overlap existing suites and must not be added as independent evidence.
 The related boundary-attachment suites contain **51 cases** across
 `ecs_workload_iam` (12), `ecs_job_broker` (29) and `ecs_job_scheduler` (10).
-All runs are plan-only and included in the Terraform Module Tests workflow. This
-records offline coverage, not effective AWS authorization or runtime qualification.
+All runs are plan-only. This records offline coverage, not effective AWS
+authorization or runtime qualification.
 
 The naming cleanup replaces `github_oidc` with `platform_github_iam` and
 `application_deployment_iam` with `application_github_iam` in module paths/calls.
@@ -1629,9 +1739,11 @@ infrastructure grants. Protect broker invocation, launcher assumption,
 direct launches, gate writes and deployment-control changes from other identities.
 The scoped deployment-role permissions do not complete these controls or the
 broader protected-writer contract; broker activation remains disabled.
-Protected artifact publication and the application composition remain subsequent
-integration work; no ordinary image-publishing identity becomes the privileged
-application-state writer.
+Protected artifact publication, foundation-contract consumer validation and the
+independently authorized release coordinator/shared lease remain integration work,
+alongside the application composition. Protected retirement of retained task
+revisions and its live qualification also remain required. No ordinary
+image-publishing identity becomes the privileged application-state writer.
 
 Resolve administrative-operation integration during this design. Applications
 may need per-operation inputs and trustworthy operator attribution; the current
