@@ -232,6 +232,13 @@ Returns the Scheduler group's name and ARN.
 
 Returns `null` when no schedules are configured.
 
+### `execution_roles`
+
+Returns each Scheduler role's ARN, name, and IAM `unique_id`, keyed by schedule.
+This output depends only on the roles, so a broker queue policy can consume it
+without depending on completed schedules. It returns an empty map without schedules.
+The unique ID supports later independent producer-catalog approval.
+
 ### `schedules`
 
 Returns a map keyed by schedule name containing:
