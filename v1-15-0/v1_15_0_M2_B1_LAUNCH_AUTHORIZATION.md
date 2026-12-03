@@ -327,9 +327,11 @@ PR #1020 adds foundation-owned application job keys, scoped service key policies
 consumer encryption permissions, and optional publication of selected job keys.
 PR #1021 adds the application-side foundation-contract reader with 42 mocked,
 plan-only Terraform runs, including publisher compatibility coverage.
-Broader deployment/invocation protections, gate initialization,
-application composition and delivery integration, lifecycle coordination, runtime
-monitoring, recovery, and live qualification remain open.
+PR #1022 adds the reusable `application_jobs` composition and independent
+Scheduler producer-identity output. The generic application reference root adds
+backend/provider/input wiring with offline coverage. Broader deployment/invocation
+protections, protected deployment and delivery integration, gate initialization,
+lifecycle coordination, runtime monitoring, recovery, and live qualification remain open.
 
 **Scope:** Request-schema-v2 parsing, producer-to-job policy evaluation,
 durable request-key derivation, complete schema-v1 catalog loading,
@@ -1390,7 +1392,7 @@ The cohesive offline execution path and runtime bootstrap are implemented.
 Remaining implementation includes enforcing the approved deployment/invocation
 authority split, protected artifact publication and foundation-release eligibility,
 gate initialization and lifecycle
-operations, protected application composition and request/completion delivery integration,
+operations, protected application deployment and request/completion delivery integration,
 runtime monitoring beyond the defined failure alarms, and protected recovery.
 Artifact approval and live positive/negative qualification also remain required.
 The approved authority split does
@@ -1741,14 +1743,17 @@ Policy filenames now describe their scope, and shared expressions and naming
 comments reside in `locals.tf`. This file organization preserves expressions,
 Terraform resource addresses and policy behavior.
 
-**Remaining deployment-authority work:** integrate the approved runtime ceilings
-into the protected application composition and complete the remaining application
-infrastructure grants. Protect broker invocation, launcher assumption,
+**Remaining deployment-authority work:** supply independently approved runtime
+ceilings for each actual application and integrate the composition/reference root
+into protected deployment workflows. Complete any remaining application
+infrastructure grants and protect broker invocation, launcher assumption,
 direct launches, gate writes and deployment-control changes from other identities.
 The scoped deployment-role permissions do not complete these controls or the
 broader protected-writer contract; broker activation remains disabled.
-Protected artifact publication and application composition, including wiring the
-implemented foundation-contract reader, remain open. The independently authorized
+The composition now wires the foundation-contract reader and account-owned
+boundaries, and the reference root supplies backend/provider configuration.
+Protected artifact publication and privileged workflow integration remain open.
+The independently authorized
 release coordinator/shared lease also remains required, as do protected retirement
 of retained task revisions and its live qualification. No ordinary
 image-publishing identity becomes the privileged application-state writer.
@@ -1879,9 +1884,53 @@ Terraform validation, formatting and whitespace checks also passed. The module
 and its tracked provider lockfile are included in Terraform Module Tests.
 This is offline contract coverage, not live AWS authorization or drift evidence.
 
-Application-root wiring remains separate work. Broker concurrency stays zero,
-both queue mappings and the completion rule remain disabled, and schedules
-default to disabled pending qualification.
+Application-root wiring was deferred from this reader checkpoint; its subsequent
+implementation is recorded below. Broker concurrency stays zero, both queue
+mappings and the completion rule remain disabled, and schedules default to
+disabled pending qualification.
+
+#### Application job composition and reference root
+
+**PR #1022 — implemented offline:** `modules/application_jobs` composes the
+foundation reader, workload IAM, task definitions, broker infrastructure, and
+optional Scheduler schedules for one application/environment. It derives the
+bootstrap-compatible prefix, constructs immutable images from selected published
+repositories, attaches the exact account-owned boundary for every generated role,
+and wires the selected gate and four application job keys. It retains task
+revisions and supports retained completion families without implying retention
+of removed job roles or log groups.
+
+The additive Scheduler `execution_roles` output exposes ARN, name, and IAM unique
+ID directly from the roles. Broker producer authorization consumes that output,
+keeping the graph independent of schedule/delivery-policy creation. Derived log
+ARNs avoid feeding task outputs back into workload IAM. PR #1022 review passed
+10 composition and 14 Scheduler native plan-only cases, including first plans
+with unknown resource identities. These are offline results, not AWS qualification.
+
+**Reference-root checkpoint:** `examples/application_jobs` calls the composition
+from a separate application root. It uses a partial S3 backend with the existing
+`application.tfstate` key, encryption, and native locking, plus the repository's
+pinned Terraform/AWS provider and an explicit provider account restriction.
+Reviewed state-bootstrap settings supply the backend bucket/Region/CMK; reviewed
+account-bootstrap outputs supply runtime boundaries and external deployment-role
+selection. The backend configuration example includes its own account restriction.
+One application/environment uses one backend and the default workspace.
+
+The root owns no bootstrap or foundation resources and reads neither state.
+It forwards typed inputs and seven explicit output groups without duplicating
+child validation. The baseline reference uses a relative module source; adopter
+roots use a reviewed full module commit SHA. Two root plan-only tests cover
+default job composition/output wiring and configured disabled scheduling; the
+existing 10 composition cases retain their positive and negative contracts.
+The root tests override the provider and AWS reads, so they do not establish
+backend access or real credential enforcement. Local inspection also confirms
+that incomplete boundary input is rejected by the existing child validation.
+
+No live Plan/Apply workflow is added. The broker Lambda and mappings remain
+absent, schedules and completion rule remain disabled, and artifact/catalog
+approval, gate initialization, independent publication eligibility, saved-plan
+binding, release coordination, and live qualification remain open. The reference
+root and its sample configuration do not authorize an AWS deployment.
 
 #### Focused acceptance cases
 
