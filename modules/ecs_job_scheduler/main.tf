@@ -107,7 +107,7 @@ data "aws_iam_policy_document" "scheduler_delivery" {
       condition {
         test     = "StringEquals"
         variable = "kms:CallerAccount"
-        values   = [split(":", var.broker_request_queue_arn)[4]]
+        values = [data.aws_caller_identity.current[0].account_id]
       }
 
       condition {
@@ -133,7 +133,7 @@ data "aws_iam_policy_document" "scheduler_delivery" {
     condition {
       test     = "StringEquals"
       variable = "kms:CallerAccount"
-      values   = [split(":", aws_sqs_queue.scheduler_dlq[each.key].arn)[4]]
+      values = [data.aws_caller_identity.current[0].account_id]
     }
 
     condition {
