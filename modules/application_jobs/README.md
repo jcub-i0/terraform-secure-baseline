@@ -4,6 +4,8 @@ Composes standalone ECS jobs, workload IAM, a protected job broker, and optional
 Scheduler schedules for one application/environment in application-owned state.
 It reads approved foundation references through `application_foundation_contract`;
 the foundation continues to own the cluster, repositories, admission gate, and keys.
+See the [reference root](../../examples/application_jobs/README.md) for backend,
+provider, and application input wiring.
 
 Runtime delivery is disabled: the broker Lambda and event-source mappings are
 absent, schedules are forced to `DISABLED`, and the completion rule is disabled.
