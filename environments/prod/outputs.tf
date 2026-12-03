@@ -307,3 +307,8 @@ output "application_job_cmk_arns" {
   description = "Foundation-owned application job key ARNs keyed by application ID."
   value       = module.baseline.application_job_cmk_arns
 }
+
+output "application_job_cmk_arns" {
+  description = "Foundation-owned application job key ARNs keyed by application ID."
+  value       = module.baseline.application_job_cmk_arns
+}
