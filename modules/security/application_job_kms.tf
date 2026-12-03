@@ -8,7 +8,7 @@ resource "aws_kms_key" "application_job_requests" {
   description             = "Application request delivery CMK for ${var.name_prefix}-${each.key}"
   enable_key_rotation     = true
   deletion_window_in_days = 30
-  policy                  = data.aws_iam_policy_document.application_job_account[0].json
+  policy                  = data.aws_iam_policy_document.application_job_requests[each.key].json
 
   tags = {
     Name        = "${var.name_prefix}-${each.key}-job-requests-cmk"

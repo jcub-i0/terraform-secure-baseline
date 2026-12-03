@@ -225,8 +225,9 @@ module "security" {
   secops_event_bus_name          = module.automation.secops_event_bus_name
   sec_notifs_eventbridge_dlq_arn = module.monitoring.sec_notifs_eventbridge_dlq_arn
 
-  job_admission_applications  = var.job_admission_applications
-  job_encryption_applications = var.job_encryption_applications
+  job_admission_applications      = var.job_admission_applications
+  job_encryption_applications     = var.job_encryption_applications
+  job_scheduler_dlq_schedule_keys = var.job_scheduler_dlq_schedule_keys
 }
 
 module "job_admission_gate" {

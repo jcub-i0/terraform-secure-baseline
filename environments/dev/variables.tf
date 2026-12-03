@@ -522,3 +522,10 @@ variable "job_encryption_applications" {
   default     = []
   nullable    = false
 }
+
+variable "job_scheduler_dlq_schedule_keys" {
+  description = "Approved Scheduler schedule keys by application ID, used only to scope request-key access to exact Scheduler DLQs."
+  type        = map(set(string))
+  default     = {}
+  nullable    = false
+}

@@ -16,6 +16,40 @@ data "aws_iam_policy_document" "application_job_account" {
   }
 }
 
+# Derive exact DLQ ARNs from protected configuration before application resources
+# exist. The application Scheduler prefix must be ${var.name_prefix}-${application}.
+data "aws_iam_policy_document" "application_job_requests" {
+  for_each = var.job_encryption_applications
+
+  source_policy_documents = [data.aws_iam_policy_document.application_job_account[0].json]
+
+  # No approved schedules means no Scheduler service-principal grant.
+  dynamic "statement" {
+    for_each = length(lookup(var.job_scheduler_dlq_schedule_keys, each.key, [])) > 0 ? [true] : []
+
+    content {
+      sid       = "AllowSchedulerDLQEncryption"
+      effect    = "Allow"
+      actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+      resources = ["*"]
+
+      principals {
+        type        = "Service"
+        identifiers = ["scheduler.amazonaws.com"]
+      }
+
+      condition {
+        test     = "ArnEquals"
+        variable = "kms:EncryptionContext:aws:sqs:arn"
+        values = [
+          for schedule_key in sort(tolist(var.job_scheduler_dlq_schedule_keys[each.key])) :
+          "arn:${data.aws_partition.current.partition}:sqs:${var.primary_region}:${var.account_id}:${var.name_prefix}-${each.key}-${schedule_key}-scheduler-dlq"
+        ]
+      }
+    }
+  }
+}
+
 # Match ecs_job_broker's names without reading application-owned state.
 # The application composition must use ${var.name_prefix}-${application}.
 data "aws_iam_policy_document" "application_job_completion" {

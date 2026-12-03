@@ -107,7 +107,7 @@ data "aws_iam_policy_document" "scheduler_delivery" {
       condition {
         test     = "StringEquals"
         variable = "kms:CallerAccount"
-        values = [data.aws_caller_identity.current[0].account_id]
+        values   = [data.aws_caller_identity.current[0].account_id]
       }
 
       condition {
@@ -133,7 +133,7 @@ data "aws_iam_policy_document" "scheduler_delivery" {
     condition {
       test     = "StringEquals"
       variable = "kms:CallerAccount"
-      values = [data.aws_caller_identity.current[0].account_id]
+      values   = [data.aws_caller_identity.current[0].account_id]
     }
 
     condition {
