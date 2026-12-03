@@ -56,6 +56,7 @@ jobs:
             modules/iam \
             modules/application_state_backend \
             modules/application_github_iam \
+            modules/foundation_application_contract \
             bootstrap/dev/account \
             bootstrap/staging/account \
             bootstrap/prod/account \

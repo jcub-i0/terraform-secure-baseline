@@ -4,9 +4,12 @@ data "aws_iam_policy_document" "deployment_boundary" {
   for_each = local.deployment_boundary_enabled ? local.deployment_environments : {}
 
   # Reuse the backend statements with their exact resources and conditions.
-  source_policy_documents = [
-    data.aws_iam_policy_document.backend_permissions[each.key].json
-  ]
+  source_policy_documents = concat(
+    [data.aws_iam_policy_document.backend_permissions[each.key].json],
+    each.key == "plan" && var.foundation_contract_parameter_name != null ? [
+      data.aws_iam_policy_document.foundation_contract[0].json
+    ] : [],
+  )
 
   # These unconditional denials have the same resource scope; combining them
   # saves policy space without changing their effect.

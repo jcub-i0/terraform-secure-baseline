@@ -519,3 +519,61 @@ module "restore_validation" {
 
   secops_topic_arn = module.monitoring.secops_topic_arn
 }
+
+module "foundation_application_contract" {
+  source = "../modules/foundation_application_contract"
+  count  = var.foundation_application_contract == null ? 0 : 1
+
+  cloud_name          = var.cloud_name
+  environment         = var.environment
+  foundation_revision = var.foundation_application_contract.foundation_revision
+
+  foundation = {
+    network = {
+      vpc_id                           = module.networking.vpc_id
+      compute_private_subnet_ids_by_az = module.networking.compute_private_subnet_ids_map
+      ingress_public_subnet_ids_by_az  = module.networking.ingress_public_subnet_ids_map
+      endpoint_security_group_id       = module.vpc_endpoints.interface_endpoints_sg_id
+      s3_prefix_list_id                = module.vpc_endpoints.s3_prefix_list_id
+      effective_egress_mode            = local.effective_egress_mode
+    }
+    database = {
+      identifier        = module.database.rds_configuration.identifier
+      arn               = module.database.rds_configuration.arn
+      address           = module.database.rds_address
+      port              = module.database.rds_port
+      database_name     = module.database.rds_database_name
+      security_group_id = module.database.data_sg_id
+      engine            = module.database.rds_engine.engine
+      engine_version    = module.database.rds_engine.engine_version
+    }
+    ecs = {
+      cluster_name                          = module.ecs_cluster.cluster_name
+      cluster_arn                           = module.ecs_cluster.cluster_arn
+      guardduty_runtime_monitoring_expected = local.effective_guardduty_fargate_runtime_monitoring_enabled
+      guardduty_agent_ecr_repository_arn    = local.guardduty_fargate_agent_ecr_repository_arn
+    }
+    ecr_repositories = {
+      for key in var.foundation_application_contract.ecr_repository_keys : key => {
+        name           = module.ecr.repositories[key].name
+        arn            = module.ecr.repositories[key].arn
+        repository_url = module.ecr.repositories[key].repository_url
+      }
+    }
+    security = {
+      logs_kms_key_arn    = module.security.logs_cmk_arn
+      secrets_kms_key_arn = module.security.secrets_manager_cmk_arn
+      lambda_kms_key_arn  = module.security.lambda_cmk_arn
+    }
+    logging = {
+      cloudwatch_retention_days = local.effective_cloudwatch_retention_days
+    }
+    monitoring = {
+      alarm_topic_arn = module.monitoring.secops_topic_arn
+    }
+    job_admission_gates = {
+      for application in var.foundation_application_contract.job_admission_applications :
+      application => module.job_admission_gate[application].admission_gate
+    }
+  }
+}

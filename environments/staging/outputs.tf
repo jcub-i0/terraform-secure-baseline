@@ -297,3 +297,8 @@ output "job_admission_gates" {
   description = "Foundation-owned gate table and key ARNs by application ID, for protected publication."
   value       = module.baseline.job_admission_gates
 }
+
+output "foundation_application_contract" {
+  description = "Foundation publication metadata, or null when disabled; not deployment approval."
+  value       = module.baseline.foundation_application_contract
+}

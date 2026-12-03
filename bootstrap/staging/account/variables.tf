@@ -119,6 +119,7 @@ variable "application_deployments" {
       lock_object_arn  = string
       cmk_arn          = string
     })
+    foundation_contract_parameter_name = optional(string)
     runtime_roles = optional(map(object({
       boundary_policy_json = string
       managed_policy_arns  = optional(set(string), [])

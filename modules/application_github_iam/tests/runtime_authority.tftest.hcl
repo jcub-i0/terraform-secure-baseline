@@ -194,8 +194,9 @@ run "reject_foreign_role_namespace" {
 run "multiple_jobs_with_longer_names_fit_policy_limits" {
   command = plan
   variables {
-    ecs_task_infrastructure    = { job_keys = ["a", "b"] }
-    broker_completion_delivery = { alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms" }
+    foundation_contract_parameter_name = "/tf-secure-baseline/staging/contracts/foundation/v1"
+    ecs_task_infrastructure            = { job_keys = ["a", "b"] }
+    broker_completion_delivery         = { alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms" }
     scheduler_infrastructure = {
       schedule_keys   = ["a", "b"]
       alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms"
@@ -211,6 +212,8 @@ run "multiple_jobs_with_longer_names_fit_policy_limits" {
   assert {
     condition = (
       length(aws_iam_policy.runtime_boundary) == 9 && length(aws_iam_policy.runtime_role_management) == 3 &&
+      length([for s in jsondecode(aws_iam_policy.deployment_boundary["plan"].policy).Statement : s if s.Action == "ssm:GetParameter" && s.Resource == "arn:aws:ssm:us-east-1:123456789012:parameter/tf-secure-baseline/staging/contracts/foundation/v1"]) == 1 &&
+      !strcontains(aws_iam_policy.deployment_boundary["apply"].policy, "ssm:") &&
       alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery), values(aws_iam_policy.scheduler_infrastructure), values(aws_iam_policy.ecs_task_infrastructure)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
     )
     error_message = "Multiple independently bounded jobs must retain exact grants while fitting managed-policy size limits. Apply ceiling: ${length(aws_iam_policy.deployment_boundary["apply"].policy)}."

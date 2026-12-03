@@ -254,6 +254,7 @@ run "task_scope_reuses_registered_ecs_roles" {
           execution_ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
           broker_log_cmk_arn       = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
         }
+        foundation_contract_parameter_name = "/tf-secure-baseline/prod/contracts/foundation/v1"
         ecs_task_infrastructure = {
           job_keys = ["archive"]
         }

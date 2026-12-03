@@ -504,3 +504,13 @@ variable "job_admission_applications" {
   default     = []
   nullable    = false
 }
+
+variable "foundation_application_contract" {
+  description = "Opt-in foundation publication. Select only the ECR repositories and admission gates required by approved application consumers."
+  type = object({
+    foundation_revision        = string
+    ecr_repository_keys        = optional(set(string), [])
+    job_admission_applications = optional(set(string), [])
+  })
+  default = null
+}

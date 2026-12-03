@@ -90,5 +90,8 @@ data "aws_iam_policy_document" "deployment_permissions" {
       data.aws_iam_policy_document.broker_infrastructure[each.key].json
     ],
     [data.aws_iam_policy_document.backend_permissions[each.key].json],
+    each.key == "plan" && var.foundation_contract_parameter_name != null ? [
+      data.aws_iam_policy_document.foundation_contract[0].json
+    ] : [],
   )
 }
