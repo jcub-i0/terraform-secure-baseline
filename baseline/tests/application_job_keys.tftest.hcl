@@ -45,7 +45,10 @@ run "default_has_no_job_keys" {
 run "independent_application_keys_and_service_policies" {
   command = plan
   module { source = "../modules/security" }
-  variables { job_encryption_applications = ["billing", "reports"] }
+  variables {
+    job_encryption_applications     = ["billing", "reports"]
+    job_scheduler_dlq_schedule_keys = { reports = ["archive", "refresh"] }
+  }
   override_resource {
     target          = aws_kms_key.application_job_requests["billing"]
     override_during = plan
@@ -136,13 +139,34 @@ run "independent_application_keys_and_service_policies" {
   }
   assert {
     condition = alltrue([
-      for key in concat(values(aws_kms_key.application_job_requests), values(aws_kms_key.application_job_ledger)) :
+      for key in concat([aws_kms_key.application_job_requests["billing"]], values(aws_kms_key.application_job_ledger)) :
       jsondecode(key.policy).Statement == [{
         Sid       = "EnableIAMPermissions", Effect = "Allow", Action = "kms:*", Resource = "*",
         Principal = { AWS = "arn:aws:iam::123456789012:root" }
       }]
     ])
-    error_message = "Request and ledger keys must delegate to account IAM without bypassing role permissions or depending on application principals."
+    error_message = "Ledger keys and request keys without approved schedules must delegate only to account IAM."
+  }
+  assert {
+    condition = (
+      length(jsondecode(aws_kms_key.application_job_requests["reports"].policy).Statement) == 2 &&
+      alltrue([
+        for s in jsondecode(aws_kms_key.application_job_requests["reports"].policy).Statement :
+        s.Sid == "EnableIAMPermissions" ? (
+          s.Effect == "Allow" && s.Action == "kms:*" && s.Resource == "*" &&
+          s.Principal == { AWS = "arn:aws:iam::123456789012:root" }
+          ) : (
+          s.Sid == "AllowSchedulerDLQEncryption" && s.Effect == "Allow" && s.Resource == "*" &&
+          s.Principal == { Service = "scheduler.amazonaws.com" } &&
+          toset(s.Action) == toset(["kms:Decrypt", "kms:GenerateDataKey"]) &&
+          s.Condition == { ArnEquals = { "kms:EncryptionContext:aws:sqs:arn" = [
+            "arn:aws:sqs:us-east-1:123456789012:unit-test-dev-reports-archive-scheduler-dlq",
+            "arn:aws:sqs:us-east-1:123456789012:unit-test-dev-reports-refresh-scheduler-dlq",
+          ] } }
+        )
+      ])
+    )
+    error_message = "Scheduler service access must cover only the approved exact DLQs, without request-queue, wildcard, or other-application access."
   }
   assert {
     condition = alltrue([
@@ -200,4 +224,24 @@ run "reject_foundation_prefix_wildcard" {
     name_prefix                 = "unit-test-*"
   }
   expect_failures = [var.job_encryption_applications]
+}
+
+run "reject_unknown_scheduler_dlq_application" {
+  command = plan
+  module { source = "../modules/security" }
+  variables {
+    job_encryption_applications     = ["reports"]
+    job_scheduler_dlq_schedule_keys = { billing = ["archive"] }
+  }
+  expect_failures = [var.job_scheduler_dlq_schedule_keys]
+}
+
+run "reject_scheduler_dlq_schedule_wildcard" {
+  command = plan
+  module { source = "../modules/security" }
+  variables {
+    job_encryption_applications     = ["reports"]
+    job_scheduler_dlq_schedule_keys = { reports = ["archive*"] }
+  }
+  expect_failures = [var.job_scheduler_dlq_schedule_keys]
 }
