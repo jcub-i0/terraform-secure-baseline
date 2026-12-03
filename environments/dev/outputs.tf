@@ -305,5 +305,5 @@ output "foundation_application_contract" {
 
 output "application_job_cmk_arns" {
   description = "Foundation-owned application job key ARNs keyed by application ID."
-  value       = module.security.application_job_cmk_arns
+  value       = module.baseline.application_job_cmk_arns
 }
