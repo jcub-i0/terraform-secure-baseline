@@ -211,3 +211,17 @@ variable "ecs_task_infrastructure" {
     error_message = "Task deployment requires broker infrastructure and nonempty exact job keys with registered ECS execution and task roles."
   }
 }
+
+variable "foundation_contract_parameter_name" {
+  description = "Exact foundation contract parameter name readable by Application Plan; null grants no SSM access."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.foundation_contract_parameter_name == null ? true : can(regex(
+      "^/[A-Za-z0-9_./-]+/contracts/foundation/v1$",
+      var.foundation_contract_parameter_name
+    ))
+    error_message = "Use one literal schema-v1 foundation parameter path, without wildcards, IAM policy variables, labels, or version selectors."
+  }
+}
