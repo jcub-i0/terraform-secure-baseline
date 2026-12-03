@@ -54,22 +54,22 @@ output "data_sg_id" {
 }
 
 output "lambda_cmk_arn" {
-  description = "ARN of the 'staging' env's CMK used to encrypt Lambda functions"
+  description = "ARN of the 'dev' env's CMK used to encrypt Lambda functions"
   value       = module.baseline.lambda_cmk_arn
 }
 
 output "secrets_manager_cmk_arn" {
-  description = "ARN of the 'staging' env's CMK used to encrypt Secrets Manager secrets"
+  description = "ARN of the 'dev' env's CMK used to encrypt Secrets Manager secrets"
   value       = module.baseline.secrets_manager_cmk_arn
 }
 
 output "logs_cmk_decrypt_policy_name" {
-  description = "'Name' attribute of the 'staging' env's 'Logs CMK Decrypt Policy' resource"
+  description = "'Name' attribute of the 'dev' env's 'Logs CMK Decrypt Policy' resource"
   value       = module.baseline.logs_cmk_decrypt_policy_name
 }
 
 output "logs_s3_readonly_policy_name" {
-  description = "'Name' attribute of the 'staging' env's 'Logs S3 Readonly Policy' resource"
+  description = "'Name' attribute of the 'dev' env's 'Logs S3 Readonly Policy' resource"
   value       = module.baseline.logs_s3_readonly_policy_name
 }
 
@@ -296,4 +296,9 @@ output "backup_vault_configuration" {
 output "job_admission_gates" {
   description = "Foundation-owned gate table and key ARNs by application ID, for protected publication."
   value       = module.baseline.job_admission_gates
+}
+
+output "foundation_application_contract" {
+  description = "Foundation publication metadata, or null when disabled; not deployment approval."
+  value       = module.baseline.foundation_application_contract
 }

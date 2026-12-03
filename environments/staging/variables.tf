@@ -6,7 +6,7 @@ variable "cloud_name" {
 variable "environment" {
   description = "Environment name"
   type        = string
-  default     = "staging"
+  default     = "dev"
 }
 
 variable "main_vpc_cidr" {
@@ -30,7 +30,7 @@ variable "subnet_cidrs" {
 variable "deployment_profile" {
   description = "Deployment profile controlling cost/security defaults. Valid values: production, development, minimal."
   type        = string
-  default     = "production"
+  default     = "development"
 
   validation {
     condition = contains([
@@ -503,4 +503,14 @@ variable "job_admission_applications" {
   type        = set(string)
   default     = []
   nullable    = false
+}
+
+variable "foundation_application_contract" {
+  description = "Opt-in foundation publication. Select only the ECR repositories and admission gates required by approved application consumers."
+  type = object({
+    foundation_revision        = string
+    ecr_repository_keys        = optional(set(string), [])
+    job_admission_applications = optional(set(string), [])
+  })
+  default = null
 }
