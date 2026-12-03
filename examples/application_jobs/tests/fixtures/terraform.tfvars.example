@@ -1,0 +1,34 @@
+# Illustrative values only; the digest, publication, keys, and roles below do
+# not identify deployed or approved resources. No schedules are configured.
+cloud_name     = "example"
+environment    = "dev"
+application_id = "reports"
+account_id     = "123456789012"
+primary_region = "us-east-1"
+
+# Obtain these expectations from independent protected approval metadata.
+expected_publication = {
+  name                = "/example/dev/contracts/foundation/v1"
+  arn                 = "arn:aws:ssm:us-east-1:123456789012:parameter/example/dev/contracts/foundation/v1"
+  version             = 1
+  value_sha256        = "0000000000000000000000000000000000000000000000000000000000000000"
+  foundation_revision = "0000000000000000000000000000000000000000"
+}
+
+# Use application_runtime_permissions_boundary_arns[application] from reviewed
+# account-bootstrap outputs. Do not create or redefine these policies here.
+runtime_permissions_boundary_arns = {
+  example-dev-reports-job-broker-execution = "arn:aws:iam::123456789012:policy/application-runtime/example-dev-reports-job-broker-execution-boundary"
+  example-dev-reports-report-ecs-execution = "arn:aws:iam::123456789012:policy/application-runtime/example-dev-reports-report-ecs-execution-boundary"
+  example-dev-reports-report-ecs-task      = "arn:aws:iam::123456789012:policy/application-runtime/example-dev-reports-report-ecs-task-boundary"
+  example-dev-reports-report-launcher      = "arn:aws:iam::123456789012:policy/application-runtime/example-dev-reports-report-launcher-boundary"
+}
+
+jobs = {
+  report = {
+    repository_key = "worker"
+    image_digest   = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    cpu            = 256
+    memory         = 512
+  }
+}

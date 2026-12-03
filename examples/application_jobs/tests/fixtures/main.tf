@@ -1,0 +1,18 @@
+module "application_jobs" {
+  source = "../../modules/application_jobs"
+
+  cloud_name     = var.cloud_name
+  environment    = var.environment
+  application_id = var.application_id
+  account_id     = var.account_id
+  primary_region = var.primary_region
+
+  expected_publication              = var.expected_publication
+  runtime_permissions_boundary_arns = var.runtime_permissions_boundary_arns
+
+  jobs                         = var.jobs
+  schedules                    = var.schedules
+  admission_generation         = var.admission_generation
+  on_demand_producer_role_arns = var.on_demand_producer_role_arns
+  retained_completion_job_keys = var.retained_completion_job_keys
+}
