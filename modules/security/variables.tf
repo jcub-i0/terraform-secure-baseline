@@ -113,3 +113,19 @@ variable "job_admission_applications" {
   default     = []
   nullable    = false
 }
+
+variable "job_encryption_applications" {
+  description = "Stable application IDs requiring foundation-owned request, completion, ledger, and log CMKs. Empty creates no job keys."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  # These names become IAM encryption-context scopes, not just resource names.
+  validation {
+    condition = alltrue([
+      for application in var.job_encryption_applications :
+      can(regex("^[A-Za-z0-9_-]+$", application))
+    ]) && (length(var.job_encryption_applications) == 0 || length(regexall("[*?]", var.name_prefix)) == 0)
+    error_message = "Job encryption application IDs must be nonempty alphanumeric, underscore, or hyphen identifiers without path separators or IAM wildcards; the foundation prefix must not contain IAM wildcards."
+  }
+}
