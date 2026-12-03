@@ -2,7 +2,7 @@ locals {
   parameter_name = "/${var.cloud_name}/${var.environment}/contracts/foundation/v1"
 
   # Assemble only this typed projection. Do not merge arbitrary foundation outputs.
-  contract_value = jsonencode({
+  contract_value = jsonencode(merge({
     schema_version      = 1
     environment         = var.environment
     account_id          = data.aws_caller_identity.current.account_id
@@ -23,7 +23,10 @@ locals {
       database_staging_run_state_eligible = false
       database_dedicated_to_application   = false
     }
-  })
+    }, length(var.foundation.application_job_keys) == 0 ? {} : {
+    # Optional v1 field; preserve existing payload bytes when no keys are selected.
+    application_job_keys = var.foundation.application_job_keys
+  }))
 
   # Terraform length() counts characters, not UTF-8 bytes. Base64 encodes every
   # three bytes as four ASCII characters; subtract its trailing padding bytes.
