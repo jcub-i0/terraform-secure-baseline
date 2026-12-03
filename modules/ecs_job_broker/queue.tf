@@ -16,7 +16,7 @@ resource "aws_sqs_queue" "broker_requests" {
   # Standard queue; durable deduplication belongs to DynamoDB.
   fifo_queue = false
 
-  # Application-owned customer-managed KMS key.
+  # Externally supplied application-dedicated customer-managed KMS key.
   kms_master_key_id = var.broker_request_queue_cmk_arn
 
   # Six times the configured 60-second Lambda timeout.
