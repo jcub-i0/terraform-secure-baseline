@@ -125,6 +125,59 @@ data "aws_iam_policy_document" "ecs_task_execution_policies" {
     ]
   }
 
+  # KMS ViaService names use amazonaws.com in every AWS partition.
+  dynamic "statement" {
+    for_each = each.value.log_cmk_arn == null ? [] : [each.value.log_cmk_arn]
+
+    content {
+      sid       = "AllowLogKeyUse"
+      effect    = "Allow"
+      actions   = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]
+      resources = [statement.value]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["logs.${var.primary_region}.amazonaws.com"]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:CallerAccount"
+        values   = [var.account_id]
+      }
+
+      condition {
+        test     = "ArnEquals"
+        variable = "kms:EncryptionContext:aws:logs:arn"
+        values   = sort(tolist(each.value.log_group_arns))
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = each.value.log_cmk_arn == null ? [] : [each.value.log_cmk_arn]
+
+    content {
+      sid       = "AllowLogKeyDescription"
+      effect    = "Allow"
+      actions   = ["kms:DescribeKey"]
+      resources = [statement.value]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["logs.${var.primary_region}.amazonaws.com"]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:CallerAccount"
+        values   = [var.account_id]
+      }
+    }
+  }
+
   dynamic "statement" {
     for_each = length(each.value.execution_secret_arns) > 0 ? [1] : []
 
