@@ -10,8 +10,10 @@ runtime-role management, broker Lambda deployment, completion-delivery, Schedule
 and ECS task deployment permissions, plus Plan-only foundation-contract reads.
 Account-bootstrap also owns the runtime-role boundaries, including mandatory
 broker invocation and launcher-assumption restrictions. Protected artifact
-publication, application composition and the remaining deployment/invocation controls are still
-pending; these roles do not yet provide a complete application deployment workflow.
+publication, privileged deployment workflows and the remaining deployment/invocation
+controls are still pending; these roles do not yet provide a complete application
+deployment workflow. The [application composition](../application_jobs/README.md)
+attaches the account-owned runtime boundaries.
 
 ## Permissions
 
