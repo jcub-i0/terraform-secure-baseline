@@ -1,0 +1,176 @@
+data "aws_iam_policy_document" "artifact_key" {
+  statement {
+    sid       = "DelegateBootstrapAdministration"
+    effect    = "Allow"
+    actions   = ["kms:*"]
+    resources = ["*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = [local.account_arn]
+    }
+
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:PrincipalArn"
+      values   = local.administrators
+    }
+  }
+
+  dynamic "statement" {
+    for_each = merge(
+      { read = { principals = local.artifact_readers, actions = ["kms:Decrypt"] } },
+      length(local.artifact_writers) == 0 ? {} : { write = { principals = local.artifact_writers, actions = ["kms:Encrypt", "kms:GenerateDataKey"] } }
+    )
+    content {
+      effect    = "Allow"
+      actions   = statement.value.actions
+      resources = ["*"]
+
+      principals {
+        type        = "AWS"
+        identifiers = [local.account_arn]
+      }
+
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = statement.value.principals
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = [local.s3_service]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:CallerAccount"
+        values   = [data.aws_caller_identity.current.account_id]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:EncryptionContext:aws:s3:arn"
+        values   = [local.artifact_bucket_arn]
+      }
+    }
+  }
+}
+
+data "aws_iam_policy_document" "artifact_bucket" {
+  statement {
+    sid       = "DenyInsecureTransport"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [local.artifact_bucket_arn, "${local.artifact_bucket_arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+
+  statement {
+    sid       = "DenyUnapprovedPrincipals"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [local.artifact_bucket_arn, "${local.artifact_bucket_arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "ArnNotEqualsIfExists"
+      variable = "aws:PrincipalArn"
+      values   = local.artifact_principals
+    }
+  }
+
+  statement {
+    sid         = "DenyNonTransferOperationsExceptBootstrap"
+    effect      = "Deny"
+    not_actions = ["s3:PutObject", "s3:GetObjectVersion"]
+    resources   = [local.artifact_bucket_arn, "${local.artifact_bucket_arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "ArnNotEqualsIfExists"
+      variable = "aws:PrincipalArn"
+      values   = local.administrators
+    }
+  }
+
+  statement {
+    sid       = "DenyWritesExceptUploadAndBootstrap"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${local.artifact_bucket_arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "ArnNotEqualsIfExists"
+      variable = "aws:PrincipalArn"
+      values   = concat(local.administrators, local.artifact_writers)
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.artifact_roles
+    content {
+      effect        = "Deny"
+      actions       = ["s3:PutObject", "s3:GetObjectVersion"]
+      not_resources = [statement.value.prefix_arn]
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = [statement.value.arn]
+      }
+    }
+  }
+
+  statement {
+    sid       = "RequireKmsEncryption"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${local.artifact_bucket_arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
+    }
+  }
+
+  statement {
+    sid       = "RequireArtifactKey"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${local.artifact_bucket_arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values   = [aws_kms_key.artifacts.arn]
+    }
+  }
+}

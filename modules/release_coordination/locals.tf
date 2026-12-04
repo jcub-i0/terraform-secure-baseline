@@ -1,0 +1,38 @@
+data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
+data "aws_region" "current" {}
+
+locals {
+  table_name            = "${var.name_prefix}-release-coordination"
+  table_arn             = "arn:${data.aws_partition.current.partition}:dynamodb:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:table/${local.table_name}"
+  account_arn           = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
+  coordinator_role_name = "${var.name_prefix}-release-coordinator"
+  # Derive this ARN so key/table policies do not create a role-policy-key cycle.
+  coordinator_role_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-coordination/${local.coordinator_role_name}"
+  parameter_arn        = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${var.foundation_contract_parameter_name}"
+  dynamodb_service     = "dynamodb.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"
+  administrators       = sort(tolist(var.administrator_role_arns))
+  record_principals    = sort(concat(local.administrators, [local.coordinator_role_arn]))
+  artifact_bucket_arn  = "arn:${data.aws_partition.current.partition}:s3:::${var.artifact_bucket_name}"
+  artifact_roles = merge({}, [
+    for application, github in var.applications : {
+      for mode in ["upload", "download"] : "${application}-${mode}" => {
+        application = application
+        mode        = mode
+        name        = "${var.name_prefix}-${application}-plan-${mode}"
+        arn         = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${var.name_prefix}-${application}-plan-${mode}"
+        prefix_arn  = "${local.artifact_bucket_arn}/plans/${application}/*"
+        subject     = "repo:${github.repository}:environment:${replace(mode == "upload" ? github.plan_environment : github.apply_environment, ":", "%3A")}"
+      }
+    }
+  ]...)
+  artifact_writers    = sort([for role in values(local.artifact_roles) : role.arn if role.mode == "upload"])
+  artifact_readers    = sort(concat([local.coordinator_role_arn], [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
+  artifact_principals = sort(concat(local.administrators, local.artifact_writers, local.artifact_readers))
+  s3_service          = "s3.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"
+  tags = {
+    Name        = local.table_name
+    Environment = var.environment
+    Terraform   = "true"
+  }
+}

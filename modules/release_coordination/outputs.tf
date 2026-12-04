@@ -1,0 +1,27 @@
+output "coordination" {
+  description = "Bootstrap-owned references for separately protected coordinator jobs; these values do not approve a publication or release."
+  value = {
+    table_name                         = aws_dynamodb_table.coordination.name
+    table_arn                          = aws_dynamodb_table.coordination.arn
+    cmk_arn                            = aws_kms_key.coordination.arn
+    coordinator_role_arn               = aws_iam_role.coordinator.arn
+    foundation_contract_parameter_name = var.foundation_contract_parameter_name
+    foundation_contract_parameter_arn  = local.parameter_arn
+  }
+}
+
+output "artifacts" {
+  description = "Protected plan-bundle storage and exact transport identities; manifests must bind object VersionId and digest independently."
+  value = {
+    bucket_name = aws_s3_bucket.artifacts.bucket
+    bucket_arn  = aws_s3_bucket.artifacts.arn
+    cmk_arn     = aws_kms_key.artifacts.arn
+    applications = {
+      for application in keys(var.applications) : application => {
+        key_prefix        = "plans/${application}/"
+        upload_role_arn   = aws_iam_role.artifact_transport["${application}-upload"].arn
+        download_role_arn = aws_iam_role.artifact_transport["${application}-download"].arn
+      }
+    }
+  }
+}
