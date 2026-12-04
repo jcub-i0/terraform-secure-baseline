@@ -43,7 +43,7 @@ ReconoSense's Cognito/TOTP policy, tenant SQL, audit-event semantics, Bedrock mo
 
 ### Next M2 checkpoint
 
-Design the protected application deployment workflow around the [reference root](../examples/application_jobs/README.md): independently reviewed target/backend configuration, source and saved-plan binding, publication eligibility, and the required pre-Apply coordination. The reference root does not authorize or provide that workflow. Protected artifact/catalog publication follows the staged deployment contract; gate operations, monitoring, recovery and live qualification remain required. Resolve the administrative-task integration boundary without assuming a broker-schema extension. Keep runtime delivery disabled pending qualification.
+The protected application deployment workflow and release-coordinator handoff design is owner-approved. A tested offline Terraform reference adds bootstrap-owned coordination storage and scoped identities around the [reference root](../examples/application_jobs/README.md). Implement the controller transitions, protected target/manifest handling, Plan/approval/Apply jobs and foundation participation before enabling the workflow. The Terraform resources alone do not initialize eligibility or enforce that protocol. Protected artifact/catalog publication follows the staged deployment contract; gate operations, monitoring, recovery and live qualification remain required. Resolve the administrative-task integration boundary without assuming a broker-schema extension. Keep runtime delivery disabled pending qualification.
 
 ### Reference-application qualification boundary
 
