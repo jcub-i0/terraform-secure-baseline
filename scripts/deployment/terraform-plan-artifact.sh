@@ -35,7 +35,7 @@ Usage:
     --working-directory <path> \
     --artifact-directory <path> \
     --artifact-basename <name> \
-    --context-json '<json-object>'
+    --context-json '<json-object>' [--var-file <absolute-path>]
 
 Derived files:
   <basename>.tfplan
@@ -72,6 +72,7 @@ WORKING_DIRECTORY=""
 ARTIFACT_DIRECTORY=""
 ARTIFACT_BASENAME=""
 CONTEXT_JSON=""
+VAR_FILE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -93,6 +94,11 @@ while [[ $# -gt 0 ]]; do
     --artifact-basename)
       [[ $# -ge 2 ]] || fail "--artifact-basename requires a value"
       ARTIFACT_BASENAME="$2"
+      shift 2
+      ;;
+    --var-file)
+      [[ $# -ge 2 ]] || fail "--var-file requires a value"
+      VAR_FILE="$2"
       shift 2
       ;;
     --context-json)
@@ -126,6 +132,11 @@ esac
 
 if ! jq -e 'type == "object"' <<<"$CONTEXT_JSON" >/dev/null; then
   fail "--context-json must be a valid JSON object"
+fi
+
+if [[ -n "$VAR_FILE" ]]; then
+  [[ "$OPERATION" == "create" && "$VAR_FILE" == /* && -f "$VAR_FILE" && ! -L "$VAR_FILE" ]] ||
+    fail "--var-file requires a regular absolute file for create"
 fi
 
 required_github_env=(
@@ -283,6 +294,10 @@ create_artifact() {
     -lock-timeout=5m
     "-out=${PLAN_FILE}"
   )
+
+  if [[ -n "$VAR_FILE" ]]; then
+    plan_args+=("-var-file=${VAR_FILE}")
+  fi
 
   if [[ "$MODE" == "destroy" ]]; then
     plan_args=(-destroy "${plan_args[@]}")
