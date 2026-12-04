@@ -2083,12 +2083,12 @@ claimed as passed for this checkpoint. No Terraform resources or settings change
 
 #### Application Plan execution and publication handoff
 
-**Owner-approved job boundaries; implementation handoff (2026-12-04):** a temporary
-reference implementation supplies `resolve`, `foundation-status` and `plan` jobs.
-Owner application of the workflow, runner, protected configuration and artifact
-helper change is pending. Tests, CI wiring and documentation are prepared in the
-working branch. This entry does not claim the owner-applied implementation or CI
-has passed.
+**Implemented offline (2026-12-04):** the application release Plan workflow supplies
+`resolve`, `foundation-status` and `plan` jobs, backed by
+`scripts/deployment/application_release_plan.py`. The owner-applied implementation
+includes protected configuration under `.github/application-release/`, the optional
+artifact-helper input argument, regression tests and CI wiring. AWS jobs remain
+disabled; CI and live qualification are not claimed as passed by this record.
 
 The resolver admits an allowed protected branch through GitHub, pins its commit,
 and obtains no AWS credentials. Coordinator status runs platform code in its
@@ -2113,12 +2113,14 @@ installation token supports private source checkout and is revoked before
 Terraform. The first runner supports protected branch heads on GitHub.com; tag
 admission and private Terraform module transport are not implied.
 
-**Reference validation:** 86 offline Python tests pass (39 coordinator, 25 manifest,
-22 Plan), including the actual artifact helper with fake Terraform and versioned
-S3 requests through SDK stubs. Coverage includes source/role/backend substitution,
-input precedence, read-only status, sensitive-output capture, upload uncertainty,
-and disabled AWS jobs. YAML/Python/shell syntax, focused Terraform formatting and
-whitespace checks are included in the handoff validation. No AWS operations ran.
+**Local validation:** 86 offline Python tests pass against the owner-applied working
+tree (39 coordinator, 25 manifest, 22 Plan), including the actual artifact helper
+with fake Terraform and versioned S3 requests through SDK stubs. Coverage includes
+source/role/backend substitution, input precedence, read-only status,
+sensitive-output capture, upload uncertainty, configuration paths and disabled AWS
+jobs. YAML/Python/shell syntax, focused Terraform formatting and whitespace checks
+pass. These establish offline contracts, not effective AWS behavior. No AWS
+operations ran.
 
 Both AWS jobs contain literal disabled conditions and the protected inventories
 are empty. There is no dispatch activation switch, Apply job, approval verifier,
