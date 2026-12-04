@@ -2129,6 +2129,65 @@ remain unchanged. The later protected workflow must independently authenticate
 approval, recheck publication/epoch, reserve and claim execution, and integrate
 foundation participation and authorized initialization/recovery before live use.
 
+#### Protected application approval and saved-plan Apply
+
+**Owner-approved contract; temporary implementation reference (2026-12-04):**
+the owner approved native Environment review, separate coordinator admission and
+outcome jobs, exact saved-plan Apply, and fresh-dispatch-only retries. Production
+source is supplied as complete reference files for owner implementation; the
+working branch contains its focused tests, CI entry and documentation. Owner-applied
+validation and final review are pending. No Terraform resources, state ownership,
+IAM grants or two-record coordinator schemas change.
+
+The credential-free approval job uses the application Apply Environment after
+Plan publication. Protected code verifies GitHub run/job/review metadata and
+requires human approval, configured reviewers, branch restrictions and disabled
+administrator bypass. It binds that review to the exact candidate passed by the
+fixed workflow. Both local execution context and GitHub's run metadata must show
+attempt 1; retries require a new dispatch, Plan and approval. Approval is not
+inferred from uploader checksums or caller-supplied approval JSON.
+
+The admission job reads inputs and the provider lockfile from exact Git objects,
+without checking out or executing application code. It verifies the independently
+reconstructed manifest and explicit S3 versions before reserving and claiming
+execution. The existing coordinator checks current eligibility/publication; only
+the freshly acknowledged claim crosses the protected workflow dependency into the
+designated Apply job. Lost acknowledgements, existing records and repeated claims
+never recreate a grant. There is no unconditional cancellation/unlock handler.
+
+Apply uses separate download and deployment OIDC credentials, never coordinator
+credentials. It checks the source, backend, lockfile, toolchain, manifest and claim
+binding, then executes the saved binary plan once. Focused checks reject enabled
+delivery in the plan and verify application/publication identity and disabled
+delivery in the resulting Terraform state. These are infrastructure acceptance
+checks, not live runtime qualification. Terraform output, plan JSON, state and
+diagnostics remain in private runner files and are not published to Actions logs
+or evidence artifacts.
+
+Approval/result snapshots are compact JSON artifacts. Their IDs come directly from
+the protected writer's step outputs; API metadata verifies the run association,
+while the fixed workflow binds the writer and canonical content digest. GitHub's
+artifact API does not independently attest an originating job or this JSON digest.
+The coordinator retains the evidence references. GitHub retention/deletion is not
+permanent archival storage; required evidence export/retention must be established
+before activation. Missing/cancelled/contradictory execution evidence never releases
+ownership, and failed Apply/acceptance records require protected recovery.
+
+**Reference validation:** 111 offline tests pass (39 coordinator, 25 manifest,
+22 Plan, 25 approval/Apply), using fake Terraform, in-memory records, GitHub
+fixtures and SDK stubs. They cover native-review binding, source/object substitution,
+fresh-dispatch enforcement, lost claim acknowledgements, exact-plan execution,
+disabled posture, cancellation, missing results and failed acceptance. This count
+describes the temporary reference, not the owner-applied branch or live AWS.
+
+All AWS jobs stay explicitly disabled, and both configuration inventories remain
+empty. Existing Environment subject trust does not identify a workflow file or
+revoke issued credentials. Foundation participation, independent administration
+controls, authorized initialization/recovery, effective GitHub/IAM/KMS/runner
+qualification, artifact/catalog publication and the remaining M2 operations still
+precede activation. A later Apply Environment review may be required even after
+the approval job; the implementation does not assume reviews carry across jobs.
+
 #### Focused acceptance cases
 
 | Case | Required outcome |

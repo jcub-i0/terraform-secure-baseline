@@ -38,6 +38,9 @@ def identity(env):
     result["run_attempt"] = int(env["GITHUB_RUN_ATTEMPT"])
     rm.require(result["run_id"].isdigit() and result["run_attempt"] > 0
                and all(rc.is_digest(result[k], 40) for k in ("workflow_sha", "commit_sha")), "INVALID_EXECUTION")
+    # Partial reruns can inherit outputs, including grants, from an earlier attempt.
+    # Retry through a fresh dispatch, Plan and approval instead.
+    rm.require(result["run_attempt"] == 1, "FRESH_DISPATCH_REQUIRED")
     return result
 
 
@@ -315,7 +318,9 @@ def main():
                 handoff = publish(selected, source, status, execution, checkout, work, client("s3"))
                 emit("handoff", handoff, env)
                 with Path(env["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-                    summary.write("Candidate application plan; no approval or execution authority.\n\n```json\n"
+                    summary.write("Candidate application plan; no approval or execution authority. "
+                                  "Review these exact versions using authorized S3 access; "
+                                  "detailed plan contents remain in protected storage.\n\n```json\n"
                                   + rc.canonical(handoff).decode() + "\n```\n")
         return 0
     except rm.ManifestError as error:

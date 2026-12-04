@@ -312,7 +312,8 @@ python -m pip install -r scripts/deployment/requirements-coordinator.txt
 PYTHONDONTWRITEBYTECODE=1 python -m unittest \
   scripts/tests/test-release-coordinator.py \
   scripts/tests/test-release-manifest.py \
-  scripts/tests/test-application-release-plan.py -v
+  scripts/tests/test-application-release-plan.py \
+  scripts/tests/test-application-release-apply.py -v
 ```
 
 Tests use atomic in-memory fixtures and SDK stubs with dummy credentials. They
@@ -346,7 +347,7 @@ workflow integration must authenticate approval, source, execution and storage
 receipts, control backend/input precedence, and admit reviewed Terraform/provider
 code. Offline contracts do not establish those live protections or enable delivery.
 
-## Application Release Plan
+## Protected Application Releases
 
 The application Plan workflow resolves an allowed protected application branch to
 an exact commit, reads approved foundation status in a separate coordinator job,
@@ -362,11 +363,26 @@ files are rejected so the generated explicit inputs control planning. Private
 source repositories can use a repository-scoped GitHub App read token, revoked
 before Terraform runs. Detailed plans and inputs stay out of Actions outputs/logs.
 
-Both AWS jobs are disabled directly in workflow source. This checkpoint supplies
-Plan/publication wiring only. Approval/Apply integration, foundation participation,
-authorized initialization/recovery and live qualification remain required before
-activation. Plan/upload roles share a Plan Environment: separate credentials are
-not process isolation, and admitted Terraform/providers/modules remain trusted code.
+After Plan, a credential-free job verifies the Apply Environment's human review
+and binds it to the candidate. Separate coordinator jobs reserve/claim execution
+and record its outcome. Apply downloads the approved object versions, verifies
+the saved plan, and uses only application deployment credentials. Post-Apply checks
+cover application/publication identity and disabled delivery in Terraform state;
+they do not establish effective AWS behavior.
+
+Retries require a fresh workflow dispatch, Plan and approval. Partial and full
+reruns are rejected. Cancellation, missing evidence or failed acceptance after a
+claim retains ownership for protected recovery; there is no automatic unlock.
+Compact approval/result snapshots use GitHub artifacts; sensitive plans, inputs,
+state and Terraform logs stay out of those artifacts. Preserve required evidence
+before its GitHub retention period expires or its workflow run is deleted.
+
+All AWS jobs remain disabled in source. Foundation participation, authorized
+initialization/recovery, evidence-retention arrangements and live qualification
+remain prerequisites for activation. Plan/upload roles share a Plan Environment;
+Apply/download roles share an Apply Environment. Separate credentials do not provide
+process isolation or revoke issued sessions. Admitted Terraform/providers/modules
+and independently protected workflow/Environment administration remain trusted.
 
 ## Production Retirement Helpers
 

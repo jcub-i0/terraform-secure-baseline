@@ -1,6 +1,6 @@
-name: Application Release Plan
+name: Application Release
 
-run-name: Application plan - ${{ inputs.target }}
+run-name: Application release - ${{ inputs.target }}
 
 on:
   workflow_dispatch:
@@ -19,7 +19,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: application-release-plan-${{ inputs.target }}
+  group: application-release-${{ inputs.target }}
   cancel-in-progress: false
 
 env:
@@ -212,6 +212,310 @@ jobs:
         id: publish
         run: python platform/scripts/deployment/application_release_plan.py publish
       - name: Clear upload credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+
+  approval:
+    name: Approve saved application plan
+    needs: [resolve, foundation-status, plan]
+    # Disabled pending foundation integration, protected recovery and qualification.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).resolved.configuration.execution.apply_environment }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      evidence: ${{ steps.seal.outputs.evidence }}
+    env:
+      RELEASE_SOURCE: ${{ needs.resolve.outputs.source }}
+      RELEASE_STATUS: ${{ needs.foundation-status.outputs.status }}
+      RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/application_release_plan.py select
+      - name: Verify native Environment review and bind the candidate
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/application_release_apply.py approve
+      - name: Retain compact approval evidence
+        id: evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: application-approval-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/application-apply-${{ github.run_id }}-1/approval.json
+          if-no-files-found: error
+          overwrite: false
+      - name: Publish approval reference
+        id: seal
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_EVIDENCE_ARTIFACT_ID: ${{ steps.evidence.outputs.artifact-id }}
+        run: python platform/scripts/deployment/application_release_apply.py seal-approval
+
+  admit:
+    name: Admit approved application release
+    needs: [resolve, foundation-status, plan, approval]
+    # Disabled pending foundation integration, protected recovery and qualification.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).coordinator.environment }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    outputs:
+      grant: ${{ steps.admit.outputs.grant }}
+    env:
+      RELEASE_SOURCE: ${{ needs.resolve.outputs.source }}
+      RELEASE_STATUS: ${{ needs.foundation-status.outputs.status }}
+      RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
+      RELEASE_APPROVAL: ${{ needs.approval.outputs.evidence }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/application_release_plan.py select
+      - name: Obtain scoped application read token
+        id: source-token
+        if: ${{ vars.APPLICATION_SOURCE_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APPLICATION_SOURCE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.APPLICATION_SOURCE_APP_PRIVATE_KEY }}
+          owner: ${{ steps.select.outputs.source_owner }}
+          repositories: ${{ steps.select.outputs.source_name }}
+          permission-contents: read
+          skip-token-revoke: true
+      - name: Read admitted inputs without executing application code
+        env:
+          SOURCE_READ_TOKEN: ${{ steps.source-token.outputs.token || github.token }}
+        run: python platform/scripts/deployment/application_release_apply.py prepare-context
+
+      - name: Revoke application read token before coordinator credentials
+        if: ${{ always() && steps.source-token.outputs.token != '' }}
+        env:
+          SOURCE_READ_TOKEN: ${{ steps.source-token.outputs.token }}
+        run: python platform/scripts/deployment/application_release_plan.py revoke-source-token
+      - name: Obtain admit credentials through fresh OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.coordination.coordinator_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: admit-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Verify candidate and claim execution once
+        id: admit
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/application_release_apply.py admit
+      - name: Clear coordinator credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+
+  apply:
+    name: Apply approved saved plan
+    needs: [resolve, foundation-status, plan, approval, admit]
+    # Disabled pending foundation integration, protected recovery and qualification.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).resolved.configuration.execution.apply_environment }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    outputs:
+      evidence: ${{ steps.seal.outputs.evidence }}
+    env:
+      RELEASE_SOURCE: ${{ needs.resolve.outputs.source }}
+      RELEASE_STATUS: ${{ needs.foundation-status.outputs.status }}
+      RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
+      RELEASE_APPROVAL: ${{ needs.approval.outputs.evidence }}
+      RELEASE_GRANT: ${{ needs.admit.outputs.grant }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/application_release_plan.py select
+      - name: Set up reviewed Terraform version
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.terraform_version }}
+          terraform_wrapper: false
+      - name: Obtain scoped application read token
+        id: source-token
+        if: ${{ vars.APPLICATION_SOURCE_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APPLICATION_SOURCE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.APPLICATION_SOURCE_APP_PRIVATE_KEY }}
+          owner: ${{ steps.select.outputs.source_owner }}
+          repositories: ${{ steps.select.outputs.source_name }}
+          permission-contents: read
+          skip-token-revoke: true
+      - name: Checkout admitted application revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.source.repository }}
+          ref: ${{ fromJSON(needs.resolve.outputs.source).revision }}
+          token: ${{ steps.source-token.outputs.token || github.token }}
+          path: application
+          persist-credentials: false
+      - name: Revoke application read token before Terraform
+        if: ${{ always() && steps.source-token.outputs.token != '' }}
+        env:
+          SOURCE_READ_TOKEN: ${{ steps.source-token.outputs.token }}
+        run: python platform/scripts/deployment/application_release_plan.py revoke-source-token
+      - name: Obtain download credentials through fresh OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.artifacts.download_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: download-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Download and verify the approved object versions
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/application_release_apply.py download
+      - name: Clear artifact download credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+      - name: Obtain apply credentials through fresh OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.execution.apply_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: apply-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 3600
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Execute saved plan and check disabled infrastructure
+        id: execute
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/application_release_apply.py apply
+      - name: Clear application Apply credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+      - name: Retain compact outcome evidence
+        id: evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: application-outcome-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/application-apply-${{ github.run_id }}-1/outcome.json
+          if-no-files-found: error
+          overwrite: false
+      - name: Publish outcome reference
+        id: seal
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_EVIDENCE_ARTIFACT_ID: ${{ steps.evidence.outputs.artifact-id }}
+        run: python platform/scripts/deployment/application_release_apply.py seal-outcome
+      - name: Require successful infrastructure acceptance
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/application_release_apply.py check-outcome
+
+  outcome:
+    name: Record application release outcome
+    needs: [resolve, foundation-status, plan, approval, admit, apply]
+    # Disabled pending foundation integration, protected recovery and qualification.
+    if: ${{ always() && false && needs.admit.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).coordinator.environment }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      RELEASE_SOURCE: ${{ needs.resolve.outputs.source }}
+      RELEASE_STATUS: ${{ needs.foundation-status.outputs.status }}
+      RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
+      RELEASE_GRANT: ${{ needs.admit.outputs.grant }}
+      RELEASE_OUTCOME: ${{ needs.apply.outputs.evidence }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/application_release_plan.py select
+      - name: Obtain outcome credentials through fresh OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.coordination.coordinator_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: outcome-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Record verified outcome or retain ownership for recovery
+        id: outcome
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/application_release_apply.py outcome
+      - name: Clear coordinator credentials
         if: always()
         run: |
           printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"

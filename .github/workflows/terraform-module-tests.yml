@@ -176,6 +176,7 @@ jobs:
           python -m unittest scripts/tests/test-release-coordinator.py \
             scripts/tests/test-release-manifest.py \
             scripts/tests/test-application-release-plan.py \
+            scripts/tests/test-application-release-apply.py \
             -v 2>&1 | tee test-evidence/release-contracts.log
 
       - name: Upload test evidence
