@@ -140,6 +140,24 @@ class CoordinatorTests(unittest.TestCase):
             self.assertFalse(result["execution_allowed"])
             self.assertEqual(store.records, before)
 
+    def test_status_exposes_copied_planning_publication_without_authority(self):
+        before = deepcopy(self.store.records)
+        result = self.coordinator().execute("status")
+        self.assertEqual(result["scope"], SCOPE)
+        self.assertEqual(result["publication"], PUBLICATION)
+        self.assertFalse(result["execution_allowed"])
+        result["publication"]["version"] = 999
+        result["scope"]["account_id"] = "999999999999"
+        self.assertEqual(self.store.records, before)
+        self.binding = binding("foundation")
+        self.reserve()
+        blocked = self.coordinator().execute("status")
+        self.assertEqual(blocked["eligibility"], "BLOCKED")
+        self.assertIsNone(blocked["publication"])
+        self.assertFalse(blocked["execution_allowed"])
+        missing = self.coordinator(store=rc.MemoryStore()).execute("status")
+        self.assertNotIn("publication", missing)
+
     def test_changed_plan_same_identity_conflicts(self):
         original = self.reserve()
         changed = deepcopy(self.binding)
