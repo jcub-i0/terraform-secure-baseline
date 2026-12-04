@@ -2037,6 +2037,50 @@ formatting, workflow YAML/shell syntax and whitespace checks pass.
 This checkpoint implements controller contracts; it does not establish effective
 AWS behavior or complete M2.
 
+#### Protected target and saved-plan manifest contract
+
+**Owner-approved contract; offline implementation reviewed (2026-12-04):**
+`scripts/deployment/release_manifest.py` implements protected target resolution,
+input preparation, saved-plan manifest creation and verified coordinator binding.
+The coordinator status projection exposes approved planning metadata without
+granting execution authority. The owner-applied source and regression coverage
+have passed local review; CI and live workflow qualification remain separate.
+
+Each protected target fixes the application/environment, admitted source policy and
+root, encrypted/locked default-workspace backend, exact deployment/transport roles,
+runtime boundaries, publication path and coordination table. Its selected-entry
+digest is bound independently of unrelated registry edits. Plan consumes the
+coordinator-approved publication and epoch; read-only status exposes scope and
+publication without granting execution or changing record schemas.
+
+The helper materializes protected root inputs, hashes effective input bytes and the
+provider lockfile, and binds separate application/workflow revisions, run attempt
+and intended jobs. It consumes the existing artifact helper's `application` basename
+outputs unchanged. The helper uses a ZIP with exactly the binary plan, readable
+plan, helper metadata/checksums, generated `release.tfvars.json`, and lockfile;
+members must be regular files, with a 64-MiB local compressed/uncompressed safety
+bound. This is a local artifact-format guard, not an AWS service constraint.
+The manifest remains outside the bundle, so its approved digest can bind the final
+bundle digest and exact S3 object version without circular hashing.
+
+Independent approval evidence and the actual executor must match the manifest's
+execution binding. Successful verification returns `VERIFIED` with
+`execution_allowed=false` and the existing coordinator binding. `VerifiedApproval`
+is an injected trust dependency, not authentication by Python type. The future
+protected runner must authenticate configuration/source/workflow/approval and
+artifact receipts, enforce input precedence, and govern privileged Terraform code.
+No live approval verifier, deployment workflow, credentials, AWS mutation or
+runtime activation is introduced by this checkpoint.
+
+**Local validation:** 64 tests pass against the owner-applied working tree
+(39 coordinator, 25 manifest), including compatibility with the existing artifact
+helper through a fake Terraform executable. Tests cover target/backend/source/job
+substitution, protected inputs, publication/epoch changes, artifact versions and
+bytes, independent approval, archive boundaries, and unchanged-target compatibility.
+Python/workflow/shell syntax, Terraform formatting and `git diff --check` pass.
+The Terraform Module Tests workflow includes both Python suites. CI has not been
+claimed as passed for this checkpoint. No Terraform resources or settings change.
+
 #### Focused acceptance cases
 
 | Case | Required outcome |

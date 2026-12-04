@@ -456,7 +456,13 @@ class Coordinator:
             environment, operation = self._snapshot(identifier)
             result = lambda status, reason: self._result(command, status, reason, identifier, operation, environment)
             if command == "status":
-                return result("OBSERVED", "UNINITIALIZED" if environment is None else "SNAPSHOT")
+                observed = result("OBSERVED", "UNINITIALIZED" if environment is None else "SNAPSHOT")
+                if environment is not None:
+                    # Read-only planning context; neither publication nor epoch
+                    # constitutes an execution grant.
+                    observed["scope"] = deepcopy(environment["scope"])
+                    observed["publication"] = deepcopy(environment["publication"])
+                return observed
             if command == "initialize-blocked":
                 require(evidence["kind"] == "bootstrap" and evidence["scope"] == self.scope,
                         "INVALID_BOOTSTRAP_EVIDENCE")
