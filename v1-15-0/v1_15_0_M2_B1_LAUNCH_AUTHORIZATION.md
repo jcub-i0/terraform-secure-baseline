@@ -2081,6 +2081,52 @@ Python/workflow/shell syntax, Terraform formatting and `git diff --check` pass.
 The Terraform Module Tests workflow includes both Python suites. CI has not been
 claimed as passed for this checkpoint. No Terraform resources or settings change.
 
+#### Application Plan execution and publication handoff
+
+**Owner-approved job boundaries; implementation handoff (2026-12-04):** a temporary
+reference implementation supplies `resolve`, `foundation-status` and `plan` jobs.
+Owner application of the workflow, runner, protected configuration and artifact
+helper change is pending. Tests, CI wiring and documentation are prepared in the
+working branch. This entry does not claim the owner-applied implementation or CI
+has passed.
+
+The resolver admits an allowed protected branch through GitHub, pins its commit,
+and obtains no AWS credentials. Coordinator status runs platform code in its
+separate Environment with a read-restricted session; missing or blocked eligibility
+stops planning without record initialization or reservation. Application Plan uses
+its own role, explicit generated inputs, the exact backend/default workspace,
+read-only lockfile handling and an isolated working directory. The helper's new
+optional `--var-file` preserves legacy callers. SDK calls verify the expected
+account/assumed role and receive explicit temporary credentials without fallback.
+
+After planning, fresh OIDC credentials for the upload role publish the six-file
+ZIP and a separate manifest using the dedicated artifact key and Bucket Keys.
+Acknowledged object versions/checksums bind the candidate handoff. Ambiguous
+uploads stop without issuing a handoff or retrying; they may leave retained object
+versions. Detailed Terraform output stays in restricted local files, not Actions
+logs. No credentials or plaintext application inputs cross job-output boundaries.
+
+Plan/upload roles retain their shared Environment subject; switching credentials
+is not isolation or credential revocation. Protected platform/source governance
+and reviewed Terraform/providers/modules remain prerequisites. A scoped GitHub App
+installation token supports private source checkout and is revoked before
+Terraform. The first runner supports protected branch heads on GitHub.com; tag
+admission and private Terraform module transport are not implied.
+
+**Reference validation:** 86 offline Python tests pass (39 coordinator, 25 manifest,
+22 Plan), including the actual artifact helper with fake Terraform and versioned
+S3 requests through SDK stubs. Coverage includes source/role/backend substitution,
+input precedence, read-only status, sensitive-output capture, upload uncertainty,
+and disabled AWS jobs. YAML/Python/shell syntax, focused Terraform formatting and
+whitespace checks are included in the handoff validation. No AWS operations ran.
+
+Both AWS jobs contain literal disabled conditions and the protected inventories
+are empty. There is no dispatch activation switch, Apply job, approval verifier,
+coordinator mutation or runtime activation. The existing broker delivery settings
+remain unchanged. The later protected workflow must independently authenticate
+approval, recheck publication/epoch, reserve and claim execution, and integrate
+foundation participation and authorized initialization/recovery before live use.
+
 #### Focused acceptance cases
 
 | Case | Required outcome |
