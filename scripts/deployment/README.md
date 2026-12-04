@@ -232,6 +232,90 @@ The helper requires GitHub Actions identity variables, including `GITHUB_SHA`, `
 
 Workload Apply and Destroy use separate saved-plan artifacts, retained for one day in the current workflows. Protect these artifacts and their logs: checksums are not encryption, and plan files can contain sensitive configuration.
 
+## Offline Release Coordinator
+
+[`release_coordinator.py`](release_coordinator.py) implements the protected release
+record transitions for one environment. Its command-line interface uses synthetic
+fixtures only. It does not acquire AWS credentials, run Terraform, or enable job
+delivery. The injectable DynamoDB/SSM adapters are available for later protected
+workflow integration.
+
+The controller retains two record types in the bootstrap-owned coordination table:
+
+- `ENVIRONMENT`: account/Region/environment/table scope, revision, foundation
+  eligibility and epoch, approved publication identity, and the active operation ID.
+- `OPERATION#<id>`: immutable execution binding and digest, state, one execution
+  claim ID, terminal outcome, compact evidence reference/decision, and timestamps.
+
+The binding includes the exact target and backend (default workspace), operation
+kind/mode, repository/workflow/run/attempt/job, source revision, independent approval
+reference/digest, saved-plan object version and bundle/plan digests, and—for
+applications—the approved foundation epoch/publication. Operation IDs derive from
+scope, target, kind/mode, repository, run and attempt. Changing the plan for that
+identity conflicts with retained history. A new attempt needs its own approval.
+
+The publication identity contains its exact SSM name/ARN/version and foundation
+revision, plus separate hashes of the raw UTF-8 value and Terraform's NFC-normalized
+value. Hashes do not reserialize the JSON document.
+
+| Command | Contract |
+| --- | --- |
+| `initialize-blocked` | Protected first bootstrap creates a blocked environment; never resets existing state or substitutes for lost-history recovery. |
+| `status` | Observes state without granting execution or releasing ownership. |
+| `reserve` | Atomically reserves the environment and creates operation history. Application reservations require matching eligible foundation metadata; foundation reservations block eligibility first. |
+| `claim-execution` | Rechecks current publication for applications, then conditionally claims the reserved operation once. Only a fresh acknowledged write grants execution. |
+| `record-outcome` | Holds ownership through Terraform execution and acceptance. Verified success completes and releases atomically; failure or uncertainty requires recovery. Foundation Apply additionally verifies the current accepted publication before restoring eligibility. |
+| `cancel-before-execution` | Releases only an unclaimed reservation. Foundation eligibility remains blocked. |
+| `resolve` | Requires protected evidence that the executor is fenced and effects reconciled. Foundation recovery remains blocked pending a new qualified foundation operation. |
+
+`TrustedContext` is an integration boundary, not an authentication mechanism. A
+protected runner must independently verify command authority, target/backend,
+approval/manifest/artifact bindings, executor identity and outcome/recovery evidence
+before constructing it. Ordinary caller input must never supply its own trusted
+context. Evidence holds references and decisions, not plans, credentials, logs or
+application data. No approval verifier or production workflow is introduced here.
+
+Results include `schema_version`, `command`, `status`, `reason`, `operation_id`,
+and `execution_allowed`, with available state/revision/claim metadata. Status is
+`COMMITTED`, `EXECUTION_GRANTED`, `ALREADY_RECORDED`, `OBSERVED`, `REJECTED`,
+`UNCERTAIN`, or `ERROR`. Only `EXECUTION_GRANTED` sets `execution_allowed=true`.
+For `claim-execution`, only that fresh result exits zero; duplicate claims and status
+observations never recover an execution permit. Other commands exit zero for
+committed, already-recorded, or observed results. A zero exit code from
+`record-outcome` means the outcome was recorded; inspect its state because it can
+be `RECOVERY_REQUIRED`.
+
+DynamoDB reads use a transactional snapshot and writes condition both records on
+their prior contents. Configure the injected client with `dynamodb_client_config()`:
+SDK retries are disabled, and each submission gets a fresh transaction token.
+Timeouts, lost acknowledgements and retried success responses confer no execution
+authority. There is no automatic retry, time-based expiry, takeover, record deletion,
+or unconditional unlock. Workflow cancellation and credential expiry do not prove
+that an executor has stopped; fencing must be established outside this controller.
+
+Run the synthetic bootstrap example (standard library only):
+
+```bash
+python3 scripts/deployment/release_coordinator.py initialize-blocked \
+  --offline-fixture scripts/deployment/examples/release-coordinator-bootstrap.json
+```
+
+Fixtures contain `trusted`, `request`, optional initial `records`, and an optional
+`publication` SSM response. Results always carry `offline_only: true`.
+`--records-output <new-file>` optionally exports the resulting synthetic records
+without overwriting an existing file. The example grants no live authority.
+
+Run the offline regression suite with Python 3.12 in a virtual environment:
+
+```bash
+python -m pip install -r scripts/deployment/requirements-coordinator.txt
+PYTHONDONTWRITEBYTECODE=1 python -m unittest scripts/tests/test-release-coordinator.py -v
+```
+
+Tests use atomic in-memory fixtures and SDK stubs with dummy credentials. They
+exercise ownership, replay, cancellation, recovery and uncertain outcomes; effective
+IAM, cross-service behavior and workflow fencing still require live qualification.
+
 ## Production Retirement Helpers
 
 Use the [runbook](../../docs/production-retirement.md) for the complete order and approvals. These helpers must not be treated as interchangeable:

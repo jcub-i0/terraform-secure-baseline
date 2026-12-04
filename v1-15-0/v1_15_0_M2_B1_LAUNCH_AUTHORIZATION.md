@@ -1991,6 +1991,52 @@ monitoring, recovery and live qualification remain open. Broker concurrency,
 queue mappings, completion delivery and schedules remain disabled pending
 qualification; this checkpoint does not complete M2.
 
+#### Offline release coordinator transitions
+
+**Owner-approved two-record contract; offline implementation (2026-12-04):**
+`scripts/deployment/release_coordinator.py` retains one scoped `ENVIRONMENT`
+record and one `OPERATION#<id>` record per execution identity. Environment state
+holds eligibility, an epoch, approved publication, revision and current owner;
+operation history holds the immutable target/backend/source/executor/approval/
+versioned-plan binding, digest, state, execution claim and compact outcome evidence.
+Timestamps are observational. Records have no expiry or automatic takeover.
+
+The seven commands are `initialize-blocked`, `status`, `reserve`,
+`claim-execution`, `record-outcome`, `cancel-before-execution`, and `resolve`.
+Transactional snapshots and conditional multi-item writes protect ownership.
+Only a freshly acknowledged claim returns `EXECUTION_GRANTED` and
+`execution_allowed=true`; duplicate requests, status reads, SDK retries and
+ambiguous acknowledgements cannot reconstruct that permission. The injected
+DynamoDB client must use one total attempt; each submission has a fresh token.
+Terminal history remains, and late completion cannot release a later owner.
+
+Applications bind both publication identity and eligibility epoch. Claim checks
+the exact current SSM name/ARN/version and separate raw/NFC SHA-256 hashes.
+Foundation reservation blocks eligibility before mutation. Verified foundation
+Apply success and acceptance can approve the matching current publication;
+foundation Destroy, cancellation, failure and protected recovery remain blocked.
+Application failures retain ownership. Recovery requires independently verified
+executor fencing and effect reconciliation, not elapsed time or workflow status.
+
+The CLI runs offline fixtures only. Injected AWS adapters are tested with SDK
+stubs; there is no live client factory or Apply launcher. `TrustedContext`
+represents decisions verified upstream, not authentication by Python type or
+caller-supplied evidence. Bootstrap is for independently authorized first use,
+never silent reinitialization after lost/restored history. Production target and
+manifest verification, protected workflow/foundation integration, bootstrap and
+recovery authorization, credential fencing and live qualification remain open.
+
+**Local validation:** 38 focused Python tests pass using Python 3.12 and pinned
+boto3/botocore 1.43.118. Coverage includes reservation/claim/cancellation races,
+replay and substituted bindings, raw/NFC publication identity, lost acknowledgements,
+failed acceptance, protected recovery, retained history and real SDK request shapes.
+The Terraform Module Tests workflow includes the offline suite. No Terraform
+resources, IAM grants, deployment workflows or runtime delivery settings change.
+The 10 existing release-coordination plan-only tests also pass; Terraform
+formatting, workflow YAML/shell syntax and whitespace checks pass.
+This checkpoint implements controller contracts; it does not establish effective
+AWS behavior or complete M2.
+
 #### Focused acceptance cases
 
 | Case | Required outcome |
