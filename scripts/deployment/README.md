@@ -311,7 +311,8 @@ Run the offline regression suite with Python 3.12 in a virtual environment:
 python -m pip install -r scripts/deployment/requirements-coordinator.txt
 PYTHONDONTWRITEBYTECODE=1 python -m unittest \
   scripts/tests/test-release-coordinator.py \
-  scripts/tests/test-release-manifest.py -v
+  scripts/tests/test-release-manifest.py \
+  scripts/tests/test-application-release-plan.py -v
 ```
 
 Tests use atomic in-memory fixtures and SDK stubs with dummy credentials. They
@@ -344,6 +345,28 @@ the coordinator still owns reservation and the final publication recheck. Protec
 workflow integration must authenticate approval, source, execution and storage
 receipts, control backend/input precedence, and admit reviewed Terraform/provider
 code. Offline contracts do not establish those live protections or enable delivery.
+
+## Application Release Plan
+
+The application Plan workflow resolves an allowed protected application branch to
+an exact commit, reads approved foundation status in a separate coordinator job,
+and creates a saved plan with the application's Plan role. It then obtains fresh
+OIDC credentials for the upload role and publishes a versioned encrypted bundle
+and separate manifest. The handoff identifies the exact object versions and
+manifest digest; it grants no approval or execution authority.
+
+Protected target and coordinator configuration lives under
+`.github/application-release/` and defaults to empty. Application roots supply
+`application-inputs.json` and a reviewed provider lockfile; automatic variable
+files are rejected so the generated explicit inputs control planning. Private
+source repositories can use a repository-scoped GitHub App read token, revoked
+before Terraform runs. Detailed plans and inputs stay out of Actions outputs/logs.
+
+Both AWS jobs are disabled directly in workflow source. This checkpoint supplies
+Plan/publication wiring only. Approval/Apply integration, foundation participation,
+authorized initialization/recovery and live qualification remain required before
+activation. Plan/upload roles share a Plan Environment: separate credentials are
+not process isolation, and admitted Terraform/providers/modules remain trusted code.
 
 ## Production Retirement Helpers
 
