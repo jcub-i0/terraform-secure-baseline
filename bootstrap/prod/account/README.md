@@ -203,6 +203,12 @@ module "platform_github_iam" {
 }
 ```
 
+## Optional release coordination
+
+`release_coordination` defaults to `null`. Configure it to provision bootstrap-owned release coordination storage, a dedicated saved-plan bucket, and scoped coordinator/artifact identities through the [release coordination module](../../../modules/release_coordination/README.md). Existing `application_deployments` supplies the per-application Plan/Apply trust subjects.
+
+Use a separate protected coordinator Environment and explicit bootstrap/recovery administrator roles. `release_coordination` and `release_plan_artifacts` outputs supply the future workflow references. Storage/IAM provisioning does not initialize eligibility, implement a release controller, or enable runtime delivery. Preserve these reviewed inputs during account reconciliation; foundation execution roles cannot serve as the coordination administrators.
+
 ## Inputs
 
 All defaults below are from this root's [variables.tf](variables.tf), not from the example variable file. `cloud_name`, `environment`, and `primary_region` are required even when OIDC is disabled.

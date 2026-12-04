@@ -19,3 +19,17 @@ enable_image_publisher_role_github = true
 branches_image_publisher_github = [
   "main",
 ]
+
+# Optional release coordination infrastructure. Leave omitted until the
+# protected workflow/controller and independent administrator access are ready.
+# release_coordination = {
+#   github = {
+#     repository  = "example-org/terraform-secure-baseline"
+#     environment = "staging-release-coordinator"
+#   }
+#   administrator_role_arns = [
+#     "arn:aws:iam::123456789012:role/BootstrapAdministrator",
+#   ]
+#   # Optional override; default is <name_prefix>-<account-id>-release-plans.
+#   # artifact_bucket_name = "example-staging-123456789012-release-plans"
+# }

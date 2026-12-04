@@ -1932,6 +1932,65 @@ approval, gate initialization, independent publication eligibility, saved-plan
 binding, release coordination, and live qualification remain open. The reference
 root and its sample configuration do not authorize an AWS deployment.
 
+#### Protected release coordination infrastructure and workflow handoff
+
+**Owner-approved design; offline Terraform reference checkpoint (2026-12-03):**
+`modules/release_coordination` supplies per-environment coordination storage and
+IAM from the existing `bootstrap/<env>/account` state. It creates a CMK-encrypted,
+on-demand DynamoDB table with PITR, deletion protection and disabled TTL, plus a
+separate private versioned plan-artifact bucket and CMK. Terraform owns no
+eligibility or operation records. No application/foundation resources or state
+ownership move; root configuration defaults to absent.
+
+The coordinator's exact GitHub repository/Environment subject is separate from
+Terraform execution subjects. Its bounded authority covers exact-table record
+operations, read-only current foundation publication, and saved-plan versions.
+It cannot deploy infrastructure, write Terraform state, delete coordination
+records, or publish the foundation contract. Exact bootstrap/recovery roles
+administer the keys and storage; execution roles cannot be configured as those
+administrators through the account roots.
+
+Per-application upload/download roles use the existing application's exact
+Plan/Apply subjects and isolated artifact prefixes. They acquire separate OIDC
+credentials without extending application deployment boundaries or granting
+role chaining. The largest existing representative Apply boundary was 6,117
+characters against the 6,144-character managed-policy limit. Artifact policy
+checks use the separate small policies; larger adopter configurations still
+need policy-size review. The bucket requires the dedicated encryption key,
+retains versions, and grants download by explicit version only. Approval must
+bind independently reviewed target/source/input/publication data to the saved
+plan digest and object version; a checksum supplied by the uploader is not
+independent authorization.
+
+**Approved handoff:** protected target resolution and Plan precede human
+approval. After approval, the coordinator atomically admits one operation against
+eligible foundation metadata, reserves the environment, rechecks the current
+publication, and authorizes only the exact saved-plan execution. Foundation
+mutation participates in the same protocol and blocks eligibility first. An
+ambiguous outcome retains ownership until protected reconciliation; elapsed
+time, duplicate requests, workflow cancellation, and an `always()` cleanup do
+not create new mutation authority. The release coordinator remains separate
+from the broker job-admission controller. A DynamoDB reservation alone cannot
+revoke already-issued AWS credentials.
+
+**Local reference validation:** 10 module plan-only cases and 11 in each account
+root passed (43 total), including the existing root compatibility cases. The
+module uses local real-provider policy rendering with AWS reads overridden;
+root wiring uses mocks. Validation and formatting passed. Separate local
+rendering checked the deferred IAM policy inputs and representative policy
+sizes. These checks do not establish AWS effective permissions or runtime
+coordination.
+
+**Still required before workflow use:** implement/test controller transitions,
+protected initialization/recovery, target registry and manifest handling,
+protected Plan/approval/Apply jobs, foundation participation, and independent
+IAM/workflow administration controls. The existing broad foundation Apply role
+must not be treated as fenced by this storage policy. No live deployment
+workflow is introduced here. Artifact/catalog publication, job-gate operations,
+monitoring, recovery and live qualification remain open. Broker concurrency,
+queue mappings, completion delivery and schedules remain disabled pending
+qualification; this checkpoint does not complete M2.
+
 #### Focused acceptance cases
 
 | Case | Required outcome |

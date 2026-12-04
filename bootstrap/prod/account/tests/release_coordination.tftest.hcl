@@ -1,0 +1,68 @@
+mock_provider "aws" {
+  mock_data "aws_iam_policy_document" { defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" } }
+  mock_data "aws_caller_identity" { defaults = { account_id = "123456789012" } }
+  mock_data "aws_partition" { defaults = { partition = "aws", dns_suffix = "amazonaws.com" } }
+  mock_data "aws_region" { defaults = { region = "us-east-1" } }
+}
+variables {
+  cloud_name          = "unit"
+  environment         = "prod"
+  primary_region      = "us-east-1"
+  enable_github_oidc  = true
+  owner_github        = "example"
+  repo_github         = "platform"
+  tf_state_bucket_arn = "arn:aws:s3:::unit-foundation-state"
+}
+override_resource {
+  target          = module.platform_github_iam[0].aws_iam_openid_connect_provider.github
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+}
+run "absent_by_default" {
+  command = plan
+  assert {
+    condition     = length(module.release_coordination) == 0 && output.release_coordination == null && output.release_plan_artifacts == null
+    error_message = "Existing roots must not gain coordination infrastructure by default."
+  }
+}
+run "configured_bootstrap_ownership" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                  = { repository = "example/platform", environment = "prod-coordinator" }
+      administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+    }
+    application_deployments = {
+      reports = {
+        github  = { repository = "example/platform", plan_environment = "reports-prod-plan", apply_environment = "reports-prod-apply" }
+        backend = { bucket_arn = "arn:aws:s3:::reports-state", state_object_arn = "arn:aws:s3:::reports-state/application.tfstate", lock_object_arn = "arn:aws:s3:::reports-state/application.tfstate.tflock", cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111" }
+      }
+    }
+  }
+  assert {
+    condition     = length(module.release_coordination) == 1 && output.release_coordination.table_name == "unit-prod-release-coordination" && output.release_coordination.foundation_contract_parameter_name == "/unit/prod/contracts/foundation/v1" && keys(output.release_plan_artifacts.applications) == ["reports"]
+    error_message = "Bootstrap must forward its own environment scope and registered application trust to the coordinator."
+  }
+}
+run "reject_missing_account_provider" {
+  command = plan
+  variables {
+    enable_github_oidc   = false
+    release_coordination = { github = { repository = "example/platform", environment = "prod-coordinator" }, administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"] }
+  }
+  expect_failures = [var.release_coordination]
+}
+run "reject_foundation_execution_subject" {
+  command = plan
+  variables {
+    release_coordination = { github = { repository = "example/platform", environment = "prod-plan" }, administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"] }
+  }
+  expect_failures = [var.release_coordination]
+}
+run "reject_state_bucket_reuse" {
+  command = plan
+  variables {
+    release_coordination = { github = { repository = "example/platform", environment = "prod-coordinator" }, administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"], artifact_bucket_name = "unit-foundation-state" }
+  }
+  expect_failures = [var.release_coordination]
+}

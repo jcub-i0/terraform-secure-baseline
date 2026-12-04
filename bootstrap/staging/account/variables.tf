@@ -155,3 +155,62 @@ variable "application_deployments" {
     error_message = "Application deployment identities require the account's GitHub OIDC provider."
   }
 }
+
+variable "release_coordination" {
+  description = "Optional bootstrap-owned coordination storage and identities. Null creates none; configuring infrastructure does not authorize deployment or initialize eligibility."
+  type = object({
+    github = object({
+      repository  = string
+      environment = string
+    })
+    administrator_role_arns = set(string)
+    artifact_bucket_name    = optional(string)
+  })
+  default = null
+
+  validation {
+    condition     = var.release_coordination == null ? true : var.enable_github_oidc
+    error_message = "Release coordination reuses the account OIDC provider; enable GitHub OIDC before configuring it."
+  }
+
+  validation {
+    condition = var.release_coordination == null ? true : (
+      lower(var.release_coordination.github.repository) != lower("${coalesce(var.owner_github, "unset")}/${coalesce(var.repo_github, "unset")}") ||
+      !contains(concat(
+        [lower(replace("${var.environment}-plan", ":", "%3A"))],
+        var.environment_apply_github == null ? [] : [lower(replace(var.environment_apply_github, ":", "%3A"))]
+      ), lower(replace(var.release_coordination.github.environment, ":", "%3A")))
+    )
+    error_message = "Coordinator jobs must not reuse a foundation Terraform execution Environment subject."
+  }
+
+  validation {
+    condition = var.release_coordination == null ? true : alltrue(flatten([
+      for application in keys(var.application_deployments) : [
+        for mode in ["plan", "apply"] : alltrue([
+          for administrator in var.release_coordination.administrator_role_arns :
+          !endswith(administrator, ":role/application-deployment/${var.cloud_name}-${var.environment}-${application}-${mode}")
+        ])
+      ]
+    ]))
+    error_message = "Application deployment roles cannot be coordination administrators."
+  }
+
+  validation {
+    condition = var.release_coordination == null ? true : alltrue([
+      for bucket_arn in compact(concat([var.tf_state_bucket_arn], [for deployment in values(var.application_deployments) : deployment.backend.bucket_arn])) :
+      !endswith(bucket_arn, ":::${coalesce(var.release_coordination.artifact_bucket_name, "${var.cloud_name}-${var.environment}-${data.aws_caller_identity.current.account_id}-release-plans")}")
+    ])
+    error_message = "Release artifacts must use a dedicated bucket, separate from application and foundation state."
+  }
+
+  validation {
+    condition = var.release_coordination == null ? true : alltrue(flatten([
+      for administrator in var.release_coordination.administrator_role_arns : [
+        for mode in ["plan", "apply"] :
+        !endswith(administrator, ":role/${var.cloud_name}-${var.environment}-github-${mode}-role")
+      ]
+    ]))
+    error_message = "Foundation Terraform execution roles cannot be coordination administrators."
+  }
+}
