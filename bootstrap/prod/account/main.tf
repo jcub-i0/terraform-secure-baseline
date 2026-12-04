@@ -48,3 +48,23 @@ module "application_github_iam" {
   ecs_task_infrastructure            = each.value.ecs_task_infrastructure
   foundation_contract_parameter_name = each.value.foundation_contract_parameter_name
 }
+
+# Bootstrap retains coordination infrastructure across foundation/application retirement.
+module "release_coordination" {
+  source = "../../../modules/release_coordination"
+  count  = var.release_coordination == null || !var.enable_github_oidc ? 0 : 1
+
+  name_prefix                        = local.name_prefix
+  environment                        = var.environment
+  oidc_provider_arn                  = try(module.platform_github_iam[0].oidc_provider_arn, null)
+  github                             = var.release_coordination.github
+  administrator_role_arns            = var.release_coordination.administrator_role_arns
+  foundation_contract_parameter_name = "/${var.cloud_name}/${var.environment}/contracts/foundation/v1"
+  artifact_bucket_name = coalesce(
+    var.release_coordination.artifact_bucket_name,
+    "${local.name_prefix}-${data.aws_caller_identity.current.account_id}-release-plans"
+  )
+  applications = {
+    for application, deployment in var.application_deployments : application => deployment.github
+  }
+}

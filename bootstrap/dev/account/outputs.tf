@@ -28,3 +28,13 @@ output "application_runtime_permissions_boundary_arns" {
     application => deployment.runtime_permissions_boundary_arns
   }
 }
+
+output "release_coordination" {
+  description = "Protected coordinator references; null when not configured."
+  value       = length(module.release_coordination) == 0 ? null : module.release_coordination[0].coordination
+}
+
+output "release_plan_artifacts" {
+  description = "Protected plan storage and scoped transport roles; null when not configured."
+  value       = length(module.release_coordination) == 0 ? null : module.release_coordination[0].artifacts
+}
