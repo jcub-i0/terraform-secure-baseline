@@ -1,0 +1,41 @@
+{
+  "trusted": {
+    "scope": {
+      "table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/example-dev-release-coordination",
+      "account_id": "123456789012",
+      "region": "us-east-1",
+      "environment": "dev"
+    },
+    "parameter_name": "/example/dev/contracts/foundation/v1",
+    "permitted_commands": ["initialize-blocked"],
+    "evidence": {
+      "kind": "bootstrap",
+      "reference": {
+        "uri": "offline://synthetic-bootstrap-approval",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "scope": {
+        "table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/example-dev-release-coordination",
+        "account_id": "123456789012",
+        "region": "us-east-1",
+        "environment": "dev"
+      }
+    }
+  },
+  "records": [],
+  "request": {
+    "evidence": {
+      "kind": "bootstrap",
+      "reference": {
+        "uri": "offline://synthetic-bootstrap-approval",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "scope": {
+        "table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/example-dev-release-coordination",
+        "account_id": "123456789012",
+        "region": "us-east-1",
+        "environment": "dev"
+      }
+    }
+  }
+}

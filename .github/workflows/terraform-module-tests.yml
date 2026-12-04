@@ -133,7 +133,7 @@ jobs:
             scripts/tests/test-ecs-execution-policy.py \
             -v 2>&1 | tee test-evidence/iam-python.log
 
-      - name: Set up Python for broker tests
+      - name: Set up Python for offline runtime tests
         id: broker_python
         if: ${{ !cancelled() }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -160,6 +160,21 @@ jobs:
             -s modules/ecs_job_broker/tests \
             -p 'test_*.py' \
             -v 2>&1 | tee -a test-evidence/ecs-job-broker-python.log
+
+      - name: Test release coordinator offline contracts
+        if: ${{ !cancelled() && steps.broker_python.outcome == 'success' }}
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p test-evidence
+
+          python -m pip install --disable-pip-version-check --only-binary=:all: \
+            -r scripts/deployment/requirements-coordinator.txt
+
+          python -m unittest scripts/tests/test-release-coordinator.py \
+            -v 2>&1 | tee test-evidence/release-coordinator.log
 
       - name: Upload test evidence
         if: always()
