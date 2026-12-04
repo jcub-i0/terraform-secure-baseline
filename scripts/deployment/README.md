@@ -316,6 +316,29 @@ Tests use atomic in-memory fixtures and SDK stubs with dummy credentials. They
 exercise ownership, replay, cancellation, recovery and uncertain outcomes; effective
 IAM, cross-service behavior and workflow fencing still require live qualification.
 
+## Protected Target and Saved-Plan Manifest Contract
+
+Protected platform configuration selects each application/environment's repository,
+Terraform root, exact backend, deployment and transport roles, foundation publication
+path and coordination table. Bootstrap outputs supply those reviewed references;
+application deployment does not read bootstrap state. Requests select a registered
+target and admitted source revision, with no arbitrary backend or role overrides.
+
+The approved manifest contract binds the selected target configuration, separate
+application/workflow revisions, run attempt and jobs, effective input digests,
+Terraform version/provider lockfile, approved foundation publication/epoch, and
+exact saved-plan object version and bytes. The raw publication hash stays separate
+from the normalized hash supplied to Terraform. Routine coordination-record revision
+changes and unrelated target edits do not invalidate an otherwise unchanged plan.
+
+Store the manifest outside the plan bundle and bind independent approval to the
+manifest's exact bytes and intended executor. Artifact checksums alone are not
+approval. Verification produces a coordinator binding with no execution grant;
+the coordinator still owns reservation and the final publication recheck. Protected
+workflow integration must authenticate approval, source, execution and storage
+receipts, control backend/input precedence, and admit reviewed Terraform/provider
+code. Offline contracts do not establish those live protections or enable delivery.
+
 ## Production Retirement Helpers
 
 Use the [runbook](../../docs/production-retirement.md) for the complete order and approvals. These helpers must not be treated as interchangeable:
