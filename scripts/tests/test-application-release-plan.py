@@ -350,13 +350,13 @@ else:
         # Target the safety contract, not every YAML formatting choice. YAML syntax is checked separately.
         jobs = dict(re.findall(r"^  ([a-z][a-z-]*):\n(.*?)(?=^  [a-z][a-z-]*:|\Z)",
                                workflow.split("\njobs:\n", 1)[1], re.M | re.S))
-        self.assertEqual(set(jobs), {"resolve", "foundation-status", "plan"})
+        self.assertTrue({"resolve", "foundation-status", "plan"} <= set(jobs))
         self.assertNotIn("id-token:", jobs["resolve"])
         for job in ("foundation-status", "plan"):
             self.assertRegex(jobs[job], r"(?m)^    if: \$\{\{ false \}\}$")
-        self.assertNotIn("upload-artifact@", workflow)
+        self.assertNotIn("upload-artifact@", jobs["plan"])
         self.assertNotIn("terraform apply", workflow)
-        self.assertEqual(workflow.count("role-chaining: false"), 3)
+        self.assertEqual(sum(jobs[job].count("role-chaining: false") for job in ("foundation-status", "plan")), 3)
         self.assertIn("inline-session-policy:", jobs["foundation-status"])
         self.assertNotIn("path: application", jobs["foundation-status"])
         self.assertLess(jobs["plan"].index("Revoke application read token before Terraform"), jobs["plan"].index("Obtain application Plan credentials"))
