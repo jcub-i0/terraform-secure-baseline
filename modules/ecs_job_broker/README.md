@@ -2,6 +2,8 @@
 
 ## Overview
 
+Use the [protected artifact publication and promotion procedure](../../.github/broker-artifacts/README.md) to prepare the version-pinned broker ZIP. Selecting a package creates only disabled runtime infrastructure; activation still requires qualification.
+
 The `ecs_job_broker` module provides application-owned IAM, encrypted SQS queues with optional ECS completion-event routing, a DynamoDB execution ledger, and CloudWatch Logs infrastructure for protected, standalone ECS Fargate job execution.
 
 The module separates broker execution permissions from job-specific ECS launch permissions.
