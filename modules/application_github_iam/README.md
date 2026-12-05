@@ -307,3 +307,9 @@ policy-size case includes completion, Scheduler, task deployment and contract re
 Module tests render policy JSON locally with fixed AWS identity data; account
 tests use mocked AWS. All runs are plan-only and included in the Terraform Module
 Tests workflow. They do not establish effective authorization in a deployed AWS account.
+
+For broker packages published into the shared release-artifact bucket, account
+bootstrap must also register the publisher and promote the matching exact object
+version in that bucket's reader policy. The deployment grant alone cannot override
+the bucket restrictions. Publishing and promotion are separate authorities; see
+[the broker artifact guide](../../.github/broker-artifacts/README.md).

@@ -45,7 +45,7 @@ variable "administrator_role_arns" {
   validation {
     condition = length(var.administrator_role_arns) > 0 && alltrue([
       for arn in var.administrator_role_arns :
-      can(regex("^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) && !contains(concat(local.controller_role_arns, [for role in values(local.artifact_roles) : role.arn]), arn)
+      can(regex("^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) && !contains(concat(local.controller_role_arns, local.broker_publisher_arns, flatten([for artifact in values(var.broker_artifacts) : tolist(artifact.deployment_role_arns)]), [for role in values(local.artifact_roles) : role.arn]), arn)
     ])
     error_message = "Supply exact same-account bootstrap/recovery roles, separate from the coordinator identity."
   }
@@ -67,7 +67,7 @@ variable "foundation_contract_parameter_name" {
 }
 
 variable "artifact_bucket_name" {
-  description = "Dedicated bucket for sensitive saved-plan bundles, separate from all Terraform backends."
+  description = "Dedicated protected release-artifact bucket, separate from all Terraform backends."
   type        = string
   nullable    = false
 }
@@ -160,5 +160,39 @@ variable "operator_github" {
       ), lower("repo:${var.operator_github.repository}:environment:${replace(var.operator_github.environment, ":", "%3A")}"))
     )
     error_message = "Operator trust must be exact and separate from coordinator and Terraform execution subjects."
+  }
+}
+
+variable "broker_artifacts" {
+  description = "Optional protected broker publishers and promoted package readers, keyed by registered application. Publishing alone grants no deployment approval."
+  type = map(object({
+    github               = object({ repository = string, environment = string })
+    deployment_role_arns = set(string)
+    approved_package     = optional(object({ key = string, version_id = string }))
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue([for application, artifact in var.broker_artifacts : (
+      contains(keys(var.applications), application) &&
+      can(regex("^[^/:*?\\s]+/[^/:*?\\s]+$", artifact.github.repository)) &&
+      length(trimspace(artifact.github.environment)) > 0 && length(regexall("[*?]", artifact.github.environment)) == 0 &&
+      !contains(concat(
+        [lower("repo:${var.github.repository}:environment:${replace(var.github.environment, ":", "%3A")}")],
+        [for role in values(local.artifact_roles) : lower(role.subject)],
+        var.operator_github == null ? [] : [lower("repo:${var.operator_github.repository}:environment:${replace(var.operator_github.environment, ":", "%3A")}")]
+      ), lower("repo:${artifact.github.repository}:environment:${replace(artifact.github.environment, ":", "%3A")}")) &&
+      artifact.deployment_role_arns == toset([
+        for mode in ["plan", "apply"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${var.name_prefix}-${application}-${mode}"
+      ]) &&
+      (artifact.approved_package == null ? true : (
+        startswith(artifact.approved_package.key, "broker-artifacts/${application}/") &&
+        endswith(artifact.approved_package.key, "/broker.zip") &&
+        length(regexall("[*?]", artifact.approved_package.key)) == 0 &&
+        length(trimspace(artifact.approved_package.version_id)) > 0 && artifact.approved_package.version_id != "null"
+      ))
+    )]) && length(distinct([for artifact in values(var.broker_artifacts) : lower("repo:${artifact.github.repository}:environment:${replace(artifact.github.environment, ":", "%3A")}")])) == length(var.broker_artifacts)
+    error_message = "Broker publishers require registered applications, distinct exact trust, application-specific Plan/Apply readers, and an optional exact version under their broker prefix."
   }
 }

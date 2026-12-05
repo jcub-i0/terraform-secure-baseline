@@ -285,6 +285,12 @@ def run_apply(selected, source, status, execution, checkout, work, grant, approv
     for name, content in rm._bundle(bundle).items():
         plan.write_private(work / name, content)
     child_env = plan.terraform_environment(env, work, selected["resolved"]["configuration"])
+    broker_package = None
+    if "broker_artifact" in selected["resolved"]["configuration"]:
+        from broker_artifact import fetch_promoted
+        target = selected["resolved"]["configuration"]
+        clients = plan.aws_session(env, target["region"], target["execution"]["apply_role_arn"])
+        broker_package = fetch_promoted(target, clients("s3"))
     exit_code = None
     execution_status, acceptance = "UNKNOWN", "UNKNOWN"
     with (work / "terraform.log").open("xb") as log:
@@ -305,6 +311,9 @@ def run_apply(selected, source, status, execution, checkout, work, grant, approv
             rm.require(version["terraform_version"] == prepared["toolchain"]["terraform_version"], "TOOLCHAIN_CHANGED")
             planned = show(["show", "-json", str(work / rm.PLAN_FILE)], "planned.json")
             disabled_resources(state_resources(planned["planned_values"]["root_module"]))
+            if broker_package is not None:
+                from broker_artifact import check_deployment
+                check_deployment(planned["planned_values"], prepared, broker_package)
             _, current = plan.prepare(selected, source, status, dict(execution, job="plan"), checkout)
             rm.require(rc.canonical(current) == rc.canonical(prepared), "APPLY_INPUTS_CHANGED")
             rm.require(plan.regular_bytes(work / rm.PLAN_FILE) == rm._bundle(bundle)[rm.PLAN_FILE], "SAVED_PLAN_CHANGED")
@@ -316,7 +325,10 @@ def run_apply(selected, source, status, execution, checkout, work, grant, approv
             execution_status = "COMPLETED"
             if exit_code == 0:
                 acceptance = "FAILED"
-                accept_state(show(["show", "-json"], "applied.json"), prepared)
+                applied = show(["show", "-json"], "applied.json")
+                accept_state(applied, prepared)
+                if broker_package is not None:
+                    check_deployment(applied["values"], prepared, broker_package)
                 acceptance = "PASSED"
         except Exception:
             # No retry or auto-unlock. Private diagnostics can contain secrets.

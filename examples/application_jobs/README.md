@@ -6,10 +6,12 @@ its backend and AWS provider configuration. Real adopter roots belong in the
 adopter's repository and use a separate application state. Foundation resources
 and bootstrap administration retain their existing owners.
 
-This root keeps runtime delivery disabled: no broker Lambda or event-source
-mappings, disabled schedules, and a disabled completion rule. It does not supply
-the protected deployment workflow, publication eligibility controller, artifact
-approval, gate initialization, or live qualification required before deployment.
+This root keeps runtime delivery disabled. The broker Lambda and mappings are
+absent by default; a protected `broker_lambda_package` can create them with
+concurrency zero and mappings disabled. Schedules and the completion rule remain
+disabled. Use the [protected release workflows](../../scripts/deployment/README.md)
+and [artifact promotion procedure](../../.github/broker-artifacts/README.md);
+gate initialization and live qualification remain prerequisites for activation.
 
 ## Configuration
 
@@ -68,7 +70,7 @@ They do not approve a runtime catalog or prove effective permissions/connectivit
 All reader inputs must be known during Plan. Plan has the exact foundation SSM read
 grant; Apply does not. An independently authorized coordinator must recheck the
 current publication and eligibility before a reviewed saved plan is applied and
-hold the required release coordination. That workflow remains separate work.
+hold the required release coordination. The protected release workflow supplies that coordination.
 The existing image-publishing workflow is not the application-state writer.
 
 ## Offline checks

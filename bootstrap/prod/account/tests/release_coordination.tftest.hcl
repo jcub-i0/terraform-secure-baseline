@@ -136,3 +136,62 @@ run "reject_operator_foundation_apply_subject_without_transport" {
   }
   expect_failures = [var.release_coordination]
 }
+
+run "optional_broker_publisher_wiring" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                     = { repository = "example/platform", environment = "prod-coordinator" }
+      broker_artifact_publishers = { reports = { repository = "example/platform", environment = "reports-prod-publish" } }
+      administrator_role_arns    = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+    }
+    application_deployments = {
+      reports = {
+        github  = { repository = "example/platform", plan_environment = "reports-prod-plan", apply_environment = "reports-prod-apply" }
+        backend = { bucket_arn = "arn:aws:s3:::reports-state", state_object_arn = "arn:aws:s3:::reports-state/application.tfstate", lock_object_arn = "arn:aws:s3:::reports-state/application.tfstate.tflock", cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111" }
+      }
+    }
+  }
+  assert {
+    condition     = output.broker_artifact_publishers["reports"].key_prefix == "broker-artifacts/reports/" && output.broker_artifact_publishers["reports"].approved_package == null
+    error_message = "The root must register a candidate publisher without promoting any package."
+  }
+}
+
+run "reject_publisher_foundation_plan_subject" {
+  command = plan
+  variables {
+    environment_apply_github = "prod"
+    release_coordination = {
+      github                     = { repository = "example/platform", environment = "prod-coordinator" }
+      broker_artifact_publishers = { reports = { repository = "example/platform", environment = "prod-plan" } }
+      administrator_role_arns    = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+    }
+    application_deployments = {
+      reports = {
+        github  = { repository = "example/platform", plan_environment = "reports-prod-plan", apply_environment = "reports-prod-apply" }
+        backend = { bucket_arn = "arn:aws:s3:::reports-state", state_object_arn = "arn:aws:s3:::reports-state/application.tfstate", lock_object_arn = "arn:aws:s3:::reports-state/application.tfstate.tflock", cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111" }
+      }
+    }
+  }
+  expect_failures = [var.release_coordination]
+}
+
+run "reject_publisher_foundation_apply_subject" {
+  command = plan
+  variables {
+    environment_apply_github = "prod"
+    release_coordination = {
+      github                     = { repository = "example/platform", environment = "prod-coordinator" }
+      broker_artifact_publishers = { reports = { repository = "example/platform", environment = "prod" } }
+      administrator_role_arns    = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+    }
+    application_deployments = {
+      reports = {
+        github  = { repository = "example/platform", plan_environment = "reports-prod-plan", apply_environment = "reports-prod-apply" }
+        backend = { bucket_arn = "arn:aws:s3:::reports-state", state_object_arn = "arn:aws:s3:::reports-state/application.tfstate", lock_object_arn = "arn:aws:s3:::reports-state/application.tfstate.tflock", cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111" }
+      }
+    }
+  }
+  expect_failures = [var.release_coordination]
+}

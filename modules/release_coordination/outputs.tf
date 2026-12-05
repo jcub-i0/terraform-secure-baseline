@@ -41,3 +41,17 @@ output "operator" {
     evidence_key_prefix = local.operator_evidence_prefix
   }
 }
+
+output "broker_artifacts" {
+  description = "Candidate publisher references and protected promotion status; these outputs grant no release approval."
+  value = {
+    for application, publisher in local.broker_publishers : application => {
+      bucket             = aws_s3_bucket.artifacts.bucket
+      cmk_arn            = aws_kms_key.artifacts.arn
+      key_prefix         = "broker-artifacts/${application}/"
+      publisher_role_arn = aws_iam_role.broker_publisher[application].arn
+      github             = var.broker_artifacts[application].github
+      approved_package   = var.broker_artifacts[application].approved_package
+    }
+  }
+}

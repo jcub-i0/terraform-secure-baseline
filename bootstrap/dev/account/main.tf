@@ -4,6 +4,7 @@ locals {
 
 # GLOBAL RESOURCES
 data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
 
 module "platform_github_iam" {
   source = "../../../modules/platform_github_iam"
@@ -62,6 +63,18 @@ module "release_coordination" {
     plan_environment  = "${var.environment}-plan"
     apply_environment = var.environment_apply_github
   } : null
+  broker_artifacts = {
+    for application, github in var.release_coordination.broker_artifact_publishers : application => {
+      github = github
+      deployment_role_arns = toset([
+        for mode in ["plan", "apply"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${local.name_prefix}-${application}-${mode}"
+      ])
+      approved_package = try(var.application_deployments[application].broker_lambda, null) == null ? null : {
+        key        = trimprefix(var.application_deployments[application].broker_lambda.artifact.object_arn, "arn:${data.aws_partition.current.partition}:s3:::${coalesce(var.release_coordination.artifact_bucket_name, "${local.name_prefix}-${data.aws_caller_identity.current.account_id}-release-plans")}/")
+        version_id = var.application_deployments[application].broker_lambda.artifact.version_id
+      }
+    }
+  }
   operator_github                    = var.release_coordination.operator_github
   github                             = var.release_coordination.github
   administrator_role_arns            = var.release_coordination.administrator_role_arns

@@ -436,6 +436,19 @@ rejected in both modes. Decisions/results are retained under `operator-evidence/
 in the existing versioned encrypted artifact bucket. Read the [operator configuration
 and recovery contract](../../.github/release-operator/README.md) before activation.
 
+### Broker artifact publication
+
+`broker_artifact.py` builds an approved-source candidate without AWS credentials,
+then publishes and verifies encrypted object versions under a separate publisher
+identity. Its AWS job remains disabled. The package contains the existing broker
+modules, hash-locked SDK dependencies and schema-v1 runtime/catalog files.
+
+A protected release attestation supplies reviewed resource identities and policy.
+Publication produces a manifest and receipt, not deployment approval. Account
+bootstrap promotes the exact object version; a fresh application Plan/Apply binds
+it to the source, foundation publication/epoch, generation and resource inventory.
+No delivery is enabled. Read the [input, ownership and promotion contract](../../.github/broker-artifacts/README.md).
+
 ## Production Retirement Helpers
 
 Use the [runbook](../../docs/production-retirement.md) for the complete order and approvals. These helpers must not be treated as interchangeable:

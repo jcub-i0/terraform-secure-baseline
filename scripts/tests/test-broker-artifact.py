@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Synthetic release/publication contracts; no live AWS or approval claims."""
+from copy import deepcopy
+from io import BytesIO
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+from zipfile import ZipFile
+
+import boto3
+from botocore.config import Config
+from botocore.stub import Stubber
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'scripts/deployment'))
+import broker_artifact as ba
+import release_coordinator as rc
+import release_manifest as rm
+
+
+def fixture(path):
+    spec=importlib.util.spec_from_file_location(Path(path).stem.replace('-','_'),ROOT/path)
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    return module
+
+mf=fixture('scripts/tests/test-release-manifest.py')
+core=fixture('scripts/tests/test-release-coordinator.py')
+cf=fixture('modules/ecs_job_broker/tests/test_catalog.py')
+EXECUTION=dict(mf.EXECUTION,workflow_ref='example/platform/.github/workflows/broker-artifact.yml@refs/heads/main',workflow_sha='d'*40,job='build')
+POLICY={'application_target':'reports-dev','publisher_environment':'reports-dev-broker-publish',
+        'publisher_role_arn':'arn:aws:iam::123456789012:role/release-artifacts/unit-dev-reports-broker-publisher'}
+REGISTRY=rc.canonical({'schema_version':1,'targets':{'reports-dev':POLICY}})
+
+
+def inputs():
+    selected=ba.select(REGISTRY,mf.REGISTRY,'reports-dev',EXECUTION)
+    target=selected['application']
+    c=cf.CatalogTests();c.setUp()
+    catalog=deepcopy(c.document);catalog.update(application_id='reports',environment='dev')
+    binding=core.binding();binding.update(target_id='reports-dev',backend={k:target['backend'][k] for k in ('bucket','key','region','workspace')},source_revision=mf.SOURCE['revision'])
+    binding['executor']['workflow_ref']=target['execution']['workflow_ref']
+    binding['foundation']={'eligibility_epoch':4,'publication':mf.status(target)['publication']}
+    operation={'binding':binding,'state':'COMPLETED','outcome':'SUCCEEDED','operation_id':rc.operation_id(binding),'binding_sha256':rc.digest(binding)}
+    prefix='arn:aws:';regional='us-east-1:123456789012';name='unit-dev-reports'
+    runtime={'schema_version':1,'application_id':'reports','environment':'dev',
+             'function_arn':f'{prefix}lambda:{regional}:function:{name}-job-broker',
+             'ledger_table_arn':f'{prefix}dynamodb:{regional}:table/{name}-job-execution-ledger',
+             'request_queue_arn':f'{prefix}sqs:{regional}:{name}-job-broker-requests',
+             'completion_queue_arn':f'{prefix}sqs:{regional}:{name}-job-broker-completion',
+             'requests':{'gate_table_arn':f'{prefix}dynamodb:{regional}:table/{name}-job-admission-gate',
+                         'catalog_approvals':{'approved_cluster_arn':catalog['cluster_arn'],
+                         'approved_private_subnet_ids':sorted(c.approvals['approved_private_subnet_ids']),
+                         'approved_security_groups_by_job':{k:sorted(v) for k,v in c.approvals['approved_security_groups_by_job'].items()}}}}
+    inventory={'jobs':{k:v['binding'] for k,v in catalog['jobs'].items()},
+               'producer_roles':{f'arn:aws:iam::123456789012:role/producer-{i}':p['role_ids'][0] for i,p in enumerate(catalog['producers'])}}
+    value={'schema_version':1,'source_release':operation,'inventory':inventory,'runtime':runtime,'catalog':catalog,'approval':core.REFERENCE}
+    return selected,value
+
+
+class Storage:
+    def __init__(self):self.objects={};self.puts=[]
+    def put_object(self,**kw):
+        version=str(len(self.puts)+1);self.puts.append(kw)
+        self.objects[(kw['Key'],version)]=kw
+        return {'VersionId':version}
+    def get_object(self,**kw):
+        item=self.objects[(kw['Key'],kw['VersionId'])]
+        return {'VersionId':kw['VersionId'],'Body':BytesIO(item['Body']),'ServerSideEncryption':'aws:kms','SSEKMSKeyId':item['SSEKMSKeyId']}
+
+
+class BrokerArtifactTests(unittest.TestCase):
+    def setUp(self):
+        self.selected,self.value=inputs()
+        self.directory=tempfile.TemporaryDirectory();self.addCleanup(self.directory.cleanup)
+        self.vendor=Path(self.directory.name);(self.vendor/'synthetic_sdk.py').write_text('VERSION = "synthetic"\n')
+        self.value=ba.recipe(self.selected,rc.canonical(self.value))
+        self.package,self.candidate=ba.build(self.selected,self.value,EXECUTION,self.vendor)
+        self.storage=Storage()
+
+    def publish(self,**changes):
+        args={'selected':self.selected,'value':self.value,'execution':dict(EXECUTION,job='publish'),'package':self.package,
+              'candidate':self.candidate,'expected_digest':rc.digest(self.candidate),'s3':self.storage}
+        args.update(changes);return ba.publish(**args)
+
+    def promote(self):
+        receipt=self.publish();manifest=rm.json_bytes(self.storage.puts[1]['Body'])
+        target=deepcopy(self.selected['application']);target['broker_artifact']={'receipt':receipt,'manifest':manifest}
+        return target
+
+    def deployed(self,target):
+        inputs={'broker_lambda_package':{k:target['broker_artifact']['receipt']['package'][k] for k in ('bucket','key','version_id')},
+                'on_demand_producer_role_arns':list(self.value['inventory']['producer_roles'])}
+        runtime=self.value['runtime']
+        outputs={'jobs':{k:{'task_definition':{'arn':v['task_definition_arn']},'execution_role':{'arn':v['execution_role_arn']},
+                            'task_role':{'arn':v['task_role_arn']},'launcher_role':{'arn':v['launcher_role_arn']}} for k,v in self.value['inventory']['jobs'].items()},
+                 'scheduler':{'execution_roles':{}},'broker':{'request_queue':{'arn':runtime['request_queue_arn']},
+                 'execution_ledger':{'arn':runtime['ledger_table_arn']},'completion_delivery':{'queue':{'arn':runtime['completion_queue_arn']}}},
+                 'job_infrastructure':{'admission_gate':{'table_arn':runtime['requests']['gate_table_arn']}},
+                 'foundation':{'security':{'lambda_kms_key_arn':'synthetic-environment-key'},
+                               'ecs':{'cluster_arn':self.value['catalog']['cluster_arn']},
+                               'network':{'compute_private_subnet_ids_by_az':{str(i):subnet for i,subnet in enumerate(runtime['requests']['catalog_approvals']['approved_private_subnet_ids'])}}}}
+        function={'function_name':runtime['function_arn'].split(':')[-1],'s3_bucket':inputs['broker_lambda_package']['bucket'],
+                  's3_key':inputs['broker_lambda_package']['key'],'s3_object_version':inputs['broker_lambda_package']['version_id'],
+                  'runtime':'python3.12','handler':'broker.lambda_handler','architectures':['x86_64'],'reserved_concurrent_executions':0,
+                  'kms_key_arn':'synthetic-environment-key'}
+        resources=[{'type':'aws_lambda_function','values':function},
+                   {'type':'aws_sqs_queue','values':{'arn':runtime['request_queue_arn']}},
+                   {'type':'aws_sqs_queue','values':{'arn':runtime['completion_queue_arn']}},
+                   {'type':'aws_dynamodb_table','values':{'arn':runtime['ledger_table_arn']}}]
+        return {'outputs':{k:{'value':v} for k,v in outputs.items()},'root_module':{'resources':resources}},{'inputs':inputs}
+
+    def test_valid_recipe_keeps_independent_approvals(self):
+        self.assertEqual(self.value['runtime']['requests']['catalog_approvals']['approved_cluster_arn'],self.value['catalog']['cluster_arn'])
+        self.assertEqual(self.candidate['inventory'],self.value['inventory'])
+
+    def test_exact_workflow_and_fresh_dispatch(self):
+        for change in ({'run_attempt':2},{'workflow_sha':'e'*40},{'workflow_ref':EXECUTION['workflow_ref'].replace('main','feature')}):
+            with self.subTest(change=change),self.assertRaises(ValueError):ba.select(REGISTRY,mf.REGISTRY,'reports-dev',dict(EXECUTION,**change))
+
+    def test_publisher_cannot_reuse_deployment_identity(self):
+        for field,value in [('publisher_environment','reports-dev-apply'),('publisher_role_arn',self.selected['application']['execution']['apply_role_arn'])]:
+            registry={'schema_version':1,'targets':{'reports-dev':dict(POLICY,**{field:value})}}
+            with self.subTest(field=field),self.assertRaises(ValueError):ba.select(rc.canonical(registry),mf.REGISTRY,'reports-dev',EXECUTION)
+
+    def test_runtime_cannot_redirect_resources(self):
+        for field in ('function_arn','ledger_table_arn','request_queue_arn','completion_queue_arn'):
+            value=deepcopy(self.value);value['runtime'][field]+='-foreign'
+            with self.subTest(field=field),self.assertRaises(ValueError):ba.recipe(self.selected,rc.canonical(value))
+
+    def test_network_approval_does_not_follow_catalog_selection(self):
+        value=deepcopy(self.value);value['catalog']['jobs']['archive']['network']['security_group_ids']=['sg-00000000000000009']
+        with self.assertRaises(ValueError):ba.recipe(self.selected,rc.canonical(value))
+
+    def test_inventory_job_or_producer_substitution(self):
+        for kind in ('jobs','producer_roles'):
+            value=deepcopy(self.value);value['inventory'][kind]={}
+            with self.subTest(kind=kind),self.assertRaises(ValueError):ba.recipe(self.selected,rc.canonical(value))
+
+    def test_unsuccessful_release_is_not_a_build_input(self):
+        value=deepcopy(self.value);value['source_release']['outcome']='RECOVERED'
+        with self.assertRaises(ValueError):ba.recipe(self.selected,rc.canonical(value))
+
+    def test_github_source_requires_successful_apply_and_outcome(self):
+        executor=self.value['source_release']['binding']['executor']
+        run={'id':int(executor['run_id']),'run_attempt':1,'event':'workflow_dispatch','head_sha':executor['workflow_sha'],
+             'path':'.github/workflows/application-release.yml','head_branch':'main','repository':{'full_name':executor['repository']},
+             'head_repository':{'full_name':executor['repository']},'status':'completed','conclusion':'success'}
+        jobs={'total_count':2,'jobs':[{'name':name,'run_id':int(executor['run_id']),'head_sha':executor['workflow_sha'],
+                                    'status':'completed','conclusion':'success'} for name in ('Apply approved saved plan','Record application release outcome')]}
+        fetch=lambda path,token:rc.canonical(jobs if 'jobs?' in path else run)
+        ba.verify_source_release(self.value,'synthetic',fetch)
+        jobs['jobs'][1]['conclusion']='failure'
+        with self.assertRaises(ValueError):ba.verify_source_release(self.value,'synthetic',fetch)
+
+    def test_same_inputs_produce_identical_zip_and_manifest(self):
+        package,candidate=ba.build(self.selected,self.value,EXECUTION,self.vendor)
+        self.assertEqual(package,self.package);self.assertEqual(candidate,self.candidate)
+        with ZipFile(BytesIO(package)) as archive:
+            self.assertEqual(archive.read('catalog.json'),rc.canonical(self.value['catalog']))
+            self.assertIn('broker.py',archive.namelist())
+
+    def test_configuration_change_changes_package_digest(self):
+        value=deepcopy(self.value);value['catalog']['admission_generation']='next'
+        package,candidate=ba.build(self.selected,value,EXECUTION,self.vendor)
+        self.assertNotEqual(candidate['zip_sha256'],self.candidate['zip_sha256'])
+        self.assertNotEqual(package,self.package)
+
+    def test_dependency_cannot_shadow_platform_code(self):
+        (self.vendor/'broker.py').write_text('raise Exception()')
+        with self.assertRaises(ValueError):ba.build(self.selected,self.value,EXECUTION,self.vendor)
+
+    def test_symlink_and_pth_inputs_rejected(self):
+        for filename in ('bad.pth','symlink.py'):
+            path=self.vendor/filename
+            if filename.endswith('.pth'):path.write_text('import malicious')
+            else:path.symlink_to(self.vendor/'synthetic_sdk.py')
+            with self.subTest(filename=filename),self.assertRaises(ValueError):ba.build(self.selected,self.value,EXECUTION,self.vendor)
+            path.unlink()
+
+    def test_published_manifest_and_receipt_bind_exact_versions(self):
+        receipt=self.publish();self.assertEqual(receipt['status'],'CANDIDATE_PUBLISHED');self.assertFalse(receipt['execution_allowed'])
+        manifest=rm.json_bytes(self.storage.puts[1]['Body'])
+        self.assertEqual(manifest['package'],receipt['package']);self.assertEqual(receipt['manifest']['sha256'],rc.digest(manifest))
+        self.assertNotIn('manifest',manifest)
+
+    def test_changed_handoff_is_rejected_before_storage(self):
+        for change in ({'package':b'changed'},{'expected_digest':'0'*64},{'execution':dict(EXECUTION,job='publish',run_attempt=2)}):
+            with self.subTest(change=change),self.assertRaises(ValueError):self.publish(**change)
+        self.assertFalse(self.storage.puts)
+
+    def test_unversioned_upload_cannot_produce_receipt(self):
+        s3=Mock();s3.put_object.return_value={'VersionId':'null'}
+        with self.assertRaises(ValueError):self.publish(s3=s3)
+        s3.get_object.assert_not_called()
+
+    def test_readback_mismatch_stops_before_manifest(self):
+        s3=Mock();s3.put_object.return_value={'VersionId':'v1'}
+        s3.get_object.return_value={'VersionId':'v1','ServerSideEncryption':'aws:kms','SSEKMSKeyId':self.selected['application']['artifacts']['kms_key_id'],'Body':BytesIO(b'wrong')}
+        with self.assertRaises(ValueError):self.publish(s3=s3)
+        self.assertEqual(s3.put_object.call_count,1)
+
+    def test_partial_publication_has_no_receipt_or_retry(self):
+        original=self.storage.put_object
+        def failed(**kw):
+            if kw['Key'].endswith('manifest.json'):raise OSError('synthetic')
+            return original(**kw)
+        self.storage.put_object=Mock(side_effect=failed)
+        with self.assertRaises(OSError):self.publish()
+        self.assertEqual(self.storage.put_object.call_count,2)
+        self.assertEqual(len(self.storage.objects),1)
+
+    def test_promoted_version_materializes_protected_inputs(self):
+        target=self.promote();ba.validate_promotion(target)
+        prepared=rm.prepare_plan({'id':'reports-dev','configuration':target,'sha256':rc.digest(target),'mode':'apply'},source=mf.SOURCE,
+                                 execution=mf.EXECUTION,coordinator_status=mf.status(target),application_inputs=rc.canonical({'jobs':{},'admission_generation':self.value['catalog']['admission_generation']}),
+                                 lockfile=mf.LOCKFILE,terraform_version=target['terraform_version'])
+        self.assertEqual(prepared['inputs']['broker_lambda_package']['version_id'],'1')
+
+    def test_application_cannot_supply_its_own_package(self):
+        target=self.selected['application']
+        with self.assertRaises(ValueError):rm.prepare_plan({'id':'reports-dev','configuration':target,'sha256':rc.digest(target),'mode':'apply'},source=mf.SOURCE,
+            execution=mf.EXECUTION,coordinator_status=mf.status(target),application_inputs=b'{"jobs":{},"broker_lambda_package":{}}',lockfile=mf.LOCKFILE,terraform_version=target['terraform_version'])
+
+    def test_stale_foundation_source_and_generation_rejected(self):
+        target=self.promote();foundation=self.value['source_release']['binding']['foundation'];generation=self.value['catalog']['admission_generation']
+        for source,found,gen in ((dict(mf.SOURCE,revision='f'*40),foundation,generation),(mf.SOURCE,dict(foundation,eligibility_epoch=5),generation),(mf.SOURCE,foundation,'next')):
+            with self.subTest(source=source,found=found,gen=gen),self.assertRaises(ValueError):ba.promoted_inputs(target,source,found,gen)
+
+    def test_foreign_version_or_manifest_binding_rejected(self):
+        target=self.promote()
+        for kind in ('package','manifest'):
+            changed=deepcopy(target);changed['broker_artifact']['receipt'][kind]['key']='plans/other/file'
+            with self.subTest(kind=kind),self.assertRaises(ValueError):ba.validate_promotion(changed)
+
+    def test_apply_fetch_checks_version_encryption_hash_and_contents(self):
+        target=self.promote();value=ba.fetch_promoted(target,self.storage);self.assertEqual(value,self.value)
+        self.storage.objects[(target['broker_artifact']['receipt']['package']['key'],'1')]['Body']=b'corrupt'
+        with self.assertRaises(ValueError):ba.fetch_promoted(target,self.storage)
+
+    def test_planned_identity_change_blocks_package_deployment(self):
+        target=self.promote();values,prepared=self.deployed(target);ba.check_deployment(values,prepared,self.value)
+        values['outputs']['jobs']['value']['archive']['task_definition']['arn']+='9'
+        with self.assertRaises(ValueError):ba.check_deployment(values,prepared,self.value)
+        values,prepared=self.deployed(target)
+        values['outputs']['foundation']['value']['ecs']['cluster_arn']+='-changed'
+        with self.assertRaises(ValueError):ba.check_deployment(values,prepared,self.value)
+
+    def test_new_lambda_can_leave_aggregate_broker_output_unknown(self):
+        target=self.promote();values,prepared=self.deployed(target)
+        values['outputs']['broker']={'sensitive':False}
+        ba.check_deployment(values,prepared,self.value)
+        values['root_module']['resources'][1]['values'].pop('arn')
+        with self.assertRaises(ValueError):ba.check_deployment(values,prepared,self.value)
+
+    def test_unknown_or_changed_producers_block_deployment(self):
+        target=self.promote();values,prepared=self.deployed(target)
+        values['outputs']['scheduler']['value']['execution_roles']={'nightly':{'arn':next(iter(self.value['inventory']['producer_roles'])),'unique_id':None}}
+        with self.assertRaises(ValueError):ba.check_deployment(values,prepared,self.value)
+
+    def test_enablement_and_package_substitution_rejected(self):
+        target=self.promote()
+        for field,value in (('reserved_concurrent_executions',1),('s3_object_version','other'),('handler','other.handler'),('kms_key_arn','wrong')):
+            values,prepared=self.deployed(target);values['root_module']['resources'][0]['values'][field]=value
+            with self.subTest(field=field),self.assertRaises(ValueError):ba.check_deployment(values,prepared,self.value)
+
+    def test_sdk_publication_uses_versioned_encrypted_requests(self):
+        client=boto3.client('s3',region_name='us-east-1',aws_access_key_id='test',aws_secret_access_key='test',config=Config(retries={'total_max_attempts':1}))
+        storage=self.selected['application']['artifacts'];body=b'synthetic'
+        with Stubber(client) as stub:
+            stub.add_response('put_object',{'VersionId':'v1'},{'Bucket':storage['bucket'],'Key':'broker-artifacts/reports/test/broker.zip','Body':body,'ContentType':'application/zip','ServerSideEncryption':'aws:kms','SSEKMSKeyId':storage['kms_key_id'],'BucketKeyEnabled':True})
+            stub.add_response('get_object',{'VersionId':'v1','Body':BytesIO(body),'ServerSideEncryption':'aws:kms','SSEKMSKeyId':storage['kms_key_id']},{'Bucket':storage['bucket'],'Key':'broker-artifacts/reports/test/broker.zip','VersionId':'v1'})
+            reference=ba.put_version(client,storage,'broker-artifacts/reports/test/broker.zip',body,'application/zip')
+        self.assertEqual(reference['sha256'],rm.sha256(body))
+
+    def test_sdk_lock_matches_runtime_pins(self):
+        def pins(path):
+            return {line.split()[0].replace('_','-').lower() for line in path.read_text().splitlines() if line.strip() and not line.startswith('#')}
+        directory=ROOT/'modules/ecs_job_broker/lambda'
+        self.assertEqual(pins(directory/'requirements-sdk.txt'),pins(directory/'requirements-sdk.lock'))
+        self.assertTrue(all('--hash=sha256:' in line for line in (directory/'requirements-sdk.lock').read_text().splitlines() if line.strip() and not line.startswith('#')))
+
+    def test_disabled_workflow_and_empty_registry(self):
+        text=(ROOT/'.github/workflows/broker-artifact.yml').read_text()
+        self.assertIn('if: ${{ false }}',text.split('\n  publish:',1)[1])
+        self.assertNotIn('id-token: write',text.split('\n  build:',1)[1].split('\n  publish:',1)[0])
+        self.assertIn('artifact-ids: ${{ needs.build.outputs.artifact_id }}',text)
+        self.assertNotIn('terraform apply',text)
+        self.assertEqual(json.loads((ROOT/'.github/broker-artifacts/targets.json').read_text()),{'schema_version':1,'targets':{}})
+
+
+if __name__ == '__main__':unittest.main()

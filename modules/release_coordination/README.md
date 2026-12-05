@@ -29,6 +29,14 @@ Set `operator_github` to an exact protected repository/Environment to create the
 
 The protected [operator workflow](../../.github/release-operator/README.md) supports independent review by default and an explicit single-operator option. GitHub approval settings are managed separately from this AWS module. Coordinator/operator table reads include `Scan` for the bounded first-use history check. IAM limits authority; protected code and approval enforce the permitted record transitions.
 
+Optional `broker_artifacts` registrations create one candidate publisher per
+application under `broker-artifacts/<application>/` in the existing bucket/key.
+Account roots expose this through `release_coordination.broker_artifact_publishers`.
+The publisher cannot deploy or promote its output. An independently promoted
+package admits only that application's exact Plan/Apply roles and object version;
+existing plan and operator namespaces retain their restrictions. See the
+[publication and promotion guide](../../.github/broker-artifacts/README.md).
+
 ## Controller integration
 
 The protected controller must own eligibility and reservation records. Terraform creates no items. Table TTL is disabled, and unresolved operations must not be released merely because a timer or workflow expires. Deletion protection, point-in-time recovery, and Terraform destruction guards preserve the storage; recovery still needs an explicit protocol.

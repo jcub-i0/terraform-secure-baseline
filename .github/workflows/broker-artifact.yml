@@ -1,0 +1,141 @@
+name: Broker Artifact Publication
+run-name: Broker artifact - ${{ inputs.target }} - ${{ inputs.release_id }}
+
+on:
+  workflow_dispatch:
+    # checkov:skip=CKV_GHA_7:Protected selectors only; no artifact, role or approval overrides.
+    inputs:
+      target:
+        description: Registered broker publisher target
+        required: true
+        type: string
+      release_id:
+        description: Reviewed release file selector without .json
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: broker-artifact-${{ inputs.target }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TARGET: ${{ inputs.target }}
+  BROKER_RELEASE_ID: ${{ inputs.release_id }}
+  RELEASE_REF_PROTECTED: ${{ github.ref_protected }}
+  PYTHONDONTWRITEBYTECODE: "1"
+  AWS_EC2_METADATA_DISABLED: "true"
+
+jobs:
+  resolve:
+    name: Resolve protected publisher
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      selected: ${{ steps.select.outputs.selected }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Resolve publisher and reviewed release
+        id: select
+        run: python3 platform/scripts/deployment/broker_artifact.py select
+
+  build:
+    name: Build protected broker package
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      candidate_sha256: ${{ steps.build.outputs.candidate_sha256 }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Build without AWS credentials
+        id: build
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/broker_artifact.py build
+      - name: Retain exact candidate for publication
+        id: upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: broker-candidate-${{ github.run_id }}-1
+          path: ${{ steps.build.outputs.directory }}/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish protected broker candidate
+    needs: [resolve, build]
+    # Owner approval and live qualification prerequisites precede AWS activation.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).publisher.publisher_environment }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      BROKER_CANDIDATE_SHA256: ${{ needs.build.outputs.candidate_sha256 }}
+      BROKER_BUILD_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --isolated --disable-pip-version-check --only-binary=:all: --require-hashes --no-deps -r platform/modules/ecs_job_broker/lambda/requirements-sdk.lock
+      - name: Recheck protected publication target
+        id: select
+        run: python platform/scripts/deployment/broker_artifact.py select
+      - name: Download exact build candidate before AWS credentials
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/broker-artifact-${{ github.run_id }}-1
+      - name: Obtain scoped publisher session
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).publisher.publisher_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).application.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).application.account_id }}
+          role-session-name: broker-publish-${{ github.run_id }}-1
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Publish and verify versioned candidate
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/broker_artifact.py publish
+      - name: Clear publisher credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"

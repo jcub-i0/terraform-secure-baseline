@@ -2242,11 +2242,9 @@ gate lifecycle operations and the remaining M2 work retain their planned scope.
 
 #### Protected operator initialization and recovery
 
-**Approved contract; offline-tested implementation reference (2026-12-04):**
+**Implemented through PR #1030; owner reports tests passed and merge:**
 optional bootstrap-owned operator IAM, protected decision/evidence binding and a
-disabled operator workflow. Tests and documentation are provided for the owner to
-implement the production files; owner-applied validation/review remain pending.
-PR #1029's coordinated normal foundation Apply is merged. No new table, bucket,
+disabled operator workflow. PR #1029's coordinated normal foundation Apply is merged. No new table, bucket,
 CMK, record type or state ownership is introduced by this checkpoint.
 
 The optional operator uses an exact dedicated GitHub repository/Environment and
@@ -2295,7 +2293,7 @@ record mutation. Results are retained separately. A lost transaction acknowledge
 stays UNCERTAIN with no retry; a failed receipt upload cannot undo a committed
 transition and fails the job while retaining the known result/decision reference.
 
-**Reference validation:** 173 offline Python tests (142 existing plus 31 operator
+**Offline validation:** 173 offline Python tests (142 existing plus 31 operator
 cases) and 74 native Terraform plan-only tests (26 module; 16 per account root).
 Coverage targets authority isolation/default compatibility, independent/self-review,
 identity/evidence substitution, initialization/history, stale approval, transaction
@@ -2305,6 +2303,67 @@ writer fencing, effective service behavior, retention and live recovery qualific
 remain activation prerequisites. This does not implement regional failover,
 coordinated retirement/cleanup, broker gate operations or automatic lost-history
 restoration; the remaining M2 scope is unchanged.
+
+#### Protected broker artifact publication and promotion
+
+**Owner-approved contract; offline-tested reference (2026-12-04):** production
+files are supplied for owner implementation. Tests, CI entry and documentation are
+prepared on the implementation branch; owner-applied review remains pending.
+
+Account bootstrap retains the existing release-artifact bucket/key and adds an
+optional publisher per application. Each exact GitHub publisher subject is separate
+from deployment, coordinator, operator and other publisher subjects. Its grant also
+serves as its boundary: PutObject/GetObjectVersion in its own broker prefix and
+S3-bound GenerateDataKey/Decrypt only. No state, IAM administration, gate writes,
+deployment or invocation authority is added. Existing resource addresses and state
+ownership are preserved. Optional registration defaults to absent.
+
+Protected release attestations bind a completed successful application operation,
+its source and foundation publication/epoch, a narrow inventory of task revisions
+and role identities, independent runtime/network approvals, producer permissions,
+and generation. The adapter checks GitHub run/Apply/outcome provenance and local
+consistency. It does not fetch the coordinator operation or prove inventory origin;
+protected administrator review must establish these associations and current AWS
+facts. Raw state, plan contents, secrets and PII are excluded from build inputs.
+
+A credential-free build uses reviewed platform source, hash-locked SDK wheels and
+existing runtime/catalog schema-v1 contracts. The ZIP is deterministic for those
+inputs; install-specific CLI scripts and generated installation records are omitted.
+The fixed build job supplies the exact candidate artifact ID and digest to a separate
+publisher job. Source/workflow identity and fresh dispatch are required. The publisher
+writes/read-verifies encrypted versions of the ZIP and manifest under
+`broker-artifacts/<application>/<run>/1/`. The manifest contains the ZIP reference;
+a separate receipt identifies the manifest version/digest without self-reference.
+An ambiguous/partial publication cannot authorize deployment or automatic cleanup.
+
+Publication produces a candidate only. Platform bootstrap promotion pins the exact
+ZIP object/version in application IAM and bucket restrictions and admits key use by
+the exact application Plan/Apply readers. Readers remain unable to write; publishers
+cannot promote or read another namespace. With Bucket Keys, KMS context remains the
+bucket ARN and S3/IAM enforce application/object isolation. Retention preserves prior
+versions/keys; storage administrators remain trusted.
+
+Protected application target configuration then carries the reviewed manifest and
+receipt. Ordinary application inputs cannot select a package. Fresh Plan preparation
+requires the same application source revision, foundation publication/epoch and
+admission generation. Apply verifies the exact encrypted ZIP version/digests before
+Terraform and checks planned/applied job bindings, known Scheduler producer IDs,
+queue/ledger/gate references and package settings. Externally owned on-demand role
+IDs require protected review/qualification; only their approved ARNs are compared
+to application inputs. Changed/unknown bindings require a new candidate. No old
+saved plan is edited and no second state writer is introduced.
+
+The composition/root may create the optional broker using the existing foundation
+Lambda environment key. Reserved concurrency stays zero, mappings stay disabled,
+and schedules/completion remain disabled. The new publication AWS job and all
+existing release AWS jobs stay disabled, with an empty publisher registry.
+
+**Reference validation:** 202 release Python tests (173 existing plus 29 artifact
+cases), 204 existing broker Python tests, and 109 native Terraform plan-only tests
+(38 release-coordination, 19 per account root, 11 composition, three reference-root).
+A real hash-locked SDK package passed local import/bootstrap and reproducibility
+checks. Effective AWS service permissions, runtime behavior, independent fencing,
+gate lifecycle, monitoring/recovery and live qualification remain prerequisites.
 
 #### Focused acceptance cases
 

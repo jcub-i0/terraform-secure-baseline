@@ -170,3 +170,9 @@ variable "retained_completion_job_keys" {
     error_message = "Retained job keys must stay within this application's literal task-family namespace."
   }
 }
+
+variable "broker_lambda_package" {
+  description = "Protected, reviewed broker artifact version. Null omits the function; configuring a package never enables runtime delivery."
+  type        = object({ bucket = string, key = string, version_id = string })
+  default     = null
+}
