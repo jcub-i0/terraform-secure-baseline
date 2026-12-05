@@ -11,17 +11,18 @@ The module creates an encrypted DynamoDB coordination table, a private versioned
 | Coordinator | Exact coordination table, current foundation SSM parameter, and saved-plan object versions; no infrastructure deployment or state access. |
 | Application upload | Write bundles under that application's `plans/<application>/` prefix. |
 | Application download | Read explicit object versions under the same application prefix. |
+| Optional foundation upload/download | Write bundles or read explicit versions under `foundation-plans/`, using separate foundation Plan/Apply subjects. |
 | Explicit bootstrap/recovery administrators | Key and storage administration, including protected reconciliation. Supply the actual bootstrap applier and retain independent recovery access. |
 
-Each generated role uses its scoped managed policy as both its permission grant and permissions boundary. Artifact roles reuse the corresponding application's exact Plan/Apply GitHub Environment subjects. They acquire fresh OIDC credentials separately from the existing deployment roles. GitHub Environment and workflow protections must be configured independently; an OIDC Environment subject does not identify a particular workflow file.
+Each generated role uses its scoped managed policy as both its permission grant and permissions boundary. Artifact roles reuse the corresponding exact Plan/Apply GitHub Environment subjects. They acquire fresh OIDC credentials separately from the existing deployment roles. GitHub Environment and workflow protections must be configured independently; an OIDC Environment subject does not identify a particular workflow file.
 
 ## Configuration and outputs
 
-Required inputs are `name_prefix`, `environment`, the existing `oidc_provider_arn`, exact coordinator `github` repository/Environment, `administrator_role_arns`, the unqualified `foundation_contract_parameter_name`, and a dedicated `artifact_bucket_name`. Optional `applications` maps application IDs to exact repository/Plan/Apply Environment subjects.
+Required inputs are `name_prefix`, `environment`, the existing `oidc_provider_arn`, exact coordinator `github` repository/Environment, `administrator_role_arns`, the unqualified `foundation_contract_parameter_name`, and a dedicated `artifact_bucket_name`. Optional `applications` maps application IDs to exact repository/Plan/Apply Environment subjects. Optional `foundation` supplies the corresponding foundation trust; null creates no foundation transport roles.
 
-Use a distinct coordinator subject and distinct application subjects. Keep bootstrap/recovery administrators separate from all Terraform execution identities. The account roots derive application transport configuration from `application_deployments` and default `release_coordination` to `null`, creating no resources.
+Use distinct coordinator, foundation Plan/Apply, and application Plan/Apply subjects. Keep bootstrap/recovery administrators separate from all Terraform execution identities. The account roots derive application transport configuration from `application_deployments` and default `release_coordination` to `null`, creating no resources. Set `release_coordination.foundation_artifacts_enabled` only when configuring the protected foundation transport; it defaults to false and requires an explicit foundation Apply Environment.
 
-`coordination` exports the table/key/role and publication references. `artifacts` exports the bucket/key and each application's key prefix and transport roles. These outputs are infrastructure references, not release approval.
+`coordination` exports the table/key/role and publication references. `artifacts` exports the bucket/key and each application's key prefix and transport roles, plus optional `foundation` transport references. These outputs are infrastructure references, not release approval.
 
 ## Controller integration
 
