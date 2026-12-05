@@ -16,6 +16,13 @@ output "artifacts" {
     bucket_name = aws_s3_bucket.artifacts.bucket
     bucket_arn  = aws_s3_bucket.artifacts.arn
     cmk_arn     = aws_kms_key.artifacts.arn
+
+    foundation = var.foundation == null ? null : {
+      key_prefix        = "foundation-plans/"
+      upload_role_arn   = aws_iam_role.artifact_transport["foundation/upload"].arn
+      download_role_arn = aws_iam_role.artifact_transport["foundation/download"].arn
+    }
+
     applications = {
       for application in keys(var.applications) : application => {
         key_prefix        = "plans/${application}/"
