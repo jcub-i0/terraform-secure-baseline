@@ -62,6 +62,7 @@ module "release_coordination" {
     plan_environment  = "${var.environment}-plan"
     apply_environment = var.environment_apply_github
   } : null
+  operator_github                    = var.release_coordination.operator_github
   github                             = var.release_coordination.github
   administrator_role_arns            = var.release_coordination.administrator_role_arns
   foundation_contract_parameter_name = "/${var.cloud_name}/${var.environment}/contracts/foundation/v1"

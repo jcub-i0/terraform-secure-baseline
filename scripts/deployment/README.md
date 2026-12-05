@@ -413,7 +413,28 @@ those controls remain activation prerequisites. The release owner is not a job-r
 fence and does not stop running ECS tasks.
 
 The foundation workflow remains disabled and its target inventory empty pending
-qualification. Initialization/recovery and coordinated retirement remain separate work.
+qualification. The protected operator path below covers initialization/recovery; coordinated retirement remains separate work.
+
+### Protected release operator
+
+`release_operator.py` connects the existing controller to a protected three-job
+workflow: target resolution, read-only inspection, then approved mutation. It
+supports `status`, `initialize-blocked`, `cancel-before-execution` and `resolve`.
+AWS jobs remain disabled and the operator inventory is empty.
+
+Decisions bind the exact coordination-table account/Region and incarnation,
+reviewed records, protected source, evidence and approval. Changed records reject
+an old approval. First initialization checks for existing history and creates only
+`BLOCKED`; cancellation requires an unclaimed reservation. Recovery requires a
+reviewed fencing/reconciliation attestation and preserves the operation record.
+Foundation recovery stays blocked; no command grants execution or resumes a run.
+
+`require_independent_operator_approval` defaults to true in protected operator
+configuration. Explicit false permits a recorded approval by the requester;
+required human approval and all recovery checks remain. Administrator bypass is
+rejected in both modes. Decisions/results are retained under `operator-evidence/`
+in the existing versioned encrypted artifact bucket. Read the [operator configuration
+and recovery contract](../../.github/release-operator/README.md) before activation.
 
 ## Production Retirement Helpers
 

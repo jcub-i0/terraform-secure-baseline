@@ -1,0 +1,165 @@
+name: Release Operator
+
+run-name: Release operator - ${{ inputs.target }} - ${{ inputs.command }}
+
+on:
+  workflow_dispatch:
+    # checkov:skip=CKV_GHA_7:Protected selectors only; no role, approval-policy or activation overrides.
+    inputs:
+      target:
+        description: Registered foundation target with operator configuration
+        required: true
+        type: string
+      command:
+        description: Protected coordination operation
+        required: true
+        type: choice
+        options: [status, initialize-blocked, cancel-before-execution, resolve]
+      operation_id:
+        description: Exact active operation ID for cancellation or recovery
+        required: false
+        type: string
+      evidence_id:
+        description: Reviewed platform evidence filename without .json (omit for status)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-operator-${{ inputs.target }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TARGET: ${{ inputs.target }}
+  OPERATOR_COMMAND: ${{ inputs.command }}
+  OPERATOR_OPERATION_ID: ${{ inputs.operation_id }}
+  OPERATOR_EVIDENCE_ID: ${{ inputs.evidence_id }}
+  RELEASE_REF_PROTECTED: ${{ github.ref_protected }}
+  PYTHONDONTWRITEBYTECODE: "1"
+  AWS_EC2_METADATA_DISABLED: "true"
+
+jobs:
+  resolve:
+    name: Resolve protected operator target
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      selected: ${{ steps.select.outputs.selected }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Select protected target
+        id: select
+        run: python3 platform/scripts/deployment/release_operator.py select
+
+  inspect:
+    name: Inspect operator decision
+    needs: resolve
+    # Removing this requires owner approval and live qualification prerequisites.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).coordinator.environment }}
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      id-token: write
+    outputs:
+      candidate: ${{ steps.inspect.outputs.candidate }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/release_operator.py select
+      - name: Obtain read-only coordinator session
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.coordination.coordinator_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: operator-inspect-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+          inline-session-policy: ${{ steps.select.outputs.read_policy }}
+      - name: Inspect operator decision
+        id: inspect
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/release_operator.py inspect
+      - name: Clear AWS credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+
+  mutate:
+    name: Approve and execute operator decision
+    needs: [resolve, inspect]
+    # Removing this requires owner approval and live qualification prerequisites.
+    if: ${{ false && inputs.command != 'status' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).operator.environment }}
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      id-token: write
+    env:
+      OPERATOR_CANDIDATE: ${{ needs.inspect.outputs.candidate }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/release_operator.py select
+      - name: Obtain scoped operator session
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).operator.role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: operator-mutate-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Approve and execute operator decision
+        id: mutate
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/release_operator.py mutate
+      - name: Clear AWS credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"

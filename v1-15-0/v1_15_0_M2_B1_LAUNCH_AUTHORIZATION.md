@@ -2188,11 +2188,9 @@ the approval job; the implementation does not assume reviews carry across jobs.
 
 #### Coordinated normal foundation Apply
 
-**Owner-approved checkpoint; tested implementation reference (2026-12-04):**
+**Implemented through PR #1029; owner reports required checks passed and merge:**
 normal foundation Apply, scoped artifact transport and guards against unsupported
-mutation paths for registered environments. Production source is supplied for owner
-implementation; this branch contains tests, their CI entry and documentation.
-Owner-applied validation/review remain pending. This checkpoint preserves the
+mutation paths for registered environments. This checkpoint preserves the
 existing two-record schema, table/bucket/CMKs and Terraform state ownership.
 
 Account bootstrap optionally creates foundation upload/download roles using the
@@ -2233,8 +2231,7 @@ foundation integration/guard cases), and 55 native Terraform plan-only tests
 (16 module, 13 per account root). Tests cover exact plan/package/approval binding,
 identity/input substitution, disabled job delivery, loss of claim acknowledgement,
 publication changes, acceptance failure, cancellation, scope mismatch and default
-compatibility. These describe the complete temporary reference; owner-applied
-production changes and live AWS enforcement are not yet qualified.
+compatibility. These are offline checkpoint results; live AWS enforcement is not yet qualified.
 
 All new AWS jobs remain explicitly disabled and inventories remain empty. Workflow
 guards do not revoke issued credentials or fence administrators/local scripts/older
@@ -2242,6 +2239,72 @@ workflow versions. Independent writer controls, authorized initialization/recove
 evidence retention and live qualification remain prerequisites. Deployment ownership
 does not stop broker admissions or running tasks. Coordinated retirement/cleanup,
 gate lifecycle operations and the remaining M2 work retain their planned scope.
+
+#### Protected operator initialization and recovery
+
+**Approved contract; offline-tested implementation reference (2026-12-04):**
+optional bootstrap-owned operator IAM, protected decision/evidence binding and a
+disabled operator workflow. Tests and documentation are provided for the owner to
+implement the production files; owner-applied validation/review remain pending.
+PR #1029's coordinated normal foundation Apply is merged. No new table, bucket,
+CMK, record type or state ownership is introduced by this checkpoint.
+
+The optional operator uses an exact dedicated GitHub repository/Environment and
+its scoped grant as a permissions boundary. It can conditionally update exact-table
+coordination records, read the current publication and retain evidence only under
+`operator-evidence/` in the existing versioned artifact store. Key/table/bucket
+policies admit it without granting administration or deployment/state authority.
+The account roots exclude foundation execution subjects even when foundation
+transport is disabled. Defaults remain absent and existing addresses are preserved.
+Coordinator/operator reads include exact-table Scan for bounded first-use history
+inspection; normal Plan inspection retains its existing narrower session policy.
+
+The workflow resolves existing foundation/application registrations, inspects with
+a read-only coordinator session, then obtains the operator identity after native
+Environment approval. Protected configuration defaults
+`require_independent_operator_approval` to true; explicit false permits recorded
+self-approval by an authorized GitHub user ID. Required human review, protected refs,
+disabled administrator bypass and all mutation/evidence checks remain. The mode and
+reviewer are retained. Single-operator mode makes no independent-review claim.
+GitHub settings are managed separately from AWS Terraform; mismatches reject.
+
+Approval binds the protected configuration/evidence revision, authenticated actor,
+command, exact coordination-table account/Region and incarnation, operation/claim,
+record snapshot and decision digest. The controller compares that reviewed snapshot
+inside execution before its existing complete-record conditional transaction. Stale
+approval and claim/cancellation races reject; retries require a fresh dispatch.
+All operator results carry no execution grant.
+
+Initialization requires first-use provenance, absence of environment/history,
+a non-restored table and a bounded consistent Scan with no filter. Existing items
+or an incomplete scan reject. Empty records cannot prove never-used history;
+retained provenance and authorized assessment remain required. Cancellation closes
+only an active unclaimed reservation. Recovery requires a protected attestation
+covering stale/current/new executor authority, an ongoing independent fence and
+reconciled infrastructure/state/downstream AWS effects. Evidence validity is checked
+again before mutation; expiry never unlocks or removes a fence. Foundation recovery
+stays BLOCKED. Application PRESERVE additionally verifies existing epoch/publication
+and rereads current SSM. Operation records remain retained.
+
+Attestations are selected from the protected platform repository, bound to its
+exact revision and authenticated requesting operator, then independently reviewed
+unless single-operator mode is explicitly configured. Supporting reference digests
+bind content, not truth; service-specific fencing/quiescence remains administrator
+assessment and live qualification. Decisions are versioned/encrypted before any
+record mutation. Results are retained separately. A lost transaction acknowledgement
+stays UNCERTAIN with no retry; a failed receipt upload cannot undo a committed
+transition and fails the job while retaining the known result/decision reference.
+
+**Reference validation:** 173 offline Python tests (142 existing plus 31 operator
+cases) and 74 native Terraform plan-only tests (26 module; 16 per account root).
+Coverage targets authority isolation/default compatibility, independent/self-review,
+identity/evidence substitution, initialization/history, stale approval, transaction
+races, publication changes, uncertain acknowledgement and retention failures.
+All AWS jobs stay disabled and the operator inventory remains empty. Independent
+writer fencing, effective service behavior, retention and live recovery qualification
+remain activation prerequisites. This does not implement regional failover,
+coordinated retirement/cleanup, broker gate operations or automatic lost-history
+restoration; the remaining M2 scope is unchanged.
 
 #### Focused acceptance cases
 

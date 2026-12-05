@@ -9,6 +9,7 @@ The module creates an encrypted DynamoDB coordination table, a private versioned
 | Identity | Access |
 | --- | --- |
 | Coordinator | Exact coordination table, current foundation SSM parameter, and saved-plan object versions; no infrastructure deployment or state access. |
+| Optional operator | Reviewed initialization, cancellation and recovery transitions; exact-table reads/writes and a separate evidence prefix in the existing artifact bucket. No deployment, IAM administration or state access. |
 | Application upload | Write bundles under that application's `plans/<application>/` prefix. |
 | Application download | Read explicit object versions under the same application prefix. |
 | Optional foundation upload/download | Write bundles or read explicit versions under `foundation-plans/`, using separate foundation Plan/Apply subjects. |
@@ -20,9 +21,13 @@ Each generated role uses its scoped managed policy as both its permission grant 
 
 Required inputs are `name_prefix`, `environment`, the existing `oidc_provider_arn`, exact coordinator `github` repository/Environment, `administrator_role_arns`, the unqualified `foundation_contract_parameter_name`, and a dedicated `artifact_bucket_name`. Optional `applications` maps application IDs to exact repository/Plan/Apply Environment subjects. Optional `foundation` supplies the corresponding foundation trust; null creates no foundation transport roles.
 
-Use distinct coordinator, foundation Plan/Apply, and application Plan/Apply subjects. Keep bootstrap/recovery administrators separate from all Terraform execution identities. The account roots derive application transport configuration from `application_deployments` and default `release_coordination` to `null`, creating no resources. Set `release_coordination.foundation_artifacts_enabled` only when configuring the protected foundation transport; it defaults to false and requires an explicit foundation Apply Environment.
+Use distinct coordinator, operator, foundation Plan/Apply, and application Plan/Apply subjects. Keep bootstrap/recovery administrators separate from all Terraform execution identities. The account roots derive application transport configuration from `application_deployments` and default `release_coordination` to `null`, creating no resources. Set `release_coordination.foundation_artifacts_enabled` only when configuring the protected foundation transport; it defaults to false and requires an explicit foundation Apply Environment.
 
 `coordination` exports the table/key/role and publication references. `artifacts` exports the bucket/key and each application's key prefix and transport roles, plus optional `foundation` transport references. These outputs are infrastructure references, not release approval.
+
+Set `operator_github` to an exact protected repository/Environment to create the optional operator role; the account roots expose it through `release_coordination.operator_github`. Both default to absent. The `operator` output (root: `release_operator`) provides its role and `operator-evidence/` prefix. Existing storage, state ownership and transport identities are reused.
+
+The protected [operator workflow](../../.github/release-operator/README.md) supports independent review by default and an explicit single-operator option. GitHub approval settings are managed separately from this AWS module. Coordinator/operator table reads include `Scan` for the bounded first-use history check. IAM limits authority; protected code and approval enforce the permitted record transitions.
 
 ## Controller integration
 
@@ -30,4 +35,4 @@ The protected controller must own eligibility and reservation records. Terraform
 
 Saved plans can contain sensitive values. Use the upload role for a single-part `PutObject` with explicit `aws:kms` encryption, the returned artifact key ARN, and Bucket Keys enabled. Record the returned object `VersionId` and a content digest; download that exact version. The role does not include multipart cleanup/list permissions. Protect approval and the manifest independently from the uploader. This bucket has no automatic expiration; protected retention must preserve unresolved releases and their keys.
 
-This module supplies infrastructure only. The [offline coordinator](../../scripts/deployment/README.md#offline-release-coordinator) implements conditional eligibility/operation transitions and a synthetic command-line harness. Protected approval verification, workflow integration and live qualification remain required; Terraform initializes no records and application/broker delivery stays disabled. Resource policies do not protect against an administrator who can rewrite the governing IAM policies or trusted workflow; close those authority paths before live use.
+This module supplies infrastructure only. The [offline coordinator](../../scripts/deployment/README.md#offline-release-coordinator) implements conditional eligibility/operation transitions and a synthetic command-line harness. The release/operator workflows remain disabled pending qualification; Terraform initializes no records and application/broker delivery stays disabled. Resource policies do not protect against an administrator who can rewrite the governing IAM policies or trusted workflow; close those authority paths before live use.

@@ -142,6 +142,41 @@ data "aws_iam_policy_document" "artifact_bucket" {
     }
   }
 
+  dynamic "statement" {
+    for_each = local.operator_role_arns
+    content {
+      sid           = "RestrictOperatorEvidencePrefix"
+      effect        = "Deny"
+      actions       = ["s3:PutObject", "s3:GetObjectVersion"]
+      not_resources = ["${local.artifact_bucket_arn}/${local.operator_evidence_prefix}*"]
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = [statement.value]
+      }
+    }
+  }
+
+  statement {
+    sid       = "ProtectOperatorEvidence"
+    effect    = "Deny"
+    actions   = ["s3:PutObject", "s3:GetObjectVersion"]
+    resources = ["${local.artifact_bucket_arn}/${local.operator_evidence_prefix}*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "ArnNotEqualsIfExists"
+      variable = "aws:PrincipalArn"
+      values   = concat(local.administrators, local.operator_role_arns)
+    }
+  }
+
   statement {
     sid       = "RequireKmsEncryption"
     effect    = "Deny"
