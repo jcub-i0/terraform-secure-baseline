@@ -15,4 +15,5 @@ module "application_jobs" {
   admission_generation         = var.admission_generation
   on_demand_producer_role_arns = var.on_demand_producer_role_arns
   retained_completion_job_keys = var.retained_completion_job_keys
+  broker_lambda_package        = var.broker_lambda_package
 }
