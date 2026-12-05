@@ -32,3 +32,12 @@ output "artifacts" {
     }
   }
 }
+
+output "operator" {
+  description = "Optional protected operator identity and retained evidence prefix; GitHub approval configuration is managed separately."
+  value = var.operator_github == null ? null : {
+    role_arn            = aws_iam_role.operator[0].arn
+    github              = var.operator_github
+    evidence_key_prefix = local.operator_evidence_prefix
+  }
+}
