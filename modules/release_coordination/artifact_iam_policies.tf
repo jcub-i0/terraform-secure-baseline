@@ -28,7 +28,7 @@ data "aws_iam_policy_document" "artifact_transport" {
   for_each = local.artifact_roles
 
   statement {
-    sid       = "TransferApplicationPlanBundles"
+    sid       = "TransferSavedPlanBundles"
     effect    = "Allow"
     actions   = each.value.mode == "upload" ? ["s3:PutObject"] : ["s3:GetObjectVersion"]
     resources = [each.value.prefix_arn]

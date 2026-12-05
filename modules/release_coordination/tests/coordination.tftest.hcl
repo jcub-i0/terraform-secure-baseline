@@ -182,3 +182,79 @@ run "reject_shared_application_subjects" {
   }
   expect_failures = [var.applications]
 }
+
+run "foundation_transport_preserves_application_addresses_and_scopes" {
+  command = plan
+  override_resource {
+    target          = aws_iam_policy.artifact_transport["foundation/upload"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:policy/release-artifacts/unit-dev-foundation-release-upload" }
+  }
+  variables {
+    foundation = { repository = "example/platform", plan_environment = "dev-plan", apply_environment = "dev" }
+    applications = {
+      foundation = { repository = "example/platform", plan_environment = "foundation-app-plan", apply_environment = "foundation-app-apply" }
+    }
+  }
+  assert {
+    condition = (
+      toset(keys(aws_iam_role.artifact_transport)) == toset(["foundation-upload", "foundation-download", "foundation/upload", "foundation/download"]) &&
+      local.artifact_roles["foundation/upload"].name != local.artifact_roles["foundation-upload"].name &&
+      output.artifacts.foundation.key_prefix == "foundation-plans/" &&
+      output.artifacts.applications.foundation.key_prefix == "plans/foundation/" &&
+      jsondecode(data.aws_iam_policy_document.artifact_trust["foundation/upload"].json).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example/platform:environment:dev-plan" &&
+      jsondecode(data.aws_iam_policy_document.artifact_trust["foundation/download"].json).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example/platform:environment:dev" &&
+      aws_iam_role.artifact_transport["foundation/upload"].permissions_boundary == aws_iam_role_policy_attachment.artifact_transport["foundation/upload"].policy_arn
+    )
+    error_message = "Foundation transport must preserve application addresses, independent subjects and the transport boundary."
+  }
+  assert {
+    condition = (
+      alltrue([for mode in ["upload", "download"] : (
+        one(data.aws_iam_policy_document.artifact_transport["foundation/${mode}"].statement[0].resources) == "arn:aws:s3:::unit-dev-release-plans/foundation-plans/*" &&
+        one(data.aws_iam_policy_document.artifact_transport["foundation/${mode}"].statement[0].actions) == (mode == "upload" ? "s3:PutObject" : "s3:GetObjectVersion") &&
+        length(data.aws_iam_policy_document.artifact_transport["foundation/${mode}"].statement) == 2
+      )]) &&
+      length([for s in data.aws_iam_policy_document.artifact_bucket.statement : s if try(one(s.not_resources), "") == "arn:aws:s3:::unit-dev-release-plans/foundation-plans/*"]) == 2 &&
+      one([for s in data.aws_iam_policy_document.coordinator_permissions.statement : toset(s.resources) if contains(s.actions, "s3:GetObjectVersion")]) == toset([
+        "arn:aws:s3:::unit-dev-release-plans/plans/*", "arn:aws:s3:::unit-dev-release-plans/foundation-plans/*"
+      ])
+    )
+    error_message = "Foundation and application artifacts must remain isolated; the coordinator only reads exact versions."
+  }
+}
+
+run "foundation_transport_is_absent_by_default" {
+  command = plan
+  assert {
+    condition     = output.artifacts.foundation == null && !contains(keys(local.artifact_roles), "foundation/upload")
+    error_message = "Existing users must not gain foundation transport roles or permissions by default."
+  }
+}
+
+run "reject_foundation_coordinator_subject_reuse" {
+  command = plan
+  variables { foundation = { repository = "example/platform", plan_environment = "dev:coordinator", apply_environment = "dev" } }
+  expect_failures = [var.foundation]
+}
+
+run "reject_foundation_application_subject_reuse" {
+  command = plan
+  variables { foundation = { repository = "example/platform", plan_environment = "reports-dev-plan", apply_environment = "dev" } }
+  expect_failures = [var.foundation]
+}
+
+run "reject_foundation_shared_plan_apply_subject" {
+  command = plan
+  variables { foundation = { repository = "example/platform", plan_environment = "dev", apply_environment = "dev" } }
+  expect_failures = [var.foundation]
+}
+
+run "reject_foundation_transport_administration" {
+  command = plan
+  variables {
+    foundation              = { repository = "example/platform", plan_environment = "dev-plan", apply_environment = "dev" }
+    administrator_role_arns = ["arn:aws:iam::123456789012:role/release-artifacts/unit-dev-foundation-release-upload"]
+  }
+  expect_failures = [var.administrator_role_arns]
+}

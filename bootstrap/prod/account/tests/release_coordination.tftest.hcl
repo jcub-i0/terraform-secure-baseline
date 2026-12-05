@@ -66,3 +66,32 @@ run "reject_state_bucket_reuse" {
   }
   expect_failures = [var.release_coordination]
 }
+
+run "foundation_artifact_opt_in" {
+  command = plan
+  variables {
+    environment_apply_github = "prod"
+    release_coordination = {
+      github                       = { repository = "example/platform", environment = "prod-coordinator" }
+      administrator_role_arns      = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+      foundation_artifacts_enabled = true
+    }
+  }
+  assert {
+    condition     = output.release_plan_artifacts.foundation.key_prefix == "foundation-plans/"
+    error_message = "Account bootstrap must opt into the existing foundation Plan/Apply subjects and separate artifact prefix."
+  }
+}
+
+run "foundation_artifacts_require_protected_apply_environment" {
+  command = plan
+  variables {
+    environment_apply_github = null
+    release_coordination = {
+      github                       = { repository = "example/platform", environment = "prod-coordinator" }
+      administrator_role_arns      = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+      foundation_artifacts_enabled = true
+    }
+  }
+  expect_failures = [var.release_coordination]
+}

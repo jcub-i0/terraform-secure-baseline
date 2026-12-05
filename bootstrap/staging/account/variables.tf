@@ -163,10 +163,18 @@ variable "release_coordination" {
       repository  = string
       environment = string
     })
-    administrator_role_arns = set(string)
-    artifact_bucket_name    = optional(string)
+    administrator_role_arns      = set(string)
+    artifact_bucket_name         = optional(string)
+    foundation_artifacts_enabled = optional(bool, false)
   })
   default = null
+
+  validation {
+    condition = var.release_coordination == null ? true : (
+      !var.release_coordination.foundation_artifacts_enabled || var.environment_apply_github != null
+    )
+    error_message = "Foundation artifact transport requires the protected foundation Apply Environment."
+  }
 
   validation {
     condition     = var.release_coordination == null ? true : var.enable_github_oidc

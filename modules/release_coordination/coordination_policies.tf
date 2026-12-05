@@ -144,10 +144,13 @@ data "aws_iam_policy_document" "coordinator_permissions" {
   }
 
   statement {
-    sid       = "ReadPlanBundleVersions"
-    effect    = "Allow"
-    actions   = ["s3:GetObjectVersion"]
-    resources = ["${local.artifact_bucket_arn}/plans/*"]
+    sid     = "ReadPlanBundleVersions"
+    effect  = "Allow"
+    actions = ["s3:GetObjectVersion"]
+    resources = concat(
+      ["${local.artifact_bucket_arn}/plans/*"],
+      var.foundation == null ? [] : ["${local.artifact_bucket_arn}/foundation-plans/*"]
+    )
   }
 
   statement {

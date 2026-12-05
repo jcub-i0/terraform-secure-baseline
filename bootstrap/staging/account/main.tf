@@ -54,9 +54,14 @@ module "release_coordination" {
   source = "../../../modules/release_coordination"
   count  = var.release_coordination == null || !var.enable_github_oidc ? 0 : 1
 
-  name_prefix                        = local.name_prefix
-  environment                        = var.environment
-  oidc_provider_arn                  = try(module.platform_github_iam[0].oidc_provider_arn, null)
+  name_prefix       = local.name_prefix
+  environment       = var.environment
+  oidc_provider_arn = try(module.platform_github_iam[0].oidc_provider_arn, null)
+  foundation = var.release_coordination.foundation_artifacts_enabled && var.environment_apply_github != null ? {
+    repository        = "${var.owner_github}/${var.repo_github}"
+    plan_environment  = "${var.environment}-plan"
+    apply_environment = var.environment_apply_github
+  } : null
   github                             = var.release_coordination.github
   administrator_role_arns            = var.release_coordination.administrator_role_arns
   foundation_contract_parameter_name = "/${var.cloud_name}/${var.environment}/contracts/foundation/v1"

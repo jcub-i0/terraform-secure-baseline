@@ -14,7 +14,7 @@ locals {
   administrators       = sort(tolist(var.administrator_role_arns))
   record_principals    = sort(concat(local.administrators, [local.coordinator_role_arn]))
   artifact_bucket_arn  = "arn:${data.aws_partition.current.partition}:s3:::${var.artifact_bucket_name}"
-  artifact_roles = merge({}, [
+  application_artifact_roles = merge({}, [
     for application, github in var.applications : {
       for mode in ["upload", "download"] : "${application}-${mode}" => {
         application = application
@@ -26,6 +26,18 @@ locals {
       }
     }
   ]...)
+  # Slash keys cannot collide with application IDs; existing application addresses stay unchanged.
+  foundation_artifact_roles = var.foundation == null ? {} : {
+    for mode in ["upload", "download"] : "foundation/${mode}" => {
+      application = null
+      mode        = mode
+      name        = "${var.name_prefix}-foundation-release-${mode}"
+      arn         = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${var.name_prefix}-foundation-release-${mode}"
+      prefix_arn  = "${local.artifact_bucket_arn}/foundation-plans/*"
+      subject     = "repo:${var.foundation.repository}:environment:${replace(mode == "upload" ? var.foundation.plan_environment : var.foundation.apply_environment, ":", "%3A")}"
+    }
+  }
+  artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles)
   artifact_writers    = sort([for role in values(local.artifact_roles) : role.arn if role.mode == "upload"])
   artifact_readers    = sort(concat([local.coordinator_role_arn], [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
   artifact_principals = sort(concat(local.administrators, local.artifact_writers, local.artifact_readers))
