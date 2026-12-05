@@ -436,7 +436,6 @@ rejected in both modes. Decisions/results are retained under `operator-evidence/
 in the existing versioned encrypted artifact bucket. Read the [operator configuration
 and recovery contract](../../.github/release-operator/README.md) before activation.
 
-
 ## Production Retirement Helpers
 
 Use the [runbook](../../docs/production-retirement.md) for the complete order and approvals. These helpers must not be treated as interchangeable:
