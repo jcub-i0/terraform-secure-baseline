@@ -28,4 +28,4 @@ All inputs are required. The module creates the table only; the caller supplies 
 
 The table uses on-demand capacity, a string partition key named `pk`, customer-managed KMS encryption, point-in-time recovery, and deletion protection. No TTL or Terraform-managed table items are configured.
 
-Creating an empty gate table does not authorize jobs. The broker receives read/condition-check permissions through its `admission_gate` input; a separate protected controller must initialize and manage eligibility. Controller implementation, protected deployment controls, and live AWS qualification remain pending. Broker execution remains disabled.
+Creating an empty gate table does not authorize jobs. The broker receives read/condition-check permissions through its `admission_gate` input; a separate protected controller must initialize and manage eligibility. The protected [job-admission controller](../../.github/job-admission/README.md) provides first-use initialization and conditional lifecycle transitions. Its AWS jobs and broker runtime delivery remain disabled pending qualification. Terraform never initializes or repairs these records.
