@@ -110,3 +110,33 @@ variable "applications" {
     error_message = "Each application transport identity needs its own exact Plan/Apply subject; subjects cannot be shared across applications."
   }
 }
+
+variable "foundation" {
+  description = "Optional normal foundation Plan/Apply transport trust. Null preserves application-only artifact identities."
+  type = object({
+    repository        = string
+    plan_environment  = string
+    apply_environment = string
+  })
+  default = null
+
+  validation {
+    condition = var.foundation == null ? true : (
+      can(regex("^[^/:*?\\s]+/[^/:*?\\s]+$", var.foundation.repository)) &&
+      alltrue([for environment in [var.foundation.plan_environment, var.foundation.apply_environment] :
+        length(trimspace(environment)) > 0 && length(regexall("[*?]", environment)) == 0
+      ]) &&
+      length(distinct(concat(
+        [lower("repo:${var.github.repository}:environment:${replace(var.github.environment, ":", "%3A")}")],
+        flatten([for github in values(var.applications) : [
+          for environment in [github.plan_environment, github.apply_environment] :
+          lower("repo:${github.repository}:environment:${replace(environment, ":", "%3A")}")
+        ]]),
+        [for environment in [var.foundation.plan_environment, var.foundation.apply_environment] :
+          lower("repo:${var.foundation.repository}:environment:${replace(environment, ":", "%3A")}")
+        ]
+      ))) == 3 + 2 * length(var.applications)
+    )
+    error_message = "Foundation trust must be exact and distinct from coordinator and application Plan/Apply subjects."
+  }
+}
