@@ -1,0 +1,190 @@
+{
+  "schema_version": 1,
+  "source_release": {
+    "binding": {
+      "schema_version": 1,
+      "scope": {
+        "table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/unit-dev-release-coordination",
+        "account_id": "123456789012",
+        "region": "us-east-1",
+        "environment": "dev"
+      },
+      "kind": "application",
+      "mode": "apply",
+      "target_id": "reports-dev",
+      "backend": {
+        "bucket": "unit-reports-state",
+        "key": "application.tfstate",
+        "region": "us-east-1",
+        "workspace": "default"
+      },
+      "executor": {
+        "repository": "example/platform",
+        "workflow_ref": "example/platform/.github/workflows/application-release.yml@refs/heads/main",
+        "workflow_sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "run_id": "100",
+        "run_attempt": 1,
+        "job": "apply"
+      },
+      "source_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "approval": {
+        "uri": "protected://synthetic/evidence",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "artifact": {
+        "bucket": "unit-plans",
+        "key": "plans/reports/100/bundle",
+        "version_id": "version-1",
+        "bundle_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "plan_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "foundation": {
+        "eligibility_epoch": 4,
+        "publication": {
+          "name": "/unit/dev/contracts/foundation/v1",
+          "arn": "arn:aws:ssm:us-east-1:123456789012:parameter/unit/dev/contracts/foundation/v1",
+          "version": 7,
+          "foundation_revision": "ffffffffffffffffffffffffffffffffffffffff",
+          "raw_value_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "terraform_value_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      }
+    },
+    "state": "COMPLETED",
+    "outcome": "SUCCEEDED",
+    "operation_id": "4d1d9de8dd5cad2bef0fcde0c87093e17d0cfcac846dc5bd332ab6e9c1d62b72",
+    "binding_sha256": "fecf39a93542609ec99d2f0cddbdfdcc4d3026f5e997c302fb179af330cf14c6"
+  },
+  "inventory": {
+    "jobs": {
+      "archive": {
+        "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/archive:17",
+        "launcher_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-launcher",
+        "execution_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-execution",
+        "task_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-task"
+      },
+      "report": {
+        "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/report:17",
+        "launcher_role_arn": "arn:aws:iam::123456789012:role/jobs/report-launcher",
+        "execution_role_arn": "arn:aws:iam::123456789012:role/jobs/report-execution",
+        "task_role_arn": "arn:aws:iam::123456789012:role/jobs/report-task"
+      }
+    },
+    "producer_roles": {
+      "arn:aws:iam::123456789012:role/producer-0": "AROAEXAMPLEORIGINAL001",
+      "arn:aws:iam::123456789012:role/producer-1": "AROAEXAMPLEREPORT0001"
+    }
+  },
+  "runtime": {
+    "schema_version": 1,
+    "application_id": "reports",
+    "environment": "dev",
+    "function_arn": "arn:aws:lambda:us-east-1:123456789012:function:unit-dev-reports-job-broker",
+    "ledger_table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/unit-dev-reports-job-execution-ledger",
+    "request_queue_arn": "arn:aws:sqs:us-east-1:123456789012:unit-dev-reports-job-broker-requests",
+    "completion_queue_arn": "arn:aws:sqs:us-east-1:123456789012:unit-dev-reports-job-broker-completion",
+    "requests": {
+      "gate_table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/unit-dev-reports-job-admission-gate",
+      "catalog_approvals": {
+        "approved_cluster_arn": "arn:aws:ecs:us-east-1:123456789012:cluster/shared",
+        "approved_private_subnet_ids": [
+          "subnet-00000000000000001",
+          "subnet-00000000000000002"
+        ],
+        "approved_security_groups_by_job": {
+          "archive": [
+            "sg-00000000000000001"
+          ],
+          "report": [
+            "sg-00000000000000002"
+          ]
+        }
+      }
+    }
+  },
+  "catalog": {
+    "schema_version": 1,
+    "application_id": "reports",
+    "environment": "dev",
+    "admission_generation": "generation-001",
+    "cluster_arn": "arn:aws:ecs:us-east-1:123456789012:cluster/shared",
+    "jobs": {
+      "archive": {
+        "binding": {
+          "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/archive:17",
+          "launcher_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-launcher",
+          "execution_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-execution",
+          "task_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-task"
+        },
+        "network": {
+          "subnet_ids": [
+            "subnet-00000000000000001"
+          ],
+          "security_group_ids": [
+            "sg-00000000000000001"
+          ],
+          "assign_public_ip": "DISABLED"
+        },
+        "fargate": {
+          "launch_type": "FARGATE",
+          "platform_version": "1.4.0",
+          "count": 1
+        },
+        "execution_policy": {
+          "max_active_executions": 1,
+          "run_task_total_max_attempts": 1
+        }
+      },
+      "report": {
+        "binding": {
+          "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/report:17",
+          "launcher_role_arn": "arn:aws:iam::123456789012:role/jobs/report-launcher",
+          "execution_role_arn": "arn:aws:iam::123456789012:role/jobs/report-execution",
+          "task_role_arn": "arn:aws:iam::123456789012:role/jobs/report-task"
+        },
+        "network": {
+          "subnet_ids": [
+            "subnet-00000000000000002"
+          ],
+          "security_group_ids": [
+            "sg-00000000000000002"
+          ],
+          "assign_public_ip": "DISABLED"
+        },
+        "fargate": {
+          "launch_type": "FARGATE",
+          "platform_version": "1.4.0",
+          "count": 1
+        },
+        "execution_policy": {
+          "max_active_executions": 1,
+          "run_task_total_max_attempts": 1
+        }
+      }
+    },
+    "producers": [
+      {
+        "logical_producer_id": "nightly-producer",
+        "role_ids": [
+          "AROAEXAMPLEORIGINAL001"
+        ],
+        "allowed_jobs": [
+          "archive"
+        ]
+      },
+      {
+        "logical_producer_id": "report-producer",
+        "role_ids": [
+          "AROAEXAMPLEREPORT0001"
+        ],
+        "allowed_jobs": [
+          "report"
+        ]
+      }
+    ]
+  },
+  "approval": {
+    "uri": "protected://synthetic/evidence",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}

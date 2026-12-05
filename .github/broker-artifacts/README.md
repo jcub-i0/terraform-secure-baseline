@@ -1,0 +1,107 @@
+# Protected broker artifacts
+
+Build and publish a broker candidate from reviewed platform source and a protected
+release attestation. Publication grants no deployment approval. The AWS publication
+job is disabled and `targets.json` is empty pending qualification.
+
+## Ownership and registration
+
+Account bootstrap owns the existing `release_coordination` artifact bucket/key and
+optional per-application publisher. Register `release_coordination.broker_artifact_publishers`
+as a map of application IDs to exact GitHub `repository`/`environment` objects.
+The publisher Environment must differ from deployment, coordinator, operator, and
+other publisher subjects. Protect its source refs and review access in GitHub.
+The module does not manage GitHub settings.
+
+A protected publisher target refers to an existing application-release target:
+
+```json
+{
+  "schema_version": 1,
+  "targets": {
+    "reports-dev": {
+      "application_target": "reports-dev",
+      "publisher_environment": "reports-dev-broker-publish",
+      "publisher_role_arn": "arn:aws:iam::123456789012:role/release-artifacts/unit-dev-reports-broker-publisher"
+    }
+  }
+}
+```
+
+This is synthetic configuration, not an active registration. The application target
+supplies the account, Region, source policy and existing release-artifact storage.
+The publisher may write/read versions only under `broker-artifacts/<application>/`.
+It cannot access Terraform state, change IAM, deploy/invoke functions, submit work,
+or modify gates. Bootstrap administrators retain storage and promotion authority.
+
+## Reviewed release input
+
+Prepare `.github/broker-artifacts/releases/<release_id>.json` in protected source.
+The [synthetic example](release.example.json) documents the complete shape:
+
+- `source_release`: the completed, successful application coordinator operation,
+  including its immutable binding, source revision, foundation publication/epoch,
+  and originating workflow execution.
+- `inventory`: exact task/role bindings by job and producer role ARN-to-unique-ID
+  mappings. Extract only these non-secret references through authorized review;
+  never give the builder state credentials or copy raw Terraform state.
+- `runtime`: schema-v1 broker scope, queue/ledger/gate references and independently
+  reviewed cluster/subnet/per-job security-group approvals.
+- `catalog`: the existing schema-v1 jobs, producer permissions and admission
+  generation. Initial execution limits remain one.
+- `approval`: a retained protected review reference (`uri`, SHA-256).
+
+This file is a protected administrator attestation. The adapter verifies the
+referenced GitHub run, successful Apply/outcome jobs, scope and inventory/catalog
+consistency; it does not independently fetch the DynamoDB operation or prove the
+inventory came from a particular job. Review must establish those associations,
+resource identity, network approvals and producer ownership. A matching digest is
+not proof of live AWS configuration. References are not fetched automatically.
+Do not include PII, credentials, secret values, plan contents or raw state.
+
+The builder installs only hash-locked binary SDK wheels, packages approved Python
+source and exact generated `runtime.json`/`catalog.json` bytes, and emits a
+candidate manifest. It has no AWS/OIDC authority. A separate job verifies the
+exact build-artifact handoff before using publisher credentials.
+
+## Publication and protected promotion
+
+The publisher uploads and reads back exact encrypted versions at:
+
+```text
+broker-artifacts/<application>/<workflow-run-id>/1/broker.zip
+broker-artifacts/<application>/<workflow-run-id>/1/manifest.json
+```
+
+The manifest binds package/configuration/dependency digests, source/release evidence,
+protected selection and build execution. It includes the ZIP version. The returned
+receipt identifies the manifest's own version/digest without self-reference.
+
+Before a fresh application release, authorized platform review must:
+
+1. Verify the receipt, exact manifest version/digest and package contents under
+   bootstrap/recovery authority. Publication alone is not approval.
+2. Promote the exact ZIP object ARN, version and artifact CMK in account bootstrap's
+   `application_deployments[application].broker_lambda.artifact`; supply the approved
+   foundation Lambda environment key separately. Bootstrap updates the existing
+   identity/boundary grants and the bucket/key reader restrictions.
+3. Put `{ "manifest": <published manifest>, "receipt": <publication receipt> }`
+   in the protected application target's optional `broker_artifact` field.
+4. Use a fresh reviewed application Plan/Apply. The application source revision,
+   foundation publication/epoch and admission generation must still match. The
+   runner checks package bytes and deployed/planned job/producer identities;
+   unknown or changed identities require a new candidate. Scheduler role IDs are
+   checked against Terraform outputs; externally owned on-demand role IDs still
+   require current protected review/qualification.
+
+Application inputs cannot select their own package. An approved package may create
+the Lambda and its mappings, but concurrency remains zero, mappings and schedules
+remain disabled, and the completion rule remains disabled. Activation and admission
+initialization are separate authorized work. No workflow automatically promotes
+IAM or updates protected configuration.
+
+Each fresh package version requires the protected bootstrap promotion. Retain prior
+versions and keys while releases or recovery need them. Versioning does not provide
+immutability against storage administrators. An interrupted upload may leave a ZIP
+or manifest version; no receipt means no promotion. Inspect it before a fresh
+dispatch; the publisher performs no cleanup or automatic retry.
