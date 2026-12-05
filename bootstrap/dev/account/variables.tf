@@ -166,12 +166,24 @@ variable "release_coordination" {
     administrator_role_arns      = set(string)
     artifact_bucket_name         = optional(string)
     foundation_artifacts_enabled = optional(bool, false)
+    broker_artifact_publishers   = optional(map(object({ repository = string, environment = string })), {})
     operator_github = optional(object({
       repository  = string
       environment = string
     }))
   })
   default = null
+
+  validation {
+    condition = var.release_coordination == null ? true : alltrue([
+      for application, github in var.release_coordination.broker_artifact_publishers : (
+        contains(keys(var.application_deployments), application) &&
+        (lower(github.repository) != lower("${coalesce(var.owner_github, "unset")}/${coalesce(var.repo_github, "unset")}") ||
+        !contains(compact([lower("${var.environment}-plan"), var.environment_apply_github == null ? null : lower(replace(var.environment_apply_github, ":", "%3A"))]), lower(replace(github.environment, ":", "%3A"))))
+      )
+    ])
+    error_message = "Broker publishers require registered applications and trust separate from foundation execution."
+  }
 
   validation {
     condition = var.release_coordination == null ? true : (

@@ -43,3 +43,8 @@ output "release_operator" {
   description = "Optional protected release operator identity and evidence prefix."
   value       = length(module.release_coordination) == 0 ? null : module.release_coordination[0].operator
 }
+
+output "broker_artifact_publishers" {
+  description = "Optional protected broker publication/promotion references."
+  value       = length(module.release_coordination) == 0 ? {} : module.release_coordination[0].broker_artifacts
+}
