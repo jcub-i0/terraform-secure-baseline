@@ -55,3 +55,19 @@ output "broker_artifacts" {
     }
   }
 }
+
+output "job_admission_controllers" {
+  description = "Protected controller and read-only inspection references. These outputs initialize no records and authorize no runtime activation."
+  value = {
+    for application, controller in local.job_controllers : application => {
+      role_arn            = aws_iam_role.job_admission[application].arn
+      github              = var.job_admission_controllers[application].github
+      inspection_role_arn = local.coordinator_role_arn
+      gate_table_arn      = controller.gate_arn
+      ledger_table_arn    = controller.ledger_arn
+      gate_pk             = controller.gate_pk
+      accounting_pk       = controller.accounting_pk
+      evidence_key_prefix = "job-admission-evidence/${application}/"
+    }
+  }
+}
