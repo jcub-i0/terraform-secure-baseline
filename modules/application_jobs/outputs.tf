@@ -32,8 +32,9 @@ output "jobs" {
 }
 
 output "broker" {
-  description = "Application-owned broker infrastructure. No broker Lambda or event-source mappings are created in this checkpoint."
+  description = "Application-owned broker infrastructure. An optional approved package creates only disabled runtime infrastructure."
   value = {
+    lambda_function     = module.ecs_job_broker.broker_lambda
     execution_role      = module.ecs_job_broker.broker_execution_role
     request_queue       = module.ecs_job_broker.broker_request_queue
     processing_dlq      = module.ecs_job_broker.broker_processing_dlq

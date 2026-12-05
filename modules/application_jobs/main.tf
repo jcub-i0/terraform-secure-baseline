@@ -118,8 +118,9 @@ module "ecs_job_broker" {
     for role in values(module.ecs_job_scheduler.execution_roles) : role.arn
   ]))
 
-  # Artifact/catalog approval and live qualification precede runtime creation.
-  broker_lambda_package = null
+  # A protected package may create the function; all runtime delivery stays disabled.
+  broker_lambda_package = var.broker_lambda_package
+  broker_lambda_cmk_arn = var.broker_lambda_package == null ? null : module.application_foundation_contract.foundation.security.lambda_kms_key_arn
 }
 
 module "ecs_job_scheduler" {
