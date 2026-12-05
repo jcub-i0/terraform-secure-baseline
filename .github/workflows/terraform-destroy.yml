@@ -277,6 +277,23 @@ jobs:
                     echo "production_retirement_mode=${TF_VAR_production_retirement_mode}"
                   } >> "${GITHUB_OUTPUT}"
 
+            - name: Checkout current protected mutation guard
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  ref: ${{ github.event.repository.default_branch }}
+                  path: .foundation-release-guard
+                  persist-credentials: false
+
+            - name: Reject unsupported mutations for registered environments
+              shell: bash
+              working-directory: ${{ github.workspace }}
+              env:
+                  GUARDED_ENVIRONMENT: ${{ inputs.environment }}
+                  GUARDED_OPERATION: legacy-destroy
+              run: |
+                  python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
+                    --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
+
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
               with:
@@ -433,6 +450,23 @@ jobs:
                     echo "::error::APPLY_ROLE_GITHUB_ARN belongs to the wrong AWS account."
                     exit 1
                   }
+
+            - name: Checkout current protected mutation guard
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  ref: ${{ github.event.repository.default_branch }}
+                  path: .foundation-release-guard
+                  persist-credentials: false
+
+            - name: Reject unsupported mutations for registered environments
+              shell: bash
+              working-directory: ${{ github.workspace }}
+              env:
+                  GUARDED_ENVIRONMENT: ${{ inputs.environment }}
+                  GUARDED_OPERATION: legacy-destroy
+              run: |
+                  python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
+                    --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
 
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
@@ -613,6 +647,23 @@ jobs:
                     echo "deployment_profile=${TF_VAR_deployment_profile}"
                     echo "production_retirement_mode=${TF_VAR_production_retirement_mode}"
                   } >> "${GITHUB_OUTPUT}"
+
+            - name: Checkout current protected mutation guard
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  ref: ${{ github.event.repository.default_branch }}
+                  path: .foundation-release-guard
+                  persist-credentials: false
+
+            - name: Reject unsupported mutations for registered environments
+              shell: bash
+              working-directory: ${{ github.workspace }}
+              env:
+                  GUARDED_ENVIRONMENT: ${{ inputs.environment }}
+                  GUARDED_OPERATION: legacy-destroy
+              run: |
+                  python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
+                    --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
 
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
@@ -804,6 +855,23 @@ jobs:
                     echo "::error::APPLY_ROLE_GITHUB_ARN belongs to the wrong AWS account."
                     exit 1
                   }
+
+            - name: Checkout current protected mutation guard
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  ref: ${{ github.event.repository.default_branch }}
+                  path: .foundation-release-guard
+                  persist-credentials: false
+
+            - name: Reject unsupported mutations for registered environments
+              shell: bash
+              working-directory: ${{ github.workspace }}
+              env:
+                  GUARDED_ENVIRONMENT: ${{ inputs.environment }}
+                  GUARDED_OPERATION: legacy-destroy
+              run: |
+                  python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
+                    --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
 
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6

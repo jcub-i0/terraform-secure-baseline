@@ -178,6 +178,23 @@ jobs:
             echo "EXPECTED_ACCOUNT_ID=${EXPECTED_ACCOUNT_ID}"
           } >> "${GITHUB_ENV}"
 
+      - name: Checkout current protected mutation guard
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+            ref: ${{ github.event.repository.default_branch }}
+            path: .foundation-release-guard
+            persist-credentials: false
+
+      - name: Reject unsupported mutations for registered environments
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+            GUARDED_ENVIRONMENT: ${{ inputs.environment }}
+            GUARDED_OPERATION: ${{ inputs.operation == 'plan-and-apply' && 'reconcile-apply' || 'reconcile-plan' }}
+        run: |
+            python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
+              --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
+
       - name: Configure AWS credentials from GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v6
         with:
@@ -402,6 +419,23 @@ jobs:
             echo "AWS_DEFAULT_REGION=${PRIMARY_REGION}"
             echo "EXPECTED_ACCOUNT_ID=${EXPECTED_ACCOUNT_ID}"
           } >> "${GITHUB_ENV}"
+
+      - name: Checkout current protected mutation guard
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+            ref: ${{ github.event.repository.default_branch }}
+            path: .foundation-release-guard
+            persist-credentials: false
+
+      - name: Reject unsupported mutations for registered environments
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+            GUARDED_ENVIRONMENT: ${{ inputs.environment }}
+            GUARDED_OPERATION: ${{ inputs.operation == 'plan-and-apply' && 'reconcile-apply' || 'reconcile-plan' }}
+        run: |
+            python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
+              --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
 
       - name: Configure AWS credentials from GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v6
