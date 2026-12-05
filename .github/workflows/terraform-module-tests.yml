@@ -161,7 +161,7 @@ jobs:
             -p 'test_*.py' \
             -v 2>&1 | tee -a test-evidence/ecs-job-broker-python.log
 
-      - name: Test release coordinator, manifest and Plan offline contracts
+      - name: Test coordinated application and foundation release contracts
         if: ${{ !cancelled() && steps.broker_python.outcome == 'success' }}
         shell: bash
         env:
@@ -177,6 +177,7 @@ jobs:
             scripts/tests/test-release-manifest.py \
             scripts/tests/test-application-release-plan.py \
             scripts/tests/test-application-release-apply.py \
+            scripts/tests/test-foundation-release.py \
             -v 2>&1 | tee test-evidence/release-contracts.log
 
       - name: Upload test evidence
