@@ -2131,13 +2131,11 @@ foundation participation and authorized initialization/recovery before live use.
 
 #### Protected application approval and saved-plan Apply
 
-**Owner-approved contract; temporary implementation reference (2026-12-04):**
-the owner approved native Environment review, separate coordinator admission and
-outcome jobs, exact saved-plan Apply, and fresh-dispatch-only retries. Production
-source is supplied as complete reference files for owner implementation; the
-working branch contains its focused tests, CI entry and documentation. Owner-applied
-validation and final review are pending. No Terraform resources, state ownership,
-IAM grants or two-record coordinator schemas change.
+**Implemented and merged in PR #1028 (2026-12-04):** native Environment
+review, separate coordinator admission/outcome, exact saved-plan Apply and
+fresh-dispatch-only retries are implemented. The owner reported passing checks
+and merged the corrected production source. No Terraform resources, state ownership,
+IAM grants or two-record coordinator schemas changed.
 
 The credential-free approval job uses the application Apply Environment after
 Plan publication. Protected code verifies GitHub run/job/review metadata and
@@ -2173,12 +2171,12 @@ permanent archival storage; required evidence export/retention must be establish
 before activation. Missing/cancelled/contradictory execution evidence never releases
 ownership, and failed Apply/acceptance records require protected recovery.
 
-**Reference validation:** 111 offline tests pass (39 coordinator, 25 manifest,
+**Offline validation:** 111 offline tests pass (39 coordinator, 25 manifest,
 22 Plan, 25 approval/Apply), using fake Terraform, in-memory records, GitHub
 fixtures and SDK stubs. They cover native-review binding, source/object substitution,
 fresh-dispatch enforcement, lost claim acknowledgements, exact-plan execution,
-disabled posture, cancellation, missing results and failed acceptance. This count
-describes the temporary reference, not the owner-applied branch or live AWS.
+disabled posture, cancellation, missing results and failed acceptance. The owner confirmed the corrected branch passed all 111 tests before merge;
+these remain offline results, not live AWS qualification.
 
 All AWS jobs stay explicitly disabled, and both configuration inventories remain
 empty. Existing Environment subject trust does not identify a workflow file or
@@ -2187,6 +2185,63 @@ controls, authorized initialization/recovery, effective GitHub/IAM/KMS/runner
 qualification, artifact/catalog publication and the remaining M2 operations still
 precede activation. A later Apply Environment review may be required even after
 the approval job; the implementation does not assume reviews carry across jobs.
+
+#### Coordinated normal foundation Apply
+
+**Owner-approved checkpoint; tested implementation reference (2026-12-04):**
+normal foundation Apply, scoped artifact transport and guards against unsupported
+mutation paths for registered environments. Production source is supplied for owner
+implementation; this branch contains tests, their CI entry and documentation.
+Owner-applied validation/review remain pending. This checkpoint preserves the
+existing two-record schema, table/bucket/CMKs and Terraform state ownership.
+
+Account bootstrap optionally creates foundation upload/download roles using the
+existing foundation Plan/Apply Environment subjects and `foundation-plans/` in the
+existing artifact bucket. Grants double as permissions boundaries. Resource/key
+policies include these transport principals; the coordinator gains versioned reads
+for this prefix only when configured. Application artifact addresses and defaults
+are preserved, including an application literally named `foundation`.
+
+The disabled foundation workflow fixes the platform revision, workload root,
+backend, toolchain, non-secret reviewed inputs and publication path. Both target
+inventories must agree on the environment's coordinator/publication and artifact
+store. The manifest binds the saved plan and exact automation/optional restore
+validation Lambda ZIPs; Apply restores those bytes without replanning. Protected
+identity, publication revision and non-retirement posture cannot be supplied as
+caller input overrides. Optional restore packaging verifies its reviewed CA digest
+and runs without AWS/GitHub credentials.
+
+Native Environment review is bound to the candidate and designated executor before
+reservation/claim. A foundation reservation immediately blocks eligibility, clears
+the approved publication and advances the epoch. Only an initialized, unowned
+environment can be reserved; a fresh acknowledged claim is required. Ownership is
+held through saved-plan Apply, existing read-only ECS acceptance and comparison of
+Terraform output with the exact current SSM name/ARN/version, source revision and
+raw UTF-8/NFC hashes. The outcome coordinator independently rereads SSM before
+restoring eligibility. Failed, cancelled, missing or uncertain results retain
+ownership; retrying requires a fresh dispatch and cannot bypass an unresolved owner.
+
+Legacy normal Apply, retirement-preparation Apply, Destroy and its durable cleanup,
+and automatic/standalone account-reconciliation Apply are blocked for environments
+registered in either inventory. Each legacy credential step first reads the current
+protected default-branch inventory/code. Read-only account reconciliation and
+unregistered environments retain existing behavior. Retirement must not use the
+normal Apply success path, which would otherwise restore eligibility.
+
+**Reference validation:** 142 offline Python tests (the existing 111 plus 31
+foundation integration/guard cases), and 55 native Terraform plan-only tests
+(16 module, 13 per account root). Tests cover exact plan/package/approval binding,
+identity/input substitution, disabled job delivery, loss of claim acknowledgement,
+publication changes, acceptance failure, cancellation, scope mismatch and default
+compatibility. These describe the complete temporary reference; owner-applied
+production changes and live AWS enforcement are not yet qualified.
+
+All new AWS jobs remain explicitly disabled and inventories remain empty. Workflow
+guards do not revoke issued credentials or fence administrators/local scripts/older
+workflow versions. Independent writer controls, authorized initialization/recovery,
+evidence retention and live qualification remain prerequisites. Deployment ownership
+does not stop broker admissions or running tasks. Coordinated retirement/cleanup,
+gate lifecycle operations and the remaining M2 work retain their planned scope.
 
 #### Focused acceptance cases
 
