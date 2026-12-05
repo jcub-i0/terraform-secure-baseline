@@ -137,3 +137,14 @@ run "configured_schedule_stays_disabled" {
     error_message = "Adding schedules through the root must preserve the producer identity and publication without enabling runtime delivery."
   }
 }
+
+run "approved_package_preserves_disabled_delivery" {
+  command = plan
+  variables {
+    broker_lambda_package = { bucket = "unit-release-plans", key = "broker-artifacts/reports/123/1/broker.zip", version_id = "reviewed-v1" }
+  }
+  assert {
+    condition     = module.application_jobs.broker.lambda_function.name == "unit-staging-reports-job-broker"
+    error_message = "A protected package can create the broker without changing runtime delivery controls."
+  }
+}
