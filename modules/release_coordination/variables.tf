@@ -45,7 +45,7 @@ variable "administrator_role_arns" {
   validation {
     condition = length(var.administrator_role_arns) > 0 && alltrue([
       for arn in var.administrator_role_arns :
-      can(regex("^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) && !contains(concat([local.coordinator_role_arn], [for role in values(local.artifact_roles) : role.arn]), arn)
+      can(regex("^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) && !contains(concat(local.controller_role_arns, [for role in values(local.artifact_roles) : role.arn]), arn)
     ])
     error_message = "Supply exact same-account bootstrap/recovery roles, separate from the coordinator identity."
   }
@@ -138,5 +138,27 @@ variable "foundation" {
       ))) == 3 + 2 * length(var.applications)
     )
     error_message = "Foundation trust must be exact and distinct from coordinator and application Plan/Apply subjects."
+  }
+}
+
+variable "operator_github" {
+  description = "Optional protected operator repository/Environment for reviewed initialization and recovery. Null creates no operator identity. Approval policy is configured separately in protected workflow configuration."
+  type = object({
+    repository  = string
+    environment = string
+  })
+  default = null
+
+  validation {
+    condition = var.operator_github == null ? true : (
+      can(regex("^[^/:*?\\s]+/[^/:*?\\s]+$", var.operator_github.repository)) &&
+      length(trimspace(var.operator_github.environment)) > 0 &&
+      length(regexall("[*?]", var.operator_github.environment)) == 0 &&
+      !contains(concat(
+        [lower("repo:${var.github.repository}:environment:${replace(var.github.environment, ":", "%3A")}")],
+        [for role in values(local.artifact_roles) : lower(role.subject)]
+      ), lower("repo:${var.operator_github.repository}:environment:${replace(var.operator_github.environment, ":", "%3A")}"))
+    )
+    error_message = "Operator trust must be exact and separate from coordinator and Terraform execution subjects."
   }
 }

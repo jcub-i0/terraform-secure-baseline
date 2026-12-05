@@ -11,7 +11,7 @@ data "aws_iam_policy_document" "coordination_key" {
     condition {
       test     = "ArnEquals"
       variable = "aws:PrincipalArn"
-      values   = [local.coordinator_role_arn]
+      values   = local.controller_role_arns
     }
     condition {
       test     = "StringEquals"
@@ -57,7 +57,7 @@ data "aws_iam_policy_document" "coordination_key" {
     condition {
       test     = "ArnEquals"
       variable = "aws:PrincipalArn"
-      values   = [local.coordinator_role_arn]
+      values   = local.controller_role_arns
     }
 
     condition {
@@ -109,7 +109,7 @@ data "aws_iam_policy_document" "coordination_table" {
   statement {
     sid         = "DenyAdministrationExceptBootstrap"
     effect      = "Deny"
-    not_actions = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem", "dynamodb:DescribeTable"]
+    not_actions = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem", "dynamodb:DescribeTable", "dynamodb:Scan"]
     resources   = [local.table_arn]
 
     principals {
@@ -181,7 +181,7 @@ data "aws_iam_policy_document" "coordinator_permissions" {
   statement {
     sid       = "CoordinateReleaseRecords"
     effect    = "Allow"
-    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem", "dynamodb:DescribeTable"]
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem", "dynamodb:DescribeTable", "dynamodb:Scan"]
     resources = [local.table_arn]
   }
 

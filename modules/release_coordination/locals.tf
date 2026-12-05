@@ -8,12 +8,17 @@ locals {
   account_arn           = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
   coordinator_role_name = "${var.name_prefix}-release-coordinator"
   # Derive this ARN so key/table policies do not create a role-policy-key cycle.
-  coordinator_role_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-coordination/${local.coordinator_role_name}"
-  parameter_arn        = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${var.foundation_contract_parameter_name}"
-  dynamodb_service     = "dynamodb.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"
-  administrators       = sort(tolist(var.administrator_role_arns))
-  record_principals    = sort(concat(local.administrators, [local.coordinator_role_arn]))
-  artifact_bucket_arn  = "arn:${data.aws_partition.current.partition}:s3:::${var.artifact_bucket_name}"
+  coordinator_role_arn     = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-coordination/${local.coordinator_role_name}"
+  operator_role_name       = "${var.name_prefix}-release-operator"
+  operator_role_arn        = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-coordination/${local.operator_role_name}"
+  operator_role_arns       = var.operator_github == null ? [] : [local.operator_role_arn]
+  controller_role_arns     = concat([local.coordinator_role_arn], local.operator_role_arns)
+  operator_evidence_prefix = "operator-evidence/"
+  parameter_arn            = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${var.foundation_contract_parameter_name}"
+  dynamodb_service         = "dynamodb.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"
+  administrators           = sort(tolist(var.administrator_role_arns))
+  record_principals        = sort(concat(local.administrators, local.controller_role_arns))
+  artifact_bucket_arn      = "arn:${data.aws_partition.current.partition}:s3:::${var.artifact_bucket_name}"
   application_artifact_roles = merge({}, [
     for application, github in var.applications : {
       for mode in ["upload", "download"] : "${application}-${mode}" => {
@@ -38,9 +43,9 @@ locals {
     }
   }
   artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles)
-  artifact_writers    = sort([for role in values(local.artifact_roles) : role.arn if role.mode == "upload"])
-  artifact_readers    = sort(concat([local.coordinator_role_arn], [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
-  artifact_principals = sort(concat(local.administrators, local.artifact_writers, local.artifact_readers))
+  artifact_writers    = sort(concat(local.operator_role_arns, [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
+  artifact_readers    = sort(concat(local.controller_role_arns, [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
+  artifact_principals = sort(distinct(concat(local.administrators, local.artifact_writers, local.artifact_readers)))
   s3_service          = "s3.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"
   tags = {
     Name        = local.table_name
