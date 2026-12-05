@@ -1,0 +1,366 @@
+name: Foundation Release
+
+run-name: Foundation release - ${{ inputs.target }}
+
+on:
+  workflow_dispatch:
+    # checkov:skip=CKV_GHA_7:Protected target/ref selectors; no backend, role or activation overrides.
+    inputs:
+      target:
+        description: Registered foundation environment target
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: foundation-release-${{ inputs.target }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TARGET: ${{ inputs.target }}
+  RELEASE_REF_PROTECTED: ${{ github.ref_protected }}
+  PYTHONDONTWRITEBYTECODE: "1"
+  AWS_EC2_METADATA_DISABLED: "true"
+
+jobs:
+  resolve:
+    name: Resolve protected foundation target
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      selected: ${{ steps.select.outputs.selected }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Select protected target
+        id: select
+        run: python3 platform/scripts/deployment/foundation_release.py select
+
+  plan:
+    name: Plan and publish foundation candidate
+    needs: resolve
+    # Removing this requires owner approval; dispatch inputs cannot enable AWS jobs.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).resolved.configuration.execution.plan_environment }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      handoff: ${{ steps.publish.outputs.handoff }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/foundation_release.py select
+      - name: Set up reviewed Terraform version
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.terraform_version }}
+          terraform_wrapper: false
+      - name: Prepare optional restore-validation packages without AWS credentials
+        run: python platform/scripts/deployment/foundation_release.py prepare-packages
+      - name: Obtain foundation Plan credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.execution.plan_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: plan-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 3600
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Produce protected saved plan
+        run: python platform/scripts/deployment/foundation_release.py plan
+      - name: Clear Plan credentials before publication
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+      - name: Obtain artifact upload credentials through fresh OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.artifacts.upload_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: upload-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Publish versioned bundle and manifest
+        id: publish
+        run: python platform/scripts/deployment/foundation_release.py publish
+      - name: Clear upload credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+
+  approval:
+    name: Approve saved foundation plan
+    needs: [resolve, plan]
+    # Disabled pending protected recovery, writer controls and live qualification.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).resolved.configuration.execution.apply_environment }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      evidence: ${{ steps.seal.outputs.evidence }}
+    env:
+      RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/foundation_release.py select
+      - name: Verify native Environment review and bind the candidate
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/foundation_release.py approve
+      - name: Retain compact approval evidence
+        id: evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: foundation-approval-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/foundation-release-${{ github.run_id }}-1/approval.json
+          if-no-files-found: error
+          overwrite: false
+      - name: Publish approval reference
+        id: seal
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_EVIDENCE_ARTIFACT_ID: ${{ steps.evidence.outputs.artifact-id }}
+        run: python platform/scripts/deployment/foundation_release.py seal-approval
+
+  admit:
+    name: Admit approved foundation release
+    needs: [resolve, plan, approval]
+    # Disabled pending protected recovery, writer controls and live qualification.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).coordinator.environment }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    outputs:
+      grant: ${{ steps.admit.outputs.grant }}
+    env:
+      RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
+      RELEASE_APPROVAL: ${{ needs.approval.outputs.evidence }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/foundation_release.py select
+      - name: Obtain admit credentials through fresh OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.coordination.coordinator_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: admit-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Verify candidate and claim execution once
+        id: admit
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/foundation_release.py admit
+      - name: Clear coordinator credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+
+  apply:
+    name: Apply approved foundation plan
+    needs: [resolve, plan, approval, admit]
+    # Disabled pending protected recovery, writer controls and live qualification.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).resolved.configuration.execution.apply_environment }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    outputs:
+      evidence: ${{ steps.seal.outputs.evidence }}
+    env:
+      RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
+      RELEASE_APPROVAL: ${{ needs.approval.outputs.evidence }}
+      RELEASE_GRANT: ${{ needs.admit.outputs.grant }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/foundation_release.py select
+      - name: Set up reviewed Terraform version
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.terraform_version }}
+          terraform_wrapper: false
+      - name: Obtain download credentials through fresh OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.artifacts.download_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: download-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Download and verify the approved object versions
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/foundation_release.py download
+      - name: Clear artifact download credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+      - name: Obtain apply credentials through fresh OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.execution.apply_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: apply-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 3600
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Execute saved plan and accept foundation publication
+        id: execute
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/foundation_release.py apply
+      - name: Clear foundation Apply credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+      - name: Retain compact outcome evidence
+        id: evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: foundation-outcome-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/foundation-release-${{ github.run_id }}-1/outcome.json
+          if-no-files-found: error
+          overwrite: false
+      - name: Publish outcome reference
+        id: seal
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_EVIDENCE_ARTIFACT_ID: ${{ steps.evidence.outputs.artifact-id }}
+        run: python platform/scripts/deployment/foundation_release.py seal-outcome
+      - name: Require successful foundation acceptance
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/foundation_release.py check-outcome
+
+  outcome:
+    name: Record foundation release outcome
+    needs: [resolve, plan, approval, admit, apply]
+    # Disabled pending protected recovery, writer controls and live qualification.
+    if: ${{ always() && false && needs.admit.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).coordinator.environment }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
+      RELEASE_GRANT: ${{ needs.admit.outputs.grant }}
+      RELEASE_OUTCOME: ${{ needs.apply.outputs.evidence }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/foundation_release.py select
+      - name: Obtain outcome credentials through fresh OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.coordination.coordinator_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: outcome-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+      - name: Record verified outcome or retain ownership for recovery
+        id: outcome
+        env:
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/scripts/deployment/foundation_release.py outcome
+      - name: Clear coordinator credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
