@@ -10,6 +10,7 @@ The module creates an encrypted DynamoDB coordination table, a private versioned
 | --- | --- |
 | Coordinator | Exact coordination table, current foundation SSM parameter, and saved-plan object versions; no infrastructure deployment or state access. |
 | Optional operator | Reviewed initialization, cancellation and recovery transitions; exact-table reads/writes and a separate evidence prefix in the existing artifact bucket. No deployment, IAM administration or state access. |
+| Optional job-admission controller | One application’s gate transitions, first-use accounting creation, read-only release evidence and its own retained-evidence prefix. No counter updates, deployment or task-launch authority. |
 | Application upload | Write bundles under that application's `plans/<application>/` prefix. |
 | Application download | Read explicit object versions under the same application prefix. |
 | Optional foundation upload/download | Write bundles or read explicit versions under `foundation-plans/`, using separate foundation Plan/Apply subjects. |
@@ -36,6 +37,13 @@ The publisher cannot deploy or promote its output. An independently promoted
 package admits only that application's exact Plan/Apply roles and object version;
 existing plan and operator namespaces retain their restrictions. See the
 [publication and promotion guide](../../.github/broker-artifacts/README.md).
+
+Optional `job_admission_controllers` maps registered application IDs to a separate
+protected GitHub repository/Environment and the existing gate/ledger CMK ARNs.
+Account roots forward it through `release_coordination.job_admission_controllers`
+and export the same-named output. It defaults to `{}`. No new table, bucket or key
+is created. The coordinator gains scoped inspection access; a separate controller
+role performs approved mutations. See the [six-command control guide](../../.github/job-admission/README.md).
 
 ## Controller integration
 
