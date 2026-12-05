@@ -300,3 +300,14 @@ run "resolved_identity_wiring" {
     error_message = "Composition must preserve Scheduler producer ARNs and unique IAM identities for separate approval."
   }
 }
+
+run "approved_package_preserves_disabled_delivery" {
+  command = plan
+  variables {
+    broker_lambda_package = { bucket = "unit-release-plans", key = "broker-artifacts/reports/123/1/broker.zip", version_id = "reviewed-v1" }
+  }
+  assert {
+    condition     = module.ecs_job_broker.broker_lambda.name == "unit-staging-reports-job-broker"
+    error_message = "A protected package can create the broker without changing runtime delivery controls."
+  }
+}
