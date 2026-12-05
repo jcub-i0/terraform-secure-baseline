@@ -313,7 +313,8 @@ PYTHONDONTWRITEBYTECODE=1 python -m unittest \
   scripts/tests/test-release-coordinator.py \
   scripts/tests/test-release-manifest.py \
   scripts/tests/test-application-release-plan.py \
-  scripts/tests/test-application-release-apply.py -v
+  scripts/tests/test-application-release-apply.py \
+  scripts/tests/test-foundation-release.py -v
 ```
 
 Tests use atomic in-memory fixtures and SDK stubs with dummy credentials. They
@@ -377,12 +378,42 @@ Compact approval/result snapshots use GitHub artifacts; sensitive plans, inputs,
 state and Terraform logs stay out of those artifacts. Preserve required evidence
 before its GitHub retention period expires or its workflow run is deleted.
 
-All AWS jobs remain disabled in source. Foundation participation, authorized
-initialization/recovery, evidence-retention arrangements and live qualification
-remain prerequisites for activation. Plan/upload roles share a Plan Environment;
+All AWS jobs remain disabled in source. Protected foundation coordination, authorized
+initialization/recovery, independent writer controls, evidence retention and live
+qualification remain prerequisites for activation. Plan/upload roles share a Plan Environment;
 Apply/download roles share an Apply Environment. Separate credentials do not provide
 process isolation or revoke issued sessions. Admitted Terraform/providers/modules
 and independently protected workflow/Environment administration remain trusted.
+
+## Coordinated Foundation Releases
+
+The foundation release workflow supports normal Apply for registered environments.
+Protected configuration selects `environments/<env>`, its exact backend, deployment
+and artifact roles, and the same coordination table/publication used by applications.
+The dispatched protected platform revision supplies both workflow code and Terraform.
+Reviewed, non-secret `foundation-inputs.json` and the committed provider lockfile
+supply inputs; the adapter injects environment identity, normal lifecycle posture
+and the exact foundation revision. Ordinary Terraform variable constraints remain
+with Terraform/providers. Existing auto-loaded variable files must be consolidated
+before registering a root. Optional restore validation also requires a reviewed CA digest.
+
+Plan stores its binary plan and exact Lambda packages under `foundation-plans/` in
+the existing encrypted artifact bucket. Human Environment review precedes a separate
+coordinator reservation/claim. Apply uses separate transport/deployment credentials
+and retains ownership through ECS acceptance and an independent SSM publication
+read. Only a verified successful outcome restores application eligibility. Retries
+require a fresh dispatch; failures or uncertainty require protected recovery.
+
+Legacy Apply, retirement preparation, Destroy/durable cleanup and account reconciliation
+Apply are blocked for environments in either protected target inventory. Guards read
+the current default-branch inventories before credentials are issued. Read-only account
+reconciliation and unregistered environments retain their existing paths. This does
+not fence administrators, local scripts, already-issued sessions or older workflows;
+those controls remain activation prerequisites. The release owner is not a job-runtime
+fence and does not stop running ECS tasks.
+
+The foundation workflow remains disabled and its target inventory empty pending
+qualification. Initialization/recovery and coordinated retirement remain separate work.
 
 ## Production Retirement Helpers
 
