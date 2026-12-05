@@ -102,6 +102,7 @@ class TrustedContext:
     permitted_commands: frozenset
     binding: dict | None = None
     evidence: dict | None = None
+    expected_snapshot_sha256: str | None = None
 
 
 class StoreRejected(Exception):
@@ -463,6 +464,11 @@ class Coordinator:
                     observed["scope"] = deepcopy(environment["scope"])
                     observed["publication"] = deepcopy(environment["publication"])
                 return observed
+            expected = self.context.expected_snapshot_sha256
+            if expected is not None:
+                require(is_digest(expected), "INVALID_REVIEWED_SNAPSHOT")
+                if digest({"environment": environment, "operation": operation}) != expected:
+                    return result("REJECTED", "REVIEWED_SNAPSHOT_CHANGED")
             if command == "initialize-blocked":
                 require(evidence["kind"] == "bootstrap" and evidence["scope"] == self.scope,
                         "INVALID_BOOTSTRAP_EVIDENCE")
