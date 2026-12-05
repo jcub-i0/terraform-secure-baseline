@@ -7,10 +7,11 @@ the foundation continues to own the cluster, repositories, admission gate, and k
 See the [reference root](../../examples/application_jobs/README.md) for backend,
 provider, and application input wiring.
 
-Runtime delivery is disabled: the broker Lambda and event-source mappings are
-absent, schedules are forced to `DISABLED`, and the completion rule is disabled.
-There is no activation input in this version. Protected artifact/catalog approval
-and live qualification are required before runtime activation.
+Runtime delivery is disabled. By default the broker Lambda and mappings are absent.
+An optional protected `broker_lambda_package` creates them with concurrency zero
+and mappings disabled; schedules and the completion rule remain disabled.
+There is no activation input. Follow the [protected artifact promotion guide](../../.github/broker-artifacts/README.md)
+before selecting a package; live qualification is required before activation.
 
 ## Inputs
 
@@ -22,6 +23,7 @@ and live qualification are required before runtime activation.
 | `runtime_permissions_boundary_arns` | Account-bootstrap output map keyed by exact runtime role name |
 | `jobs` | Required nonempty map of job configurations |
 | `schedules` | Optional map targeting declared job keys; defaults to `{}` |
+| `broker_lambda_package` | Optional approved S3 `{bucket, key, version_id}`; defaults to null and never enables delivery |
 | `admission_generation` | Protected catalog generation; required when schedules are configured |
 | `on_demand_producer_role_arns` | Additional exact queue producer identities; defaults to `[]` |
 | `retained_completion_job_keys` | Previous job families whose completion events still need coverage; defaults to `[]` |
@@ -63,7 +65,7 @@ Foundation configuration must approve each Scheduler DLQ in its key policy.
 | `foundation_publication` | Observed publication identity, including `terraform_value_sha256` |
 | `foundation`, `job_infrastructure` | Reviewed shared references, selected gate, and four job keys |
 | `jobs` | Per-job task definition, execution/task/launcher roles, and log group |
-| `broker` | Execution role, request queue, processing DLQ, ledger, logs, and completion transport |
+| `broker` | Optional Lambda identity, execution role, request queue, processing DLQ, ledger, logs, and completion transport |
 | `scheduler` | Group, disabled schedules, and execution roles with IAM unique IDs |
 
 These outputs support release preparation; they are not catalog approval or proof
