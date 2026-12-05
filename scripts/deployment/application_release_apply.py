@@ -52,8 +52,8 @@ def github_state(execution, token, fetch=plan.github_request):
     return listing["jobs"]
 
 
-def observed_job(jobs, execution, stage, completed=False):
-    matches = [job for job in jobs if job["name"] == JOB_NAMES[stage]]
+def observed_job(jobs, execution, stage, completed=False, *, job_names=JOB_NAMES):
+    matches = [job for job in jobs if job["name"] == job_names[stage]]
     rm.require(len(matches) == 1, "AMBIGUOUS_JOB_EVIDENCE")
     job = matches[0]
     rm.require(str(job["run_id"]) == execution["run_id"] and job["head_sha"] == execution["commit_sha"]
@@ -80,11 +80,11 @@ def candidate(selected, source, execution, value):
     rm.require(rc.is_digest(value["manifest"]["sha256"]), "INVALID_MANIFEST_DIGEST")
 
 
-def approval_snapshot(selected, source, execution, handoff, token, snapshot=None, fetch=plan.github_request):
+def approval_snapshot(selected, source, execution, handoff, token, snapshot=None, fetch=plan.github_request, *, job_names=JOB_NAMES):
     candidate(selected, source, execution, handoff)
     jobs = github_state(execution, token, fetch)
-    observed_job(jobs, execution, "plan", completed=True)
-    job = observed_job(jobs, execution, "approval", completed=execution["job"] != "approval")
+    observed_job(jobs, execution, "plan", completed=True, job_names=job_names)
+    job = observed_job(jobs, execution, "approval", completed=execution["job"] != "approval", job_names=job_names)
     target = selected["resolved"]["configuration"]
     prefix = f"repos/{execution['repository']}"
     environment = rm.json_bytes(fetch(prefix + "/environments/" + quote(target["execution"]["apply_environment"], safe=""), token))
@@ -113,12 +113,12 @@ def approval_snapshot(selected, source, execution, handoff, token, snapshot=None
     return value
 
 
-def evidence_reference(execution, kind, packet, artifact_id, token, fetch=plan.github_request):
+def evidence_reference(execution, kind, packet, artifact_id, token, fetch=plan.github_request, *, artifact_prefix="application"):
     rm.require(str(artifact_id).isdigit() and int(artifact_id) > 0, "EVIDENCE_ARTIFACT_REQUIRED")
     path = f"repos/{execution['repository']}/actions/artifacts/{artifact_id}"
     artifact = rm.json_bytes(fetch(path, token))
     rm.require(str(artifact["id"]) == str(artifact_id) and artifact["expired"] is False
-               and artifact["name"] == f"application-{kind}-{execution['run_id']}-1"
+               and artifact["name"] == f"{artifact_prefix}-{kind}-{execution['run_id']}-1"
                and str(artifact["workflow_run"]["id"]) == execution["run_id"]
                and artifact["workflow_run"]["head_sha"] == execution["commit_sha"], "EVIDENCE_PROVENANCE_CHANGED")
     # The protected writer uploads this exact canonical JSON; the API associates
@@ -215,11 +215,11 @@ def admit(prepared, verified, execution, store, publication_reader):
     return {"schema_version": 1, "manifest_sha256": verified["manifest_sha256"], "binding": binding, "claim": claim}
 
 
-def check_grant(grant, execution, verified=None):
+def check_grant(grant, execution, verified=None, *, kind="application"):
     rm.require(execution["run_attempt"] == 1, "FRESH_DISPATCH_REQUIRED")
     binding, claim = grant["binding"], grant["claim"]
     rm.require(type(grant["schema_version"]) is int and grant["schema_version"] == 1
-               and binding["executor"] == executor(execution) and binding["kind"] == "application" and binding["mode"] == "apply"
+               and binding["executor"] == executor(execution) and binding["kind"] == kind and binding["mode"] == "apply"
                and claim["command"] == "claim-execution" and claim["status"] == "EXECUTION_GRANTED"
                and claim["execution_allowed"] is True and claim["state"] == "EXECUTION_CLAIMED"
                and claim["operation_id"] == rc.operation_id(binding) and claim["binding_sha256"] == rc.digest(binding)
