@@ -1,5 +1,5 @@
 resource "aws_kms_key" "artifacts" {
-  description             = "Protected saved-plan bundles for ${var.name_prefix}"
+  description             = "Protected release artifacts for ${var.name_prefix}"
   enable_key_rotation     = true
   deletion_window_in_days = 30
   policy                  = data.aws_iam_policy_document.artifact_key.json

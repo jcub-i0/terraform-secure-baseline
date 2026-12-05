@@ -57,6 +57,25 @@ data "aws_iam_policy_document" "artifact_key" {
       }
     }
   }
+  dynamic "statement" {
+    for_each = length(local.broker_package_readers) == 0 ? [] : [true]
+    content {
+      sid       = "DelegatePromotedPackageKeyDescription"
+      effect    = "Allow"
+      actions   = ["kms:DescribeKey"]
+      resources = ["*"]
+      principals {
+        type        = "AWS"
+        identifiers = [local.account_arn]
+      }
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = keys(local.broker_package_readers)
+      }
+    }
+  }
+
 }
 
 data "aws_iam_policy_document" "artifact_bucket" {
@@ -174,6 +193,65 @@ data "aws_iam_policy_document" "artifact_bucket" {
       test     = "ArnNotEqualsIfExists"
       variable = "aws:PrincipalArn"
       values   = concat(local.administrators, local.operator_role_arns)
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.broker_publishers
+    content {
+      effect        = "Deny"
+      actions       = ["s3:PutObject", "s3:GetObjectVersion"]
+      not_resources = [statement.value.prefix_arn]
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = [statement.value.arn]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.broker_package_readers
+    content {
+      effect        = "Deny"
+      actions       = ["s3:GetObjectVersion"]
+      not_resources = [statement.value.object_arn]
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = [statement.key]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.broker_package_readers
+    content {
+      effect    = "Deny"
+      actions   = ["s3:GetObjectVersion"]
+      resources = [statement.value.object_arn]
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = [statement.key]
+      }
+      condition {
+        test     = "StringNotEquals"
+        variable = "s3:VersionId"
+        values   = [statement.value.version_id]
+      }
     }
   }
 

@@ -43,10 +43,25 @@ locals {
     }
   }
   artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles)
-  artifact_writers    = sort(concat(local.operator_role_arns, [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
-  artifact_readers    = sort(concat(local.controller_role_arns, [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
+  artifact_writers    = sort(concat(local.operator_role_arns, local.broker_publisher_arns, [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
+  artifact_readers    = sort(concat(local.controller_role_arns, local.broker_publisher_arns, keys(local.broker_package_readers), [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
   artifact_principals = sort(distinct(concat(local.administrators, local.artifact_writers, local.artifact_readers)))
-  s3_service          = "s3.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"
+  broker_publishers = {
+    for application, artifact in var.broker_artifacts : application => {
+      name       = "${var.name_prefix}-${application}-broker-publisher"
+      arn        = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${var.name_prefix}-${application}-broker-publisher"
+      prefix_arn = "${local.artifact_bucket_arn}/broker-artifacts/${application}/*"
+      subject    = "repo:${artifact.github.repository}:environment:${replace(artifact.github.environment, ":", "%3A")}"
+    }
+  }
+  broker_publisher_arns = [for publisher in values(local.broker_publishers) : publisher.arn]
+  broker_package_readers = merge({}, [for application, artifact in var.broker_artifacts : {
+    for role in artifact.deployment_role_arns : role => {
+      object_arn = "${local.artifact_bucket_arn}/${artifact.approved_package.key}"
+      version_id = artifact.approved_package.version_id
+    } if artifact.approved_package != null
+  }]...)
+  s3_service = "s3.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"
   tags = {
     Name        = local.table_name
     Environment = var.environment
