@@ -21,7 +21,7 @@ override_resource {
 run "absent_by_default" {
   command = plan
   assert {
-    condition     = length(module.release_coordination) == 0 && output.release_coordination == null && output.release_plan_artifacts == null
+    condition     = length(module.release_coordination) == 0 && output.release_coordination == null && output.release_plan_artifacts == null && output.release_operator == null
     error_message = "Existing roots must not gain coordination infrastructure by default."
   }
 }
@@ -91,6 +91,47 @@ run "foundation_artifacts_require_protected_apply_environment" {
       github                       = { repository = "example/platform", environment = "staging-coordinator" }
       administrator_role_arns      = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
       foundation_artifacts_enabled = true
+    }
+  }
+  expect_failures = [var.release_coordination]
+}
+
+run "optional_operator_wiring" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                  = { repository = "example/platform", environment = "staging-coordinator" }
+      operator_github         = { repository = "example/platform", environment = "staging-operator" }
+      administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+    }
+  }
+  assert {
+    condition     = output.release_operator.github.environment == "staging-operator" && output.release_operator.evidence_key_prefix == "operator-evidence/"
+    error_message = "The account root must forward optional operator trust and expose its scoped evidence prefix."
+  }
+}
+
+run "reject_operator_foundation_plan_subject_without_transport" {
+  command = plan
+  variables {
+    environment_apply_github = "staging"
+    release_coordination = {
+      github                  = { repository = "example/platform", environment = "staging-coordinator" }
+      operator_github         = { repository = "example/platform", environment = "staging-plan" }
+      administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+    }
+  }
+  expect_failures = [var.release_coordination]
+}
+
+run "reject_operator_foundation_apply_subject_without_transport" {
+  command = plan
+  variables {
+    environment_apply_github = "staging"
+    release_coordination = {
+      github                  = { repository = "example/platform", environment = "staging-coordinator" }
+      operator_github         = { repository = "example/platform", environment = "staging" }
+      administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
     }
   }
   expect_failures = [var.release_coordination]
