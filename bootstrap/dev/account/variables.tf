@@ -166,6 +166,10 @@ variable "release_coordination" {
     administrator_role_arns      = set(string)
     artifact_bucket_name         = optional(string)
     foundation_artifacts_enabled = optional(bool, false)
+    operator_github = optional(object({
+      repository  = string
+      environment = string
+    }))
   })
   default = null
 
@@ -190,6 +194,17 @@ variable "release_coordination" {
       ), lower(replace(var.release_coordination.github.environment, ":", "%3A")))
     )
     error_message = "Coordinator jobs must not reuse a foundation Terraform execution Environment subject."
+  }
+
+  validation {
+    condition = var.release_coordination == null ? true : (var.release_coordination.operator_github == null ? true : (
+      lower(var.release_coordination.operator_github.repository) != lower("${coalesce(var.owner_github, "unset")}/${coalesce(var.repo_github, "unset")}") ||
+      !contains(concat(
+        [lower(replace("${var.environment}-plan", ":", "%3A"))],
+        var.environment_apply_github == null ? [] : [lower(replace(var.environment_apply_github, ":", "%3A"))]
+      ), lower(replace(var.release_coordination.operator_github.environment, ":", "%3A")))
+    ))
+    error_message = "Operator jobs must not reuse a foundation Terraform execution Environment subject."
   }
 
   validation {

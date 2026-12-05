@@ -38,3 +38,8 @@ output "release_plan_artifacts" {
   description = "Protected plan storage and scoped transport roles; null when not configured."
   value       = length(module.release_coordination) == 0 ? null : module.release_coordination[0].artifacts
 }
+
+output "release_operator" {
+  description = "Optional protected release operator identity and evidence prefix."
+  value       = length(module.release_coordination) == 0 ? null : module.release_coordination[0].operator
+}
