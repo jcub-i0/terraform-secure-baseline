@@ -43,9 +43,58 @@ jobs:
         id: select
         run: python3 platform/scripts/deployment/foundation_release.py select
 
+  job-status:
+    name: Read job release preconditions
+    needs: resolve
+    # Disabled in source pending protected integration and live qualification.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ fromJSON(needs.resolve.outputs.selected).coordinator.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      jobs: ${{ steps.status.outputs.jobs }}
+    steps:
+      - name: Checkout protected platform code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: platform
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: -r platform/scripts/deployment/requirements-coordinator.txt
+      - name: Recheck protected target
+        id: select
+        run: python platform/scripts/deployment/foundation_release.py select
+      - name: Obtain read-only coordinator session
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.coordination.coordinator_role_arn }}
+          aws-region: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.region }}
+          allowed-account-ids: ${{ fromJSON(steps.select.outputs.selected).resolved.configuration.account_id }}
+          role-session-name: status-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          role-chaining: false
+          inline-session-policy: ${{ steps.select.outputs.status_policy }}
+      - name: Read affected job gates without reserving
+        id: status
+        run: python platform/scripts/deployment/foundation_release.py status
+      - name: Clear configured AWS credentials
+        if: always()
+        run: |
+          printf '%s\n' 'AWS_ACCESS_KEY_ID=' 'AWS_SECRET_ACCESS_KEY=' 'AWS_SESSION_TOKEN=' >> "$GITHUB_ENV"
+
   plan:
     name: Plan and publish foundation candidate
-    needs: resolve
+    needs: [resolve, job-status]
     # Removing this requires owner approval; dispatch inputs cannot enable AWS jobs.
     if: ${{ false }}
     runs-on: ubuntu-latest
@@ -56,6 +105,8 @@ jobs:
       id-token: write
     outputs:
       handoff: ${{ steps.publish.outputs.handoff }}
+    env:
+      RELEASE_JOBS: ${{ needs.job-status.outputs.jobs }}
     steps:
       - name: Checkout protected platform code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -116,7 +167,7 @@ jobs:
 
   approval:
     name: Approve saved foundation plan
-    needs: [resolve, plan]
+    needs: [resolve, plan, job-status]
     # Disabled pending protected recovery, writer controls and live qualification.
     if: ${{ false }}
     runs-on: ubuntu-latest
@@ -128,6 +179,7 @@ jobs:
     outputs:
       evidence: ${{ steps.seal.outputs.evidence }}
     env:
+      RELEASE_JOBS: ${{ needs.job-status.outputs.jobs }}
       RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
     steps:
       - name: Checkout protected platform code
@@ -164,7 +216,7 @@ jobs:
 
   admit:
     name: Admit approved foundation release
-    needs: [resolve, plan, approval]
+    needs: [resolve, plan, approval, job-status]
     # Disabled pending protected recovery, writer controls and live qualification.
     if: ${{ false }}
     runs-on: ubuntu-latest
@@ -177,6 +229,7 @@ jobs:
     outputs:
       grant: ${{ steps.admit.outputs.grant }}
     env:
+      RELEASE_JOBS: ${{ needs.job-status.outputs.jobs }}
       RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
       RELEASE_APPROVAL: ${{ needs.approval.outputs.evidence }}
     steps:
@@ -218,7 +271,7 @@ jobs:
 
   apply:
     name: Apply approved foundation plan
-    needs: [resolve, plan, approval, admit]
+    needs: [resolve, plan, approval, admit, job-status]
     # Disabled pending protected recovery, writer controls and live qualification.
     if: ${{ false }}
     runs-on: ubuntu-latest
@@ -231,6 +284,7 @@ jobs:
     outputs:
       evidence: ${{ steps.seal.outputs.evidence }}
     env:
+      RELEASE_JOBS: ${{ needs.job-status.outputs.jobs }}
       RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
       RELEASE_APPROVAL: ${{ needs.approval.outputs.evidence }}
       RELEASE_GRANT: ${{ needs.admit.outputs.grant }}
@@ -314,7 +368,7 @@ jobs:
 
   outcome:
     name: Record foundation release outcome
-    needs: [resolve, plan, approval, admit, apply]
+    needs: [resolve, plan, approval, admit, apply, job-status]
     # Disabled pending protected recovery, writer controls and live qualification.
     if: ${{ always() && false && needs.admit.result == 'success' }}
     runs-on: ubuntu-latest
@@ -325,6 +379,7 @@ jobs:
       actions: read
       id-token: write
     env:
+      RELEASE_JOBS: ${{ needs.job-status.outputs.jobs }}
       RELEASE_CANDIDATE: ${{ needs.plan.outputs.handoff }}
       RELEASE_GRANT: ${{ needs.admit.outputs.grant }}
       RELEASE_OUTCOME: ${{ needs.apply.outputs.evidence }}
