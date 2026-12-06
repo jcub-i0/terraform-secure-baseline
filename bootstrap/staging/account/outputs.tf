@@ -48,3 +48,8 @@ output "broker_artifact_publishers" {
   description = "Optional protected broker publication/promotion references."
   value       = length(module.release_coordination) == 0 ? {} : module.release_coordination[0].broker_artifacts
 }
+
+output "job_admission_controllers" {
+  description = "Optional protected job-admission controller references."
+  value       = length(module.release_coordination) == 0 ? {} : module.release_coordination[0].job_admission_controllers
+}
