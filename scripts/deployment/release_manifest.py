@@ -214,11 +214,15 @@ def prepare_plan(resolved, *, source, execution, coordinator_status, application
     if "broker_artifact" in target:
         from broker_artifact import promoted_inputs
         inputs["broker_lambda_package"] = promoted_inputs(target, source, foundation, inputs.get("admission_generation"))
-    context = {"target_id": resolved["id"], "target_sha256": resolved["sha256"], "source": deepcopy(source),
+    jobs = deepcopy(coordinator_status.get("jobs", []))
+    if "jobs" in coordinator_status:
+        from job_release import check_application_inputs
+        check_application_inputs(target, jobs, inputs)
+    context = {"jobs_sha256": digest(jobs), "target_id": resolved["id"], "target_sha256": resolved["sha256"], "source": deepcopy(source),
                "foundation": foundation, "inputs_sha256": sha256(canonical(inputs)), "lockfile_sha256": sha256(lockfile),
                "workflow_sha": execution["workflow_sha"], "plan_job": policy["plan_job"], "apply_job": policy["apply_job"]}
     return {"resolved": deepcopy(resolved), "source": deepcopy(source), "execution": deepcopy(execution),
-            "foundation": foundation, "inputs": inputs, "context": context,
+            "foundation": foundation, "jobs": jobs, "inputs": inputs, "context": context,
             "toolchain": {"terraform_version": terraform_version, "lockfile_sha256": sha256(lockfile)},
             "backend": {k: v for k, v in target["backend"].items() if k != "workspace"}}
 
@@ -265,7 +269,7 @@ def build_manifest(prepared, bundle, object_version):
     expected_checksums = "".join(f"{sha256(files[name])}  {name}\n" for name in (PLAN_FILE, TEXT_FILE, METADATA_FILE))
     require(files[CHECKSUM_FILE] == expected_checksums.encode("utf-8"), "PLAN_CHECKSUMS_CHANGED")
     manifest = {
-        "schema_version": 1, "kind": "application", "mode": resolved["mode"],
+        "schema_version": 2, "jobs": deepcopy(prepared["jobs"]), "kind": "application", "mode": resolved["mode"],
         "target": {k: deepcopy(resolved[k]) for k in ("id", "origin", "sha256", "configuration")},
         "source": deepcopy(prepared["source"]), "execution": deepcopy(execution),
         "inputs": {INPUT_FILE: sha256(files[INPUT_FILE])}, "toolchain": deepcopy(prepared["toolchain"]),
@@ -310,7 +314,7 @@ def verify_release(manifest_bytes, *, prepared, approval, executor, bundle, down
             and canonical(executor) == canonical(executor_binding(prepared)), "APPROVAL_BINDING_MISMATCH")
     manifest = json_bytes(manifest_bytes)
     require(isinstance(manifest, dict) and type(manifest.get("schema_version")) is int
-            and manifest["schema_version"] == 1 and isinstance(manifest.get("target"), dict), "INVALID_MANIFEST")
+            and manifest["schema_version"] == 2 and isinstance(manifest.get("target"), dict), "INVALID_MANIFEST")
     expected = json_bytes(build_manifest(prepared, bundle, downloaded_object))
     # Unrelated registry edits may advance its commit. The selected entry must
     # still match exactly; retain the independently approved historical origin.
@@ -322,7 +326,7 @@ def verify_release(manifest_bytes, *, prepared, approval, executor, bundle, down
     require(canonical(manifest) == canonical(expected), "MANIFEST_CHANGED")
     target = prepared["resolved"]["configuration"]
     binding = {
-        "schema_version": 1, "scope": scope(target), "kind": "application", "mode": manifest["mode"],
+        "schema_version": 2, "jobs": deepcopy(prepared["jobs"]), "scope": scope(target), "kind": "application", "mode": manifest["mode"],
         "target_id": manifest["target"]["id"],
         "backend": {k: target["backend"][k] for k in ("bucket", "key", "region", "workspace")},
         "executor": executor_binding(prepared), "source_revision": prepared["source"]["revision"],
