@@ -1,367 +1,354 @@
 #!/usr/bin/env python3
-"""Protected broker candidates. Publication is not promotion or activation.
+"""Protected Plan workflow adapter. AWS jobs remain disabled in application-release.yml.
 
-The reviewed release file is an administrator attestation of a successful
-application release and its narrow resource inventory. GitHub evidence checks
-its run/jobs; it does not establish live AWS drift, network rules or fencing.
+Only protected workflow code may supply the environment/handoffs consumed here.
+This runner produces candidates, never approvals, reservations or execution claims.
+Application Terraform, providers and modules are reviewed privileged code.
 """
 
 import argparse
-from copy import deepcopy
+import base64
 from io import BytesIO
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
-from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+from urllib.parse import quote
+from urllib.request import Request, HTTPRedirectHandler, build_opener
+from zipfile import ZipFile, ZIP_DEFLATED
 
-import application_release_plan as plan
-import application_release_apply as apply
-import release_manifest as rm
 import release_coordinator as rc
+import release_manifest as rm
 
 ROOT = Path(__file__).resolve().parents[2]
-LAMBDA = ROOT / 'modules/ecs_job_broker/lambda'
-sys.path.insert(0, str(LAMBDA))
-from catalog import load_catalog
-
-MAX_PACKAGE = 128 * 1024 * 1024  # Local memory/decompression guard, not a service quota.
-CONFIG_ROOT = '.github/broker-artifacts'
-
-
-def exact_file(root, relative):
-    parts = rm.relative_path(relative).parts
-    path = Path(root)
-    for part in parts:
-        path /= part
-        rm.require(not path.is_symlink(), 'SYMLINK_INPUT')
-    return plan.regular_bytes(path)
+INPUT_SOURCE = "application-inputs.json"
+IDENTITY_KEYS = {
+    "repository": "GITHUB_REPOSITORY", "workflow_ref": "GITHUB_WORKFLOW_REF",
+    "workflow_sha": "GITHUB_WORKFLOW_SHA", "commit_sha": "GITHUB_SHA",
+    "run_id": "GITHUB_RUN_ID", "ref": "GITHUB_REF", "actor": "GITHUB_ACTOR",
+    "triggering_actor": "GITHUB_TRIGGERING_ACTOR", "job": "GITHUB_JOB",
+}
 
 
-def select(raw, applications, identifier, execution):
-    registry = rm.json_bytes(raw)
-    rm.fields(registry, 'schema_version targets', 'INVALID_REGISTRY')
-    rm.require(type(registry['schema_version']) is int and registry['schema_version'] == 1, 'INVALID_REGISTRY')
-    policy = registry['targets'][identifier]
-    rm.fields(policy, 'application_target publisher_environment publisher_role_arn', 'INVALID_PUBLISHER')
-    resolved = rm.resolve_target(applications, origin={'repository': execution['repository'], 'revision': execution['commit_sha']},
-                                 target_id=policy['application_target'], mode='apply')
-    target = resolved['configuration']
-    # A promoted version is a consumer selection, not publisher authority.
-    application = deepcopy(target)
-    application.pop('broker_artifact', None)
-    ref = target['execution']['workflow_ref'].split('@', 1)[1]
-    rm.require(execution['run_attempt'] == 1 and execution['repository'] == target['execution']['repository']
-               and execution['workflow_ref'] == f"{execution['repository']}/.github/workflows/broker-artifact.yml@{ref}"
-               and execution['ref'] == ref and execution['workflow_sha'] == execution['commit_sha'], 'PUBLISHER_WORKFLOW_CHANGED')
-    forbidden = {target['execution'][k].lower() for k in ('plan_environment', 'apply_environment')}
-    prefix = f"arn:{target['coordination']['table_arn'].split(':')[1]}:iam::{target['account_id']}:role/release-artifacts/"
-    expected = f"{prefix}{target['cloud_name']}-{target['environment']}-{target['application_id']}-broker-publisher"
-    rm.require(rc.text(policy['publisher_environment']) and not any(c in policy['publisher_environment'] for c in '*?')
-               and policy['publisher_environment'].lower() not in forbidden and policy['publisher_role_arn'] == expected,
-               'PUBLISHER_AUTHORITY_CHANGED')
-    return {'id': identifier, 'application_target': policy['application_target'], 'application': application,
-            'publisher': deepcopy(policy), 'key_prefix': f"broker-artifacts/{target['application_id']}/"}
-
-
-def recipe(selected, raw):
-    value = rm.json_bytes(raw)
-    rm.fields(value, 'schema_version source_release inventory runtime catalog approval', 'INVALID_RELEASE_FILE')
-    rm.require(type(value['schema_version']) is int and value['schema_version'] == 1, 'INVALID_RELEASE_FILE')
-    target = selected['application']
-    operation = value['source_release']
-    binding = operation['binding']
-    context = rc.TrustedContext(rm.scope(target), target['coordination']['parameter_name'], frozenset({'status'}))
-    controller = rc.Coordinator(rc.MemoryStore(), context, lambda _: None)
-    controller._binding(binding)
-    # Validated source evidence is protected review input, never a dispatch body.
-    rm.require(operation['state'] == 'COMPLETED' and operation['outcome'] == 'SUCCEEDED'
-               and operation['operation_id'] == rc.operation_id(binding) and operation['binding_sha256'] == rc.digest(binding)
-               and binding['kind'] == 'application' and binding['mode'] == 'apply'
-               and binding['target_id'] == selected['application_target']
-               and binding['backend'] == {k: target['backend'][k] for k in ('bucket','key','region','workspace')}
-               and binding['executor']['workflow_ref'] == target['execution']['workflow_ref']
-               and binding['executor']['repository'] == target['execution']['repository']
-               and binding['executor']['job'] == 'apply' and binding['executor']['run_attempt'] == 1,
-               'SOURCE_RELEASE_NOT_ACCEPTED')
-    approval = value['approval']
-    rm.fields(approval, 'uri sha256', 'INVALID_APPROVAL_REFERENCE')
-    rm.require(rc.text(approval['uri']) and rc.is_digest(approval['sha256']), 'INVALID_APPROVAL_REFERENCE')
-    runtime, catalog, inventory = value['runtime'], value['catalog'], value['inventory']
-    rm.fields(runtime, 'schema_version application_id environment function_arn ledger_table_arn request_queue_arn completion_queue_arn requests', 'INVALID_RUNTIME')
-    rm.fields(runtime['requests'], 'gate_table_arn catalog_approvals', 'INVALID_RUNTIME')
-    scope = f"arn:{target['coordination']['table_arn'].split(':')[1]}"
-    regional = f"{target['region']}:{target['account_id']}"
-    name = f"{target['cloud_name']}-{target['environment']}-{target['application_id']}"
-    expected = {'application_id': target['application_id'], 'environment': target['environment'],
-                'function_arn': f'{scope}:lambda:{regional}:function:{name}-job-broker',
-                'ledger_table_arn': f'{scope}:dynamodb:{regional}:table/{name}-job-execution-ledger',
-                'request_queue_arn': f'{scope}:sqs:{regional}:{name}-job-broker-requests',
-                'completion_queue_arn': f'{scope}:sqs:{regional}:{name}-job-broker-completion'}
-    rm.require(type(runtime['schema_version']) is int and runtime['schema_version'] == 1
-               and all(runtime[k] == v for k,v in expected.items())
-               and runtime['requests']['gate_table_arn'] == f'{scope}:dynamodb:{regional}:table/{name}-job-admission-gate', 'RUNTIME_SCOPE_CHANGED')
-    approvals = runtime['requests']['catalog_approvals']
-    rm.fields(approvals, 'approved_cluster_arn approved_private_subnet_ids approved_security_groups_by_job', 'INVALID_NETWORK_APPROVAL')
-    parsed = load_catalog(rc.canonical(catalog).decode(), approved_cluster_arn=approvals['approved_cluster_arn'],
-                          approved_private_subnet_ids=frozenset(approvals['approved_private_subnet_ids']),
-                          approved_security_groups_by_job={k:frozenset(v) for k,v in approvals['approved_security_groups_by_job'].items()})
-    rm.require(parsed.application_id == target['application_id'] and parsed.environment == target['environment']
-               and parsed.cluster_arn.startswith(f'{scope}:ecs:{regional}:cluster/'), 'CATALOG_SCOPE_CHANGED')
-    rm.fields(inventory, 'jobs producer_roles', 'INVALID_INVENTORY')
-    rm.require(inventory['jobs'] == {k:v['binding'] for k,v in catalog['jobs'].items()}, 'JOB_IDENTITIES_CHANGED')
-    producers = inventory['producer_roles']
-    rm.require(isinstance(producers, dict) and all(k.startswith(f'{scope}:iam::{target["account_id"]}:role/')
-               and not any(c in k for c in '*?') for k in producers), 'PRODUCER_SCOPE_CHANGED')
-    rm.require(set(producers.values()) == set(parsed.producers_by_role_id)
-               and len(producers) == len(set(producers.values())), 'PRODUCER_IDENTITIES_CHANGED')
-    return value
-
-
-def verify_source_release(value, token, fetch=plan.github_request):
-    executor = value['source_release']['binding']['executor']
-    prefix = f"repos/{executor['repository']}/actions/runs/{executor['run_id']}"
-    run = rm.json_bytes(fetch(prefix, token))
-    expected_path = executor['workflow_ref'].removeprefix(executor['repository'] + '/').split('@')[0]
-    rm.require(str(run['id']) == executor['run_id'] and run['run_attempt'] == 1 and run['event'] == 'workflow_dispatch'
-               and run['head_sha'] == executor['workflow_sha'] and run['path'] == expected_path
-               and run['head_branch'] == executor['workflow_ref'].split('@',1)[1].removeprefix('refs/heads/')
-               and run['repository']['full_name'] == executor['repository'] and run['head_repository']['full_name'] == executor['repository']
-               and run['status'] == 'completed' and run['conclusion'] == 'success', 'SOURCE_WORKFLOW_NOT_SUCCESSFUL')
-    jobs = rm.json_bytes(fetch(prefix + '/attempts/1/jobs?per_page=100', token))
-    rm.require(jobs['total_count'] == len(jobs['jobs']) <= 100, 'INCOMPLETE_SOURCE_JOB_EVIDENCE')
-    for name in ('Apply approved saved plan', 'Record application release outcome'):
-        matches = [job for job in jobs['jobs'] if job['name'] == name]
-        rm.require(len(matches) == 1 and str(matches[0]['run_id']) == executor['run_id']
-                   and matches[0]['head_sha'] == executor['workflow_sha'] and matches[0]['status'] == 'completed'
-                   and matches[0]['conclusion'] == 'success', 'SOURCE_JOB_NOT_SUCCESSFUL')
-
-
-def zip_bytes(files):
-    output = BytesIO()
-    with ZipFile(output, 'w', compression=ZIP_DEFLATED, compresslevel=9) as archive:
-        for name, data in sorted(files.items()):
-            rm.relative_path(name)
-            entry = ZipInfo(name, (1980,1,1,0,0,0))
-            entry.compress_type = ZIP_DEFLATED
-            entry.create_system = 3
-            entry.external_attr = 0o100644 << 16
-            archive.writestr(entry, data)
-    result = output.getvalue()
-    rm.require(len(result) <= MAX_PACKAGE and sum(map(len, files.values())) <= MAX_PACKAGE, 'PACKAGE_TOO_LARGE')
+def identity(env):
+    rm.require(env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+               and env.get("RELEASE_REF_PROTECTED") == "true", "UNPROTECTED_WORKFLOW")
+    result = {key: env[value] for key, value in IDENTITY_KEYS.items()}
+    result["run_attempt"] = int(env["GITHUB_RUN_ATTEMPT"])
+    rm.require(result["run_id"].isdigit() and result["run_attempt"] > 0
+               and all(rc.is_digest(result[k], 40) for k in ("workflow_sha", "commit_sha")), "INVALID_EXECUTION")
+    # Partial reruns can inherit outputs, including grants, from an earlier attempt.
+    # Retry through a fresh dispatch, Plan and approval instead.
+    rm.require(result["run_attempt"] == 1, "FRESH_DISPATCH_REQUIRED")
     return result
 
 
-def build(selected, value, execution, vendor, root=ROOT):
-    root = Path(root)
-    files = {}
-    for path in sorted(Path(vendor).rglob('*')):
-        rm.require(not path.is_symlink(), 'SYMLINK_DEPENDENCY')
-        if path.is_file():
-            relative = path.relative_to(vendor).as_posix()
-            # pip's CLI shebangs and install records contain machine-specific
-            # paths. Lambda needs the package modules and distribution metadata.
-            if relative.startswith('bin/') or ('.dist-info/' in relative and path.name in {'RECORD','INSTALLER','REQUESTED','direct_url.json'}):
-                continue
-            rm.require(path.suffix not in {'.pth','.pyc'} and '__pycache__' not in path.parts, 'UNAPPROVED_DEPENDENCY_FILE')
-            files[relative] = plan.regular_bytes(path)
-    source = root/'modules/ecs_job_broker/lambda'
-    sources = {p.name:exact_file(root,p.relative_to(root).as_posix()) for p in sorted(source.glob('*.py'))}
-    rm.require(sources and not set(sources) & set(files) and not {'runtime.json','catalog.json'} & set(files), 'PACKAGE_SOURCE_COLLISION')
-    files.update(sources)
-    files['runtime.json'], files['catalog.json'] = rc.canonical(value['runtime']), rc.canonical(value['catalog'])
-    package = zip_bytes(files)
-    candidate = {'schema_version':1, 'execution_allowed':False, 'target_id':selected['id'],
-                 'selection_sha256':rc.digest(selected), 'release_sha256':rc.digest(value),
-                 'application_id':selected['application']['application_id'], 'environment':selected['application']['environment'],
-                 'account_id':selected['application']['account_id'], 'region':selected['application']['region'],
-                 'source_release':value['source_release'], 'inventory':value['inventory'], 'approval':value['approval'],
-                 'admission_generation':value['catalog']['admission_generation'],
-                 'runtime_sha256':rm.sha256(files['runtime.json']), 'catalog_sha256':rm.sha256(files['catalog.json']),
-                 'zip_sha256':rm.sha256(package), 'source_files':{k:rm.sha256(v) for k,v in sources.items()},
-                 'sdk_lock_sha256':rm.sha256(exact_file(root,'modules/ecs_job_broker/lambda/requirements-sdk.lock')),
-                 'build':{k:execution[k] for k in ('repository','workflow_ref','workflow_sha','commit_sha','run_id','run_attempt')}}
-    return package, candidate
+def select_target(registry, coordinators, target_id, source_ref, execution):
+    resolved = rm.resolve_target(registry, origin={"repository": execution["repository"],
+                                 "revision": execution["commit_sha"]}, target_id=target_id, mode="apply")
+    target = resolved["configuration"]
+    policy = target["execution"]
+    rm.require(execution["repository"] == policy["repository"]
+               and execution["workflow_ref"] == policy["workflow_ref"]
+               and execution["ref"] == policy["workflow_ref"].split("@", 1)[1]
+               and policy["plan_job"] == "plan" and policy["apply_job"] == "apply", "WORKFLOW_CHANGED")
+    # This first workflow admits branch heads. Tag/release admission is separate policy work.
+    rm.require(source_ref in target["source"]["allowed_refs"] and source_ref.startswith("refs/heads/"), "SOURCE_NOT_ADMITTED")
+    repo = target["source"]["repository"]
+    rm.require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) is not None, "INVALID_SOURCE_REPOSITORY")
+    coordinator = rm.json_bytes(coordinators)[target["coordination"]["table_arn"]]
+    rm.fields(coordinator, "environment cmk_arn", "INVALID_COORDINATOR_CONFIGURATION")
+    rm.require(rc.text(coordinator["environment"]) and coordinator["environment"].lower() not in
+               {policy["plan_environment"].lower(), policy["apply_environment"].lower()}, "SHARED_COORDINATOR_ENVIRONMENT")
+    partition = target["coordination"]["table_arn"].split(":")[1]
+    prefix = f"arn:{partition}:kms:{target['region']}:{target['account_id']}:key/"
+    rm.require(coordinator["cmk_arn"].startswith(prefix) and len(coordinator["cmk_arn"]) > len(prefix)
+               and not any(c in coordinator["cmk_arn"] for c in "*?"), "INVALID_COORDINATOR_KEY")
+    return {"resolved": resolved, "coordinator": coordinator, "source_ref": source_ref}
 
 
-def dependency_install(root, vendor, run=subprocess.run):
-    rm.require(sys.version_info[:2] == (3,12), 'PYTHON_TOOLCHAIN_CHANGED')
-    # Exact reviewed wheel hashes; no source distributions, hooks or ambient indexes.
-    lock = root/'modules/ecs_job_broker/lambda/requirements-sdk.lock'
-    with tempfile.TemporaryDirectory(prefix='broker-wheels-') as directory:
-        run([sys.executable,'-m','pip','download','--isolated','--disable-pip-version-check','--only-binary=:all:',
-             '--require-hashes','--no-deps','--index-url','https://pypi.org/simple','-r',str(lock),'-d',directory], check=True)
-        run([sys.executable,'-m','pip','install','--isolated','--disable-pip-version-check','--only-binary=:all:',
-             '--require-hashes','--no-deps','--no-index','--find-links',directory,'--no-compile','-r',str(lock),'--target',str(vendor)], check=True)
+def status_policy(selected):
+    if 'job_targets' in selected:
+        from job_release import status_policy as job_status_policy
+        return job_status_policy(selected)
+    target = selected["resolved"]["configuration"]
+    table = target["coordination"]["table_arn"]
+    suffix = "amazonaws.com.cn" if table.split(":")[1] == "aws-cn" else "amazonaws.com"
+    return {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": "dynamodb:GetItem", "Resource": table},
+        {"Effect": "Allow", "Action": ["kms:Decrypt", "kms:DescribeKey"],
+         "Resource": selected["coordinator"]["cmk_arn"], "Condition": {"StringEquals": {
+             "kms:ViaService": f"dynamodb.{target['region']}.{suffix}", "kms:CallerAccount": target["account_id"]}}},
+    ]}
 
 
-def put_version(s3, storage, key, body, content_type):
-    response = s3.put_object(Bucket=storage['bucket'], Key=key, Body=body, ContentType=content_type,
-                             ServerSideEncryption='aws:kms', SSEKMSKeyId=storage['kms_key_id'], BucketKeyEnabled=True)
-    version = response.get('VersionId')
-    rm.require(rc.text(version) and version != 'null', 'VERSIONED_PUBLICATION_REQUIRED')
-    observed = s3.get_object(Bucket=storage['bucket'], Key=key, VersionId=version)
-    rm.require(observed.get('VersionId') == version and observed.get('ServerSideEncryption') == 'aws:kms'
-               and observed.get('SSEKMSKeyId') == storage['kms_key_id']
-               and observed['Body'].read(MAX_PACKAGE+1) == body, 'PUBLISHED_VERSION_CHANGED')
-    return {'bucket':storage['bucket'], 'key':key, 'version_id':version, 'sha256':rm.sha256(body)}
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise rm.ManifestError("GITHUB_REDIRECT_REFUSED")
 
 
-def publish(selected, value, execution, package, candidate, expected_digest, s3):
-    rm.require(execution['job'] == 'publish' and execution['run_attempt'] == 1, 'WRONG_PUBLISH_JOB')
-    rm.require(rc.digest(candidate) == expected_digest and candidate['zip_sha256'] == rm.sha256(package)
-               and candidate['selection_sha256'] == rc.digest(selected) and candidate['release_sha256'] == rc.digest(value)
-               and candidate['build'] == {k:execution[k] for k in ('repository','workflow_ref','workflow_sha','commit_sha','run_id','run_attempt')},
-               'CANDIDATE_CHANGED')
-    storage = selected['application']['artifacts']
-    prefix = f"{selected['key_prefix']}{execution['run_id']}/1/"
-    package_ref = put_version(s3, storage, prefix+'broker.zip', package, 'application/zip')
-    manifest = {**candidate, 'package':package_ref}
-    manifest_ref = put_version(s3, storage, prefix+'manifest.json', rc.canonical(manifest), 'application/json')
-    return {'schema_version':1, 'execution_allowed':False, 'status':'CANDIDATE_PUBLISHED', 'package':package_ref, 'manifest':manifest_ref}
+def github_request(path, token, method="GET"):
+    request = Request("https://api.github.com/" + path, method=method, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "terraform-secure-baseline-release"})
+    with build_opener(NoRedirect()).open(request, timeout=30) as response:
+        return response.read()
 
 
-def validate_promotion(target):
-    promotion = target['broker_artifact']
-    rm.fields(promotion, 'manifest receipt', 'INVALID_PROMOTION')
-    manifest, receipt = promotion['manifest'], promotion['receipt']
-    rm.fields(receipt, 'schema_version execution_allowed status package manifest', 'INVALID_PUBLICATION_RECEIPT')
-    rm.require(type(receipt['schema_version']) is int and receipt['schema_version'] == 1
-               and receipt['execution_allowed'] is False and receipt['status'] == 'CANDIDATE_PUBLISHED'
-               and manifest['schema_version'] == 1 and manifest['execution_allowed'] is False
-               and receipt['package'] == manifest['package'] and receipt['manifest']['sha256'] == rc.digest(manifest)
-               and manifest['zip_sha256'] == receipt['package']['sha256']
-               and all(manifest[k] == target[k] for k in ('application_id','environment','account_id','region')),
-               'PROMOTION_BINDING_CHANGED')
-    prefix = f"broker-artifacts/{target['application_id']}/{manifest['build']['run_id']}/1/"
-    for kind, filename in (('package','broker.zip'),('manifest','manifest.json')):
-        reference = receipt[kind]
-        rm.fields(reference, 'bucket key version_id sha256', 'INVALID_VERSION_REFERENCE')
-        rm.require(reference['bucket'] == target['artifacts']['bucket'] and reference['key'] == prefix+filename
-                   and rc.text(reference['version_id']) and reference['version_id'] != 'null'
-                   and rc.is_digest(reference['sha256']), 'PROMOTED_OBJECT_CHANGED')
-    rm.require(all(rc.is_digest(manifest[k]) for k in ('runtime_sha256','catalog_sha256','sdk_lock_sha256')),
-               'INVALID_PROMOTED_DIGEST')
-    binding = manifest['source_release']['binding']
-    rm.require(manifest['source_release']['state'] == 'COMPLETED' and manifest['source_release']['outcome'] == 'SUCCEEDED'
-               and binding['scope'] == rm.scope(target) and binding['kind'] == 'application'
-               and binding['backend'] == {k:target['backend'][k] for k in ('bucket','key','region','workspace')}, 'PROMOTED_RELEASE_SCOPE_CHANGED')
-    return promotion
+def resolve_source(selected, token, fetch=github_request):
+    target = selected["resolved"]["configuration"]
+    repo = target["source"]["repository"]
+    ref = selected["source_ref"]
+    branch = rm.json_bytes(fetch(f"repos/{repo}/branches/{quote(ref.removeprefix('refs/heads/'), safe='')}", token))
+    rm.require(branch.get("protected") is True and rc.is_digest(branch.get("commit", {}).get("sha"), 40),
+               "SOURCE_BRANCH_NOT_PROTECTED")
+    return {"repository": repo, "root": target["source"]["root"], "ref": ref, "revision": branch["commit"]["sha"]}
 
 
-def promoted_inputs(target, source, foundation, generation):
-    promotion = validate_promotion(target)
-    manifest = promotion['manifest']
-    rm.require(manifest['source_release']['binding']['source_revision'] == source['revision']
-               and manifest['source_release']['binding']['foundation'] == foundation
-               and generation == manifest['admission_generation'], 'STALE_BROKER_APPROVAL')
-    return {k:promotion['receipt']['package'][k] for k in ('bucket','key','version_id')}
+def observe_status(selected, store, client=None):
+    target = selected["resolved"]["configuration"]
+    context = rc.TrustedContext(rm.scope(target), target["coordination"]["parameter_name"], frozenset({"status"}))
+    observed = rc.Coordinator(store, context, lambda _: None).execute("status")
+    rm._foundation(target, observed)
+    result = {k: observed[k] for k in ("schema_version", "command", "status", "execution_allowed", "scope",
+                                      "eligibility", "eligibility_epoch", "publication")}
+    if 'job_targets' in selected:
+        from job_release import observe
+        result['jobs'] = observe(selected['job_targets'], client)[0]
+    return result
 
 
-def fetch_promoted(target, s3):
-    promotion = validate_promotion(target)
-    manifest, reference = promotion['manifest'], promotion['receipt']['package']
-    response = s3.get_object(**{k:reference[v] for k,v in (('Bucket','bucket'),('Key','key'),('VersionId','version_id'))})
-    body = response['Body'].read(MAX_PACKAGE+1)
-    rm.require(len(body) <= MAX_PACKAGE and response.get('VersionId') == reference['version_id']
-               and response.get('ServerSideEncryption') == 'aws:kms' and response.get('SSEKMSKeyId') == target['artifacts']['kms_key_id']
-               and rm.sha256(body) == reference['sha256'], 'PROMOTED_PACKAGE_CHANGED')
-    with ZipFile(BytesIO(body)) as archive:
-        entries = archive.infolist()
-        rm.require(sum(item.file_size for item in entries) <= MAX_PACKAGE and len({item.filename for item in entries}) == len(entries), 'INVALID_PACKAGE_ENTRIES')
-        for item in entries:
-            rm.relative_path(item.filename)
-            rm.require((item.external_attr >> 16) & 0o170000 != 0o120000, 'PACKAGE_SYMLINK')
-        runtime, catalog = archive.read('runtime.json'), archive.read('catalog.json')
-    rm.require(rm.sha256(runtime) == manifest['runtime_sha256'] and rm.sha256(catalog) == manifest['catalog_sha256'], 'PACKAGE_CONFIGURATION_CHANGED')
-    value = {k:manifest[k] for k in ('schema_version','source_release','inventory','approval')}
-    value.update(runtime=rm.json_bytes(runtime), catalog=rm.json_bytes(catalog))
-    recipe({'application':target,'application_target':manifest['source_release']['binding']['target_id']}, rc.canonical(value))
-    return value
+def check_role(sts, expected):
+    observed = sts.get_caller_identity()
+    parts = expected.split(":", 5)
+    prefix = f"arn:{parts[1]}:sts::{parts[4]}:assumed-role/{expected.rsplit('/', 1)[1]}/"
+    rm.require(observed["Account"] == parts[4] and observed["Arn"].startswith(prefix), "AWS_IDENTITY_CHANGED")
 
 
-def check_deployment(values, prepared, value):
-    # A new Lambda makes the aggregate broker output unknown during Plan.
-    # Require only established inventory outputs; inspect queue/ledger resources
-    # directly and check the new function's known configuration below.
-    outputs = {k:values['outputs'][k]['value'] for k in ('jobs','scheduler','job_infrastructure','foundation')}
-    jobs = outputs['jobs']
-    bindings = {k:{'task_definition_arn':j['task_definition']['arn'], 'execution_role_arn':j['execution_role']['arn'],
-                   'task_role_arn':j['task_role']['arn'], 'launcher_role_arn':j['launcher_role']['arn']} for k,j in jobs.items()}
-    rm.require(bindings == value['inventory']['jobs'], 'PLANNED_JOB_IDENTITIES_CHANGED')
-    roles = outputs['scheduler']['execution_roles']
-    producers = value['inventory']['producer_roles']
-    rm.require(all(producers.get(role['arn']) == role['unique_id'] for role in roles.values())
-               and set(producers) == {r['arn'] for r in roles.values()} | set(prepared['inputs'].get('on_demand_producer_role_arns', [])), 'PLANNED_PRODUCERS_CHANGED')
-    runtime = value['runtime']
-    network = runtime['requests']['catalog_approvals']
-    rm.require(network['approved_cluster_arn'] == outputs['foundation']['ecs']['cluster_arn']
-               and set(network['approved_private_subnet_ids']) <= set(outputs['foundation']['network']['compute_private_subnet_ids_by_az'].values()),
-               'PLANNED_FOUNDATION_NETWORK_CHANGED')
-    resources = apply.state_resources(values['root_module'])
-    queue_arns = {r['values'].get('arn') for r in resources if r['type'] == 'aws_sqs_queue'}
-    ledger_arns = {r['values'].get('arn') for r in resources if r['type'] == 'aws_dynamodb_table'}
-    rm.require({runtime['request_queue_arn'], runtime['completion_queue_arn']} <= queue_arns
-               and runtime['ledger_table_arn'] in ledger_arns
-               and outputs['job_infrastructure']['admission_gate']['table_arn'] == runtime['requests']['gate_table_arn'], 'PLANNED_RUNTIME_CHANGED')
-    functions = [r['values'] for r in resources if r['type'] == 'aws_lambda_function']
-    package = prepared['inputs']['broker_lambda_package']
-    rm.require(len(functions) == 1 and functions[0]['function_name'] == runtime['function_arn'].split(':')[-1]
-               and functions[0]['s3_bucket'] == package['bucket'] and functions[0]['s3_key'] == package['key']
-               and functions[0]['s3_object_version'] == package['version_id'] and functions[0]['runtime'] == 'python3.12'
-               and functions[0]['handler'] == 'broker.lambda_handler' and functions[0]['architectures'] == ['x86_64']
-               and functions[0]['kms_key_arn'] == outputs['foundation']['security']['lambda_kms_key_arn'], 'PLANNED_BROKER_PACKAGE_CHANGED')
-    apply.disabled_resources(resources)
+def aws_session(env, region, expected_role):
+    import boto3
+    from botocore.config import Config
+
+    # Explicit credentials only; never resolve profiles, instance roles or web-identity fallback here.
+    credentials = [env[k] for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")]
+    rm.require(all(credentials), "AWS_CREDENTIALS_REQUIRED")
+    session = boto3.Session(aws_access_key_id=credentials[0], aws_secret_access_key=credentials[1],
+                            aws_session_token=credentials[2], region_name=region)
+    config = Config(retries={"total_max_attempts": 1}, connect_timeout=10, read_timeout=30,
+                    ignore_configured_endpoint_urls=True)
+    check_role(session.client("sts", config=config), expected_role)
+    return lambda service: session.client(service, config=config)
+
+
+def regular_bytes(path):
+    rm.require(path.is_file() and not path.is_symlink(), "REGULAR_FILE_REQUIRED")
+    return path.read_bytes()
+
+
+def write_private(path, value):
+    with path.open("xb") as output:
+        os.chmod(path, 0o600)
+        output.write(value)
+
+
+def git_head(checkout):
+    return subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], stderr=subprocess.DEVNULL).decode().strip()
+
+
+def git_clean(checkout):
+    return subprocess.run(["git", "-C", str(checkout), "diff", "--quiet", "HEAD", "--"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0
+
+
+def prepare(selected, source, status, execution, checkout):
+    rm.require(git_head(checkout) == source["revision"] and git_clean(checkout), "SOURCE_CHECKOUT_CHANGED")
+    root = rm.checkout_root(checkout, source["root"])
+    # Defaults remain in reviewed .tf code; all explicit root inputs use one JSON file.
+    forbidden = [p for p in root.iterdir() if p.name in {"terraform.tfvars", "terraform.tfvars.json"}
+                 or p.name.endswith((".auto.tfvars", ".auto.tfvars.json", ".tfstate", ".tfstate.backup"))]
+    rm.require(not forbidden, "AMBIENT_ROOT_INPUTS")
+    prepared = rm.prepare_plan(selected["resolved"], source=source, execution=execution,
+                               coordinator_status=status, application_inputs=regular_bytes(root / INPUT_SOURCE),
+                               lockfile=regular_bytes(root / rm.LOCK_FILE),
+                               terraform_version=selected["resolved"]["configuration"]["terraform_version"])
+    return root, prepared
+
+
+def terraform_environment(env, work, target):
+    # Do not pass GitHub tokens, OIDC request endpoints, TF_VAR/TF_CLI_ARGS, AWS profiles,
+    # credential-process settings, endpoint overrides or caller Terraform CLI configuration.
+    result = {k: env[k] for k in ("PATH", "HOME") if k in env}
+    result.update({k: env[k] for k in (*IDENTITY_KEYS.values(), "GITHUB_RUN_ATTEMPT",
+                                      "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")})
+    result.update({"TF_IN_AUTOMATION": "true", "TF_INPUT": "false", "TF_WORKSPACE": "default",
+                   "TF_CLI_CONFIG_FILE": str(work / "terraform.rc"), "CHECKPOINT_DISABLE": "1",
+                   "AWS_REGION": target["region"], "AWS_DEFAULT_REGION": target["region"],
+                   "AWS_CONFIG_FILE": "/dev/null", "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
+                   "AWS_EC2_METADATA_DISABLED": "true", "TMPDIR": str(work / "tmp"),
+                   "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
+    return result
+
+
+def verify_backend(root, expected):
+    backend = rm.json_bytes(regular_bytes(root / ".terraform/terraform.tfstate"))["backend"]
+    rm.require(backend["type"] == "s3", "BACKEND_CHANGED")
+    actual = backend["config"]
+    rm.require(all(rc.canonical(actual.get(k)) == rc.canonical(v) for k, v in expected.items()), "BACKEND_CHANGED")
+    # These settings redirect credential/account/endpoint selection beyond the protected backend.
+    selectors = {"profile", "access_key", "secret_key", "token", "role_arn", "assume_role",
+                 "assume_role_with_web_identity", "shared_credentials_file", "shared_credentials_files",
+                 "shared_config_files", "skip_credentials_validation", "skip_requesting_account_id"}
+    def populated(value):
+        if isinstance(value, dict):
+            return any(populated(v) for v in value.values())
+        if isinstance(value, list):
+            return any(populated(v) for v in value)
+        return bool(value)
+    rm.require(not any(populated(v) for k, v in actual.items() if k in selectors or "endpoint" in k),
+               "BACKEND_AUTHORITY_OVERRIDE")
+
+
+def run_plan(selected, source, status, execution, checkout, work, env, helper, run=subprocess.run):
+    root, prepared = prepare(selected, source, status, execution, checkout)
+    rm.require(not (root / ".terraform").exists(), "REUSED_TERRAFORM_DIRECTORY")
+    work.mkdir(mode=0o700)  # Exclusive per run/attempt; never adopt prior output.
+    (work / "tmp").mkdir(mode=0o700)
+    write_private(work / "terraform.rc", b'disable_checkpoint = true\n')
+    write_private(work / "backend.tfbackend.json", rc.canonical(prepared["backend"]))
+    write_private(work / rm.INPUT_FILE, rc.canonical(prepared["inputs"]))
+    write_private(work / rm.LOCK_FILE, regular_bytes(root / rm.LOCK_FILE))
+    child_env = terraform_environment(env, work, selected["resolved"]["configuration"])
+    # The helper's readable output and provider diagnostics must not enter Actions logs.
+    with (work / "terraform.log").open("xb") as log:
+        os.chmod(work / "terraform.log", 0o600)
+        def execute(argv):
+            run(argv, env=child_env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=True)
+        execute(["terraform", f"-chdir={root}", "init", "-input=false", "-no-color", "-reconfigure",
+                 "-lockfile=readonly", f"-backend-config={work / 'backend.tfbackend.json'}"])
+        verify_backend(root, prepared["backend"])
+        execute(["bash", str(helper), "create", "--mode", "apply", "--working-directory", str(root),
+                 "--artifact-directory", str(work), "--artifact-basename", "application",
+                 "--context-json", rc.canonical(prepared["context"]).decode(), "--var-file", str(work / rm.INPUT_FILE)])
+    if prepared['jobs']:
+        with (work / 'planned.json').open('xb') as output, (work / 'terraform.log').open('ab') as log:
+            os.chmod(work / 'planned.json', 0o600)
+            run(['terraform', f'-chdir={root}', 'show', '-json', str(work / rm.PLAN_FILE)], env=child_env,
+                stdin=subprocess.DEVNULL, stdout=output, stderr=log, check=True)
+        from job_release import plan_inventory
+        plan_inventory(rm.json_bytes(regular_bytes(work / 'planned.json')), prepared, foundation=False)
+    rm.require(regular_bytes(root / rm.LOCK_FILE) == regular_bytes(work / rm.LOCK_FILE), "LOCKFILE_CHANGED")
+    _, after = prepare(selected, source, status, execution, checkout)
+    rm.require(rc.canonical(after) == rc.canonical(prepared), "PLAN_INPUTS_CHANGED")
+    write_private(work / "prepared.json", rc.canonical(prepared))
+    output = BytesIO()
+    with ZipFile(output, "w", compression=ZIP_DEFLATED) as bundle:
+        for name in sorted(rm.BUNDLE_FILES):
+            bundle.writestr(name, regular_bytes(work / name))
+    write_private(work / "plan.zip", output.getvalue())
+
+
+def publish(selected, source, status, execution, checkout, work, s3):
+    _, prepared = prepare(selected, source, status, execution, checkout)
+    rm.require(rc.canonical(prepared) == regular_bytes(work / "prepared.json"), "PREPARED_CONTEXT_CHANGED")
+    bundle = regular_bytes(work / "plan.zip")
+    artifacts = selected["resolved"]["configuration"]["artifacts"]
+    prefix = f"{artifacts['key_prefix']}{execution['run_id']}/{execution['run_attempt']}/"
+    receipt = {"bucket": artifacts["bucket"], "key": prefix + "plan.zip", "version_id": "preflight"}
+    rm.build_manifest(prepared, bundle, receipt)
+
+    def put(key, body, content_type):
+        checksum = base64.b64encode(bytes.fromhex(rm.sha256(body))).decode()
+        response = s3.put_object(Bucket=artifacts["bucket"], Key=key, Body=body, ContentType=content_type,
+                                 ServerSideEncryption="aws:kms", SSEKMSKeyId=artifacts["kms_key_id"],
+                                 BucketKeyEnabled=True, ChecksumSHA256=checksum)
+        rm.require(response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 200
+                   and response["ResponseMetadata"].get("RetryAttempts") == 0
+                   and rc.text(response.get("VersionId")) and response["VersionId"] != "null"
+                   and response.get("ChecksumSHA256") == checksum
+                   and response.get("ServerSideEncryption") == "aws:kms"
+                   and response.get("SSEKMSKeyId") == artifacts["kms_key_id"]
+                   and response.get("BucketKeyEnabled") is True, "UPLOAD_NOT_ACKNOWLEDGED")
+        return {"bucket": artifacts["bucket"], "key": key, "version_id": response["VersionId"]}
+
+    receipt = put(receipt["key"], bundle, "application/zip")
+    manifest = rm.build_manifest(prepared, bundle, receipt)
+    manifest_receipt = put(prefix + "manifest.json", manifest, "application/json")
+    return {"schema_version": 1, "status": "CANDIDATE", "execution_allowed": False,
+            "target_id": selected["resolved"]["id"], "source_revision": source["revision"],
+            "executor": rm.executor_binding(prepared), "bundle": receipt,
+            "manifest": {**manifest_receipt, "sha256": rm.sha256(manifest)}}
+
+
+def emit(name, value, env):
+    value = rc.canonical(value).decode() if not isinstance(value, str) else value
+    rm.require("\n" not in value and "\r" not in value, "UNSAFE_JOB_OUTPUT")
+    with Path(env["GITHUB_OUTPUT"]).open("a") as output:
+        output.write(f"{name}={value}\n")
+
+
+def load_selected(env):
+    execution = identity(env)
+    rm.require(git_head(ROOT) == execution["commit_sha"], "PLATFORM_CHECKOUT_CHANGED")
+    selected = select_target((ROOT / ".github/application-release/targets.json").read_bytes(),
+                             (ROOT / ".github/application-release/coordinators.json").read_bytes(),
+                             env["RELEASE_TARGET"], env["RELEASE_SOURCE_REF"], execution)
+    from job_release import load, verify_selection
+    selected['job_targets'] = load(selected, ROOT)
+    if env.get('RELEASE_STATUS'):
+        verify_selection(rc.read_json(env['RELEASE_STATUS'])['jobs'], selected['job_targets'], rm.scope(selected['resolved']['configuration']))
+    return selected, execution
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stage', choices=('select','build','publish'))
+    parser.add_argument("command", choices=("select", "resolve", "status", "plan", "publish", "revoke-source-token"))
     args = parser.parse_args()
     env = os.environ
     try:
-        execution = plan.identity(env)
-        rm.require(plan.git_head(ROOT) == execution['commit_sha'] and plan.git_clean(ROOT), 'PLATFORM_CHECKOUT_CHANGED')
-        selected = select(exact_file(ROOT,CONFIG_ROOT+'/targets.json'), exact_file(ROOT,'.github/application-release/targets.json'), env['RELEASE_TARGET'], execution)
-        release_id = env['BROKER_RELEASE_ID']
-        rm.require(re.fullmatch(r'[A-Za-z0-9_-]+',release_id) is not None, 'INVALID_RELEASE_SELECTOR')
-        selected['release_file'] = CONFIG_ROOT+'/releases/'+release_id+'.json'
-        value = recipe(selected, exact_file(ROOT,selected['release_file']))
-        if args.stage == 'select':
-            plan.emit('selected',selected,env)
+        if args.command == "revoke-source-token":
+            github_request("installation/token", env["SOURCE_READ_TOKEN"], method="DELETE")
             return 0
-        rm.require(execution['job'] == args.stage, 'WRONG_WORKFLOW_JOB')
-        token = env['RELEASE_GITHUB_TOKEN']
-        jobs = apply.github_state(execution,token)
-        verify_source_release(value,token)
-        work = Path(env['RUNNER_TEMP']) / f"broker-artifact-{execution['run_id']}-1"
-        if args.stage == 'build':
-            rm.require(not any(env.get(k) for k in ('AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN')), 'BUILD_HAS_AWS_CREDENTIALS')
-            work.mkdir(mode=0o700)
-            with tempfile.TemporaryDirectory(prefix='broker-vendor-') as vendor:
-                dependency_install(ROOT,Path(vendor))
-                package,candidate = build(selected,value,execution,vendor)
-            plan.write_private(work/'broker.zip',package)
-            plan.write_private(work/'candidate.json',rc.canonical(candidate))
-            plan.emit('candidate_sha256',rc.digest(candidate),env)
-            plan.emit('directory',str(work),env)
+        selected, execution = load_selected(env)
+        target = selected["resolved"]["configuration"]
+        if args.command == "select":
+            emit("selected", selected, env)
+            emit("source_owner", target["source"]["repository"].split("/")[0], env)
+            emit("source_name", target["source"]["repository"].split("/")[1], env)
+            emit("status_policy", status_policy(selected), env)
+        elif args.command == "resolve":
+            emit("source", resolve_source(selected, env["SOURCE_READ_TOKEN"]), env)
+        elif args.command == "status":
+            client = aws_session(env, target["region"], target["coordination"]["coordinator_role_arn"])
+            store = rc.DynamoStore(client("dynamodb"), target["coordination"]["table_arn"])
+            emit("status", observe_status(selected, store, client("dynamodb")), env)
         else:
-            apply.observed_job(jobs,execution,'build',completed=True,job_names={'build':'Build protected broker package'})
-            package = plan.regular_bytes(work/'broker.zip')
-            candidate = rm.json_bytes(plan.regular_bytes(work/'candidate.json'))
-            apply.evidence_reference(execution, 'candidate', candidate, env['BROKER_BUILD_ARTIFACT_ID'], token, artifact_prefix='broker')
-            client = plan.aws_session(env,selected['application']['region'],selected['publisher']['publisher_role_arn'])
-            receipt = publish(selected,value,execution,package,candidate,env['BROKER_CANDIDATE_SHA256'],client('s3'))
-            plan.emit('receipt',receipt,env)
-            with Path(env['GITHUB_STEP_SUMMARY']).open('a') as summary:
-                summary.write('Published candidate; protected promotion still required. No execution authority.\n\n```json\n'+rc.canonical(receipt).decode()+'\n```\n')
+            source = rc.read_json(env["RELEASE_SOURCE"])
+            status = rc.read_json(env["RELEASE_STATUS"])
+            checkout = ROOT.parent / "application"
+            work = Path(env["RUNNER_TEMP"]) / f"application-release-{execution['run_id']}-{execution['run_attempt']}"
+            role = target["execution"]["plan_role_arn"] if args.command == "plan" else target["artifacts"]["upload_role_arn"]
+            client = aws_session(env, target["region"], role)
+            if args.command == "plan":
+                run_plan(selected, source, status, execution, checkout, work, env,
+                         ROOT / "scripts/deployment/terraform-plan-artifact.sh")
+            else:
+                handoff = publish(selected, source, status, execution, checkout, work, client("s3"))
+                emit("handoff", handoff, env)
+                with Path(env["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+                    summary.write("Candidate application plan; no approval or execution authority. "
+                                  "Review these exact versions using authorized S3 access; "
+                                  "detailed plan contents remain in protected storage.\n\n```json\n"
+                                  + rc.canonical(handoff).decode() + "\n```\n")
         return 0
+    except rm.ManifestError as error:
+        print(f"Application release Plan rejected: {error}", file=sys.stderr)
+        return 1
     except Exception:
-        print('Broker artifact step failed; no promotion, activation or automatic retry. Inspect retained versions before a fresh dispatch.',file=sys.stderr)
+        # SDK, provider and parser diagnostics can contain credentials or application data.
+        print("Application release Plan failed; no approval or execution authority was issued.", file=sys.stderr)
         return 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())
