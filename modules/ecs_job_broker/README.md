@@ -421,6 +421,11 @@ When `jobs` is nonempty, the module creates one DynamoDB table named `${name_pre
 
 The module provisions storage and includes [transaction preparation](#admission-transaction-preparation), an [admission executor](#admission-executor), [dispatch/result recording](#dispatch-and-launch-results), and [completion recording](#task-completion-and-slot-release). Preparation binds admission to a condition on a separate [foundation-owned gate](../ecs_job_admission_gate/README.md). Accepted launch results add an immutable task lookup in the existing table; terminal recording updates the original request, slot, and accounting together. The eligibility controller, protected accounting initialization, deployed runtime/delivery integration, and recovery remain outstanding.
 
+The protected gate controller exposes `next_admission_generation` for each closure.
+Use that value in the approved catalog and producer configuration; reopening requires
+a successful application release for the same drained closure. See the
+[release handoff guide](../../.github/job-release/README.md).
+
 The approved design retains accounting across releases and generations. Unresolved attempts must remain accounted for until their outcomes and absence of further launch authority are established; known tasks continue to occupy slots until terminal recording. Launch-result and terminal-state counter updates have scripted-client coverage; deployed lifecycle coordination and trustworthy event delivery require subsequent implementation and qualification. Point-in-time restore or table recreation also requires a protected protocol preserving request history, task bindings, and replay protection before admission resumes.
 
 ## Broker Runtime IAM and Logging
