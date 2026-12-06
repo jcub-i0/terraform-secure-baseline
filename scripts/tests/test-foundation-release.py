@@ -459,10 +459,10 @@ class WorkflowTests(unittest.TestCase):
     def test_new_workflow_remains_disabled_and_uses_separate_credentials(self):
         text = (ROOT / ".github/workflows/foundation-release.yml").read_text()
         names = re.findall(r"^  ([a-z-]+):$", text.split("jobs:", 1)[1], re.M)
-        self.assertEqual(names, ["resolve", "plan", "approval", "admit", "apply", "outcome"])
+        self.assertEqual(names, ["resolve", "job-status", "plan", "approval", "admit", "apply", "outcome"])
         jobs = {name: text.split(f"\n  {name}:\n", 1)[1].split("\n  " + names[i+1] + ":\n", 1)[0]
                 if i+1 < len(names) else text.split(f"\n  {name}:\n", 1)[1] for i, name in enumerate(names)}
-        for name in ("plan", "approval", "admit", "apply", "outcome"):
+        for name in ("job-status", "plan", "approval", "admit", "apply", "outcome"):
             self.assertRegex(jobs[name], r"    if:.*false")
         self.assertNotIn("id-token:", jobs["approval"])
         for name, roles in {"plan": ["execution.plan_role_arn", "artifacts.upload_role_arn"],
