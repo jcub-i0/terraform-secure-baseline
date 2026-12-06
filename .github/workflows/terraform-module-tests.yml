@@ -180,6 +180,7 @@ jobs:
             scripts/tests/test-foundation-release.py \
             scripts/tests/test-release-operator.py \
             scripts/tests/test-broker-artifact.py \
+            scripts/tests/test-job-admission-control.py \
             -v 2>&1 | tee test-evidence/release-contracts.log
 
       - name: Upload test evidence
