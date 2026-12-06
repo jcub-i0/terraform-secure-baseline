@@ -126,7 +126,7 @@ jobs:
           cp \
             "bootstrap/${{ inputs.environment }}/state/backend.tf.migrated.example" \
             "bootstrap/${{ inputs.environment }}/state/backend.tf"
-        
+
       - name: Initialize workload bootstrap state backend
         shell: bash
         run: |

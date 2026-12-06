@@ -88,7 +88,7 @@ module "release_coordination" {
     var.release_coordination.artifact_bucket_name,
     "${local.name_prefix}-${data.aws_caller_identity.current.account_id}-release-plans"
   )
-  
+
   applications = {
     for application, deployment in var.application_deployments : application => deployment.github
   }
