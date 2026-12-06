@@ -463,6 +463,20 @@ obligations; they do not authorize deployment, stop tasks or replace independent
 writer fencing. AWS jobs remain disabled and the target registry stays empty.
 Read the [configuration and evidence contract](../../.github/job-admission/README.md).
 
+### Job conditions for releases
+
+`job_release.py` connects the existing gate/accounting controller to both release
+paths. Schema-v2 manifests bind the reviewed job inventory; reserve and claim
+condition-check it with the existing coordinator writes. Foundation also checks
+the old/new gate inventory in its saved plan. The protected first-install path
+creates disabled infrastructure before record initialization. Controller status
+supplies the closure-derived generation used by subsequent deployments, publication
+and opening. Existing records remain readable for recovery; legacy bindings cannot
+issue new execution grants. No gate or counter ownership moves to Terraform.
+
+See the [registration and first-install guide](../../.github/job-release/README.md).
+AWS jobs and runtime delivery remain disabled pending qualification.
+
 ## Production Retirement Helpers
 
 Use the [runbook](../../docs/production-retirement.md) for the complete order and approvals. These helpers must not be treated as interchangeable:

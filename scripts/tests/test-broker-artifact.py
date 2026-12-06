@@ -57,6 +57,14 @@ def inputs():
                          'approved_security_groups_by_job':{k:sorted(v) for k,v in c.approvals['approved_security_groups_by_job'].items()}}}}
     inventory={'jobs':{k:v['binding'] for k,v in catalog['jobs'].items()},
                'producer_roles':{f'arn:aws:iam::123456789012:role/producer-{i}':p['role_ids'][0] for i,p in enumerate(catalog['producers'])}}
+    import job_admission as admission
+    initial_id = rc.digest({'sequence': 1})
+    binding['jobs'] = [{'scope': admission.scope(target), 'target_id': 'reports-dev', 'policy_sha256': 'a'*64,
+        'mode': 'DRAINED', 'tables': {k: {'table_arn': runtime['requests']['gate_table_arn'] if k == 'gate' else runtime['ledger_table_arn'],
+                                      'table_id': k+'-incarnation-1'} for k in ('gate', 'ledger')},
+        'initialization_id': initial_id, 'closure_id': initial_id, 'gate_revision': 2, 'gate_sha256': 'b'*64, 'evidence': None}]
+    catalog['admission_generation'] = admission.generation(admission.scope(target), initial_id, initial_id)
+    operation['binding_sha256'] = rc.digest(binding)
     value={'schema_version':1,'source_release':operation,'inventory':inventory,'runtime':runtime,'catalog':catalog,'approval':core.REFERENCE}
     return selected,value
 

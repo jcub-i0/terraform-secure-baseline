@@ -69,6 +69,8 @@ class Memory:
 class ControlTests(unittest.TestCase):
     def setUp(self):
         self.initial, self.value = art.inputs()
+        initial_id = rc.digest({'sequence': 1})
+        self.value['catalog']['admission_generation'] = core.generation(core.scope(self.initial['application']), initial_id, initial_id)
         binding=self.value['source_release']['binding'];binding['foundation']['publication']=deepcopy(old.PUBLICATION)
         self.value['source_release'].update(operation_id=rc.operation_id(binding),binding_sha256=rc.digest(binding))
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
@@ -138,6 +140,13 @@ class ControlTests(unittest.TestCase):
 
     def drain(self):
         self.initialize();self.assertEqual(self.execute('mark-fenced')['status'],'COMMITTED');self.assertEqual(self.execute('mark-drained')['status'],'COMMITTED')
+        gate = self.memory.data['gate']
+        self.operation['binding']['jobs'] = [{'scope': core.scope(self.target), 'target_id': 'reports-dev', 'policy_sha256': 'a'*64,
+            'mode': 'DRAINED', 'tables': deepcopy(self.tables), 'initialization_id': gate['initialization_id'],
+            'closure_id': gate['closure']['id'], 'gate_revision': gate['revision'], 'gate_sha256': rc.digest(gate), 'evidence': None}]
+        self.operation['binding_sha256'] = rc.digest(self.operation['binding'])
+        self.operation['evidence']['binding_sha256'] = self.operation['binding_sha256']
+        self.memory.data['operation'] = self.operation
         self.open_binding=runner.deployment_binding(self.selected,self.memory.data,self.evidence('open'),'token',self.github)
 
     def mutate(self,command,**kwargs):

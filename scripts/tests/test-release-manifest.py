@@ -220,14 +220,14 @@ class ManifestTests(unittest.TestCase):
             self.verify(prepared=self.prepare())
 
     def test_manifest_raw_bytes_are_bound_to_independent_approval(self):
-        for manifest in (self.manifest + b"\n", self.manifest.replace(b'"schema_version":1', b'"schema_version":2', 1)):
+        for manifest in (self.manifest + b"\n", self.manifest.replace(b'"schema_version":2', b'"schema_version":3', 1)):
             with self.assertRaises(rm.ManifestError):
                 rm.verify_release(manifest, prepared=self.prepared, approval=self.approval, executor=rm.executor_binding(self.prepared),
                                   bundle=self.bundle, downloaded_object=self.receipt)
 
     def test_approval_does_not_enable_unknown_or_type_substituted_manifests(self):
         candidates = [dict(json.loads(self.manifest), schema_version=True),
-                      dict(json.loads(self.manifest), schema_version=2)]
+                      dict(json.loads(self.manifest), schema_version=3)]
         changed = json.loads(self.manifest)
         changed["execution"]["run_attempt"] = True
         candidates.append(changed)

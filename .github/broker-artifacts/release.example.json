@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source_release": {
     "binding": {
-      "schema_version": 1,
+      "schema_version": 2,
       "scope": {
         "table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/unit-dev-release-coordination",
         "account_id": "123456789012",
@@ -48,12 +48,40 @@
           "raw_value_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
           "terraform_value_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
         }
-      }
+      },
+      "jobs": [
+        {
+          "scope": {
+            "application_id": "reports",
+            "environment": "dev",
+            "account_id": "123456789012",
+            "region": "us-east-1"
+          },
+          "target_id": "reports-dev",
+          "policy_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "mode": "DRAINED",
+          "tables": {
+            "gate": {
+              "table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/unit-dev-reports-job-admission-gate",
+              "table_id": "gate-incarnation-1"
+            },
+            "ledger": {
+              "table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/unit-dev-reports-job-execution-ledger",
+              "table_id": "ledger-incarnation-1"
+            }
+          },
+          "initialization_id": "603ff4b70ceeeda2a87631465b1a7089df62b5d48e4426d1bbe9bd2c219f0bfd",
+          "closure_id": "603ff4b70ceeeda2a87631465b1a7089df62b5d48e4426d1bbe9bd2c219f0bfd",
+          "gate_revision": 2,
+          "gate_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "evidence": null
+        }
+      ]
     },
     "state": "COMPLETED",
     "outcome": "SUCCEEDED",
     "operation_id": "4d1d9de8dd5cad2bef0fcde0c87093e17d0cfcac846dc5bd332ab6e9c1d62b72",
-    "binding_sha256": "fecf39a93542609ec99d2f0cddbdfdcc4d3026f5e997c302fb179af330cf14c6"
+    "binding_sha256": "af098827216964665e0fb2610c7719eccbd6038b96c4bba76f554992f688c755"
   },
   "inventory": {
     "jobs": {
@@ -106,7 +134,7 @@
     "schema_version": 1,
     "application_id": "reports",
     "environment": "dev",
-    "admission_generation": "generation-001",
+    "admission_generation": "343a4d7c5372d06c3355e557b21a0667529fc79149e0d45f374d1589c0058e8c",
     "cluster_arn": "arn:aws:ecs:us-east-1:123456789012:cluster/shared",
     "jobs": {
       "archive": {

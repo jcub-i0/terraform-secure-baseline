@@ -105,3 +105,8 @@ versions and keys while releases or recovery need them. Versioning does not prov
 immutability against storage administrators. An interrupted upload may leave a ZIP
 or manifest version; no receipt means no promotion. Inspect it before a fresh
 dispatch; the publisher performs no cleanup or automatic retry.
+
+The source deployment must now carry schema-v2 DRAINED job evidence, and the
+catalog generation must match that closure. A first-install deployment cannot
+approve a package. Follow the [staged installation sequence](../job-release/README.md)
+before publication; promotion and runtime qualification remain separate decisions.

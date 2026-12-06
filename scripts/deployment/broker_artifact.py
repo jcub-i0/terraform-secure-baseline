@@ -90,6 +90,13 @@ def recipe(selected, raw):
     rm.fields(approval, 'uri sha256', 'INVALID_APPROVAL_REFERENCE')
     rm.require(rc.text(approval['uri']) and rc.is_digest(approval['sha256']), 'INVALID_APPROVAL_REFERENCE')
     runtime, catalog, inventory = value['runtime'], value['catalog'], value['inventory']
+    # Publication must use the generation of the drained deployment that supplied
+    # the resource inventory. Bootstrap deployment alone cannot approve a package.
+    from job_admission import scope as job_scope, generation
+    proofs = [proof for proof in binding.get('jobs', []) if proof['scope'] == job_scope(target)]
+    rm.require(binding['schema_version'] == 2 and len(proofs) == 1 and proofs[0]['mode'] == 'DRAINED'
+               and catalog['admission_generation'] == generation(proofs[0]['scope'], proofs[0]['initialization_id'], proofs[0]['closure_id']),
+               'SOURCE_RELEASE_CLOSURE_CHANGED')
     rm.fields(runtime, 'schema_version application_id environment function_arn ledger_table_arn request_queue_arn completion_queue_arn requests', 'INVALID_RUNTIME')
     rm.fields(runtime['requests'], 'gate_table_arn catalog_approvals', 'INVALID_RUNTIME')
     scope = f"arn:{target['coordination']['table_arn'].split(':')[1]}"
@@ -103,6 +110,8 @@ def recipe(selected, raw):
     rm.require(type(runtime['schema_version']) is int and runtime['schema_version'] == 1
                and all(runtime[k] == v for k,v in expected.items())
                and runtime['requests']['gate_table_arn'] == f'{scope}:dynamodb:{regional}:table/{name}-job-admission-gate', 'RUNTIME_SCOPE_CHANGED')
+    rm.require(proofs[0]['tables']['gate']['table_arn'] == runtime['requests']['gate_table_arn']
+               and proofs[0]['tables']['ledger']['table_arn'] == runtime['ledger_table_arn'], 'SOURCE_JOB_TABLES_CHANGED')
     approvals = runtime['requests']['catalog_approvals']
     rm.fields(approvals, 'approved_cluster_arn approved_private_subnet_ids approved_security_groups_by_job', 'INVALID_NETWORK_APPROVAL')
     parsed = load_catalog(rc.canonical(catalog).decode(), approved_cluster_arn=approvals['approved_cluster_arn'],

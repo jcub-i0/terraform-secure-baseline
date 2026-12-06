@@ -166,7 +166,7 @@ class DynamoStore:
         except Exception as error:
             raise StoreReadError("SNAPSHOT_UNAVAILABLE") from error
 
-    def commit(self, before, after):
+    def commit(self, before, after, checks=()):
         transactions = []
         for previous, following in zip(before, after, strict=True):
             names = {"#pk": "pk"}
@@ -190,6 +190,8 @@ class DynamoStore:
                 put["ConditionExpression"] = " AND ".join(conditions)
                 put["ExpressionAttributeValues"] = values
             transactions.append({"Put": put})
+        transactions.extend(checks)
+        # Never split a release's affected scopes into independently committed batches.
         try:
             response = self.client.transact_write_items(
                 TransactItems=transactions,
@@ -236,7 +238,8 @@ class MemoryStore:
         with self.lock:
             return [deepcopy(self.records.get(key)) for key in keys]
 
-    def commit(self, before, after):
+    def commit(self, before, after, checks=()):
+        require(not checks, "MEMORY_STORE_CANNOT_EVALUATE_EXTERNAL_CONDITIONS")
         with self.lock:
             if any(self.records.get(record["pk"]) != prior
                    for prior, record in zip(before, after, strict=True)):
@@ -245,8 +248,9 @@ class MemoryStore:
 
 
 class Coordinator:
-    def __init__(self, store, context, publication_reader, *, clock=None):
+    def __init__(self, store, context, publication_reader, *, clock=None, job_reader=None):
         self.store = store
+        self.job_reader = job_reader
         self.context = deepcopy(context)
         self.scope = self.context.scope
         self.publication_reader = publication_reader
@@ -316,14 +320,19 @@ class Coordinator:
             self._publication(value["publication"])
 
     def _binding(self, binding):
-        require(isinstance(binding, dict) and set(binding) == {
+        require(isinstance(binding, dict) and set(binding) - {"jobs"} == {
             "schema_version", "scope", "kind", "mode", "target_id", "backend",
             "executor", "source_revision", "approval", "artifact", "foundation",
         }, "INVALID_BINDING")
-        require(type(binding["schema_version"]) is int and binding["schema_version"] == 1
+        require(type(binding["schema_version"]) is int and binding["schema_version"] in {1, 2}
                 and binding["scope"] == self.scope and binding["kind"] in {"application", "foundation"}
                 and binding["mode"] in {"apply", "destroy"} and text(binding["target_id"])
                 and is_digest(binding["source_revision"], 40), "INVALID_BINDING")
+        if binding["schema_version"] == 2:
+            from job_release import validate
+            validate(binding["jobs"], self.scope)
+        else:
+            require("jobs" not in binding, "INVALID_LEGACY_BINDING")
         backend = binding["backend"]
         require(isinstance(backend, dict) and set(backend) == {"bucket", "key", "region", "workspace"}
                 and all(text(entry) for entry in backend.values()) and backend["workspace"] == "default",
@@ -446,6 +455,8 @@ class Coordinator:
             if command not in {"status", "initialize-blocked"}:
                 self._binding(binding)
                 require(binding == self.context.binding, "BINDING_NOT_APPROVED")
+                if command in {"reserve", "claim-execution"} and binding["schema_version"] != 2:
+                    return self._result(command, "REJECTED", "JOB_REQUIREMENTS_REQUIRED")
                 computed = operation_id(binding)
                 require(identifier is None or identifier == computed, "OPERATION_ID_MISMATCH")
                 identifier = computed
@@ -596,7 +607,17 @@ class Coordinator:
         if operation:
             operation["updated_at"] = now
         try:
-            self.store.commit(before, after)
+            checks = []
+            if command in {"reserve", "claim-execution"} and operation["binding"]["jobs"]:
+                require(self.job_reader is not None, "LIVE_JOB_READER_REQUIRED")
+                try:
+                    checks = self.job_reader(operation["binding"]["jobs"])
+                except ValueError:
+                    return self._result(command, "REJECTED", "JOB_PRECONDITIONS_NOT_SATISFIED", identifier)
+            if checks:
+                self.store.commit(before, after, checks)
+            else:
+                self.store.commit(before, after)
         except StoreUncertain:
             return self._result(command, "UNCERTAIN", "WRITE_ACKNOWLEDGEMENT_UNKNOWN", identifier)
         except StoreRejected as error:

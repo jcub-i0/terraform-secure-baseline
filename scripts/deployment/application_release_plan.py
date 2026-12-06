@@ -69,6 +69,9 @@ def select_target(registry, coordinators, target_id, source_ref, execution):
 
 
 def status_policy(selected):
+    if 'job_targets' in selected:
+        from job_release import status_policy as job_status_policy
+        return job_status_policy(selected)
     target = selected["resolved"]["configuration"]
     table = target["coordination"]["table_arn"]
     suffix = "amazonaws.com.cn" if table.split(":")[1] == "aws-cn" else "amazonaws.com"
@@ -103,13 +106,17 @@ def resolve_source(selected, token, fetch=github_request):
     return {"repository": repo, "root": target["source"]["root"], "ref": ref, "revision": branch["commit"]["sha"]}
 
 
-def observe_status(selected, store):
+def observe_status(selected, store, client=None):
     target = selected["resolved"]["configuration"]
     context = rc.TrustedContext(rm.scope(target), target["coordination"]["parameter_name"], frozenset({"status"}))
     observed = rc.Coordinator(store, context, lambda _: None).execute("status")
     rm._foundation(target, observed)
-    return {k: observed[k] for k in ("schema_version", "command", "status", "execution_allowed", "scope",
-                                    "eligibility", "eligibility_epoch", "publication")}
+    result = {k: observed[k] for k in ("schema_version", "command", "status", "execution_allowed", "scope",
+                                      "eligibility", "eligibility_epoch", "publication")}
+    if 'job_targets' in selected:
+        from job_release import observe
+        result['jobs'] = observe(selected['job_targets'], client)[0]
+    return result
 
 
 def check_role(sts, expected):
@@ -223,6 +230,13 @@ def run_plan(selected, source, status, execution, checkout, work, env, helper, r
         execute(["bash", str(helper), "create", "--mode", "apply", "--working-directory", str(root),
                  "--artifact-directory", str(work), "--artifact-basename", "application",
                  "--context-json", rc.canonical(prepared["context"]).decode(), "--var-file", str(work / rm.INPUT_FILE)])
+    if prepared['jobs']:
+        with (work / 'planned.json').open('xb') as output, (work / 'terraform.log').open('ab') as log:
+            os.chmod(work / 'planned.json', 0o600)
+            run(['terraform', f'-chdir={root}', 'show', '-json', str(work / rm.PLAN_FILE)], env=child_env,
+                stdin=subprocess.DEVNULL, stdout=output, stderr=log, check=True)
+        from job_release import plan_inventory
+        plan_inventory(rm.json_bytes(regular_bytes(work / 'planned.json')), prepared, foundation=False)
     rm.require(regular_bytes(root / rm.LOCK_FILE) == regular_bytes(work / rm.LOCK_FILE), "LOCKFILE_CHANGED")
     _, after = prepare(selected, source, status, execution, checkout)
     rm.require(rc.canonical(after) == rc.canonical(prepared), "PLAN_INPUTS_CHANGED")
@@ -279,6 +293,10 @@ def load_selected(env):
     selected = select_target((ROOT / ".github/application-release/targets.json").read_bytes(),
                              (ROOT / ".github/application-release/coordinators.json").read_bytes(),
                              env["RELEASE_TARGET"], env["RELEASE_SOURCE_REF"], execution)
+    from job_release import load, verify_selection
+    selected['job_targets'] = load(selected, ROOT)
+    if env.get('RELEASE_STATUS'):
+        verify_selection(rc.read_json(env['RELEASE_STATUS'])['jobs'], selected['job_targets'], rm.scope(selected['resolved']['configuration']))
     return selected, execution
 
 
@@ -303,7 +321,7 @@ def main():
         elif args.command == "status":
             client = aws_session(env, target["region"], target["coordination"]["coordinator_role_arn"])
             store = rc.DynamoStore(client("dynamodb"), target["coordination"]["table_arn"])
-            emit("status", observe_status(selected, store), env)
+            emit("status", observe_status(selected, store, client("dynamodb")), env)
         else:
             source = rc.read_json(env["RELEASE_SOURCE"])
             status = rc.read_json(env["RELEASE_STATUS"])

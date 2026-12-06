@@ -42,8 +42,13 @@ Optional `job_admission_controllers` maps registered application IDs to a separa
 protected GitHub repository/Environment and the existing gate/ledger CMK ARNs.
 Account roots forward it through `release_coordination.job_admission_controllers`
 and export the same-named output. It defaults to `{}`. No new table, bucket or key
-is created. The coordinator gains scoped inspection access; a separate controller
+is created. The coordinator gains scoped reads and transactional gate/accounting checks; a separate controller
 role performs approved mutations. See the [six-command control guide](../../.github/job-admission/README.md).
+
+Protected releases consume a reviewed CLOSED/DRAINED job snapshot and recheck it
+at both reservation and execution claim. First installation uses an explicit
+protected policy; successful Apply leaves admission closed. See the
+[release conditions](../../.github/job-release/README.md) for registration and order.
 
 ## Controller integration
 

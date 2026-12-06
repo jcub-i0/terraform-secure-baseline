@@ -436,6 +436,7 @@ class ApplyTests(unittest.TestCase):
                 self.assertNotIn("unapproved", output.getvalue())
 
     def test_cli_admission_wires_only_coordinator_credentials_and_emits_fresh_grant(self):
+        self.selected["job_targets"] = []  # Ownership fixture; live scopes are covered by job-release tests.
         work = self.directory / "application-apply-123-1"
         work.mkdir()
         (work / "prepared.json").write_bytes(rc.canonical(self.prepared))

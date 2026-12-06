@@ -170,11 +170,18 @@ def prepare(selected, execution, checkout):
     packages = AUTOMATION_PACKAGES + (RESTORE_PACKAGES if inputs.get("restore_validation_enabled", False) else ())
     lockfile = plan.regular_bytes(root / rm.LOCK_FILE)
     execution = dict(execution, job="plan")
-    context = {"target_id": selected["resolved"]["id"], "target_sha256": selected["resolved"]["sha256"],
+    jobs = deepcopy(selected.get('jobs', []))
+    if 'job_targets' in selected:
+        from job_release import verify_selection
+        verify_selection(jobs, selected['job_targets'], rm.scope(target))
+        configured = set(inputs.get('job_admission_applications', []))
+        registered = {p['scope']['application_id'] for p in jobs}
+        rm.require(configured == registered, 'FOUNDATION_JOB_REGISTRATION_CHANGED')
+    context = {"jobs_sha256": rc.digest(jobs), "target_id": selected["resolved"]["id"], "target_sha256": selected["resolved"]["sha256"],
                "source": source, "inputs_sha256": rc.digest(inputs), "lockfile_sha256": rm.sha256(lockfile),
                "workflow_sha": execution["workflow_sha"], "plan_job": "plan", "apply_job": "apply"}
     return root, {"resolved": deepcopy(selected["resolved"]), "source": source, "execution": execution,
-                  "inputs": inputs, "context": context, "packages": list(packages),
+                  "inputs": inputs, "jobs": jobs, "context": context, "packages": list(packages),
                   "toolchain": {"terraform_version": target["terraform_version"], "lockfile_sha256": rm.sha256(lockfile)},
                   "backend": {k: v for k, v in target["backend"].items() if k != "workspace"}}
 
@@ -207,7 +214,7 @@ def manifest_for(prepared, bundle, receipt):
     rm.require(rc.canonical(rm.json_bytes(files[METADATA_FILE])) == rc.canonical(metadata), "PLAN_CONTEXT_CHANGED")
     checksums = "".join(f"{rm.sha256(files[name])}  {name}\n" for name in (PLAN_FILE, TEXT_FILE, METADATA_FILE))
     rm.require(files[CHECKSUM_FILE] == checksums.encode(), "PLAN_CHECKSUMS_CHANGED")
-    return rc.canonical({"schema_version": 1, "kind": "foundation", "mode": "apply", "prepared": prepared,
+    return rc.canonical({"schema_version": 2, "kind": "foundation", "mode": "apply", "prepared": prepared,
                          "artifact": {**receipt, "bundle_sha256": rm.sha256(bundle), "plan_sha256": rm.sha256(files[PLAN_FILE]),
                                       "files": {name: rm.sha256(value) for name, value in sorted(files.items())}}})
 
@@ -218,7 +225,7 @@ def verify_release(prepared, manifest, bundle, receipt, approval, execution):
     rm.require(manifest == manifest_for(prepared, bundle, receipt), "MANIFEST_CHANGED")
     target = prepared["resolved"]["configuration"]
     artifact = rm.json_bytes(manifest)["artifact"]
-    binding = {"schema_version": 1, "scope": rm.scope(target), "kind": "foundation", "mode": "apply",
+    binding = {"schema_version": 2, "jobs": deepcopy(prepared["jobs"]), "scope": rm.scope(target), "kind": "foundation", "mode": "apply",
                "target_id": prepared["resolved"]["id"],
                "backend": {k: target["backend"][k] for k in ("bucket", "key", "region", "workspace")},
                "executor": apply.executor(execution), "source_revision": prepared["source"]["revision"],
@@ -315,7 +322,10 @@ def run_plan(selected, execution, checkout, work, env, run=subprocess.run):
             os.chmod(work / "planned.json", 0o600)
             run(["terraform", f"-chdir={root}", "show", "-json", str(work / PLAN_FILE)], env=child_env,
                 stdin=subprocess.DEVNULL, stdout=output, stderr=log, check=True)
-        normal_posture(rm.json_bytes(plan.regular_bytes(work / "planned.json")), planned=True)
+        document = rm.json_bytes(plan.regular_bytes(work / "planned.json"))
+        normal_posture(document, planned=True)
+        from job_release import plan_inventory
+        plan_inventory(document, prepared, foundation=True)
     rm.require(prepare(selected, execution, checkout)[1] == prepared, "PLAN_INPUTS_CHANGED")
     output = BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as bundle:
@@ -390,7 +400,10 @@ def run_apply(selected, execution, checkout, work, grant, approval, handoff, env
             plan.verify_backend(root, prepared["backend"])
             rm.require(show(["version", "-json"], "version.json")["terraform_version"] == prepared["toolchain"]["terraform_version"],
                        "TOOLCHAIN_CHANGED")
-            normal_posture(show(["show", "-json", str(work / PLAN_FILE)], "planned.json"), planned=True)
+            document = show(["show", "-json", str(work / PLAN_FILE)], "planned.json")
+            normal_posture(document, planned=True)
+            from job_release import plan_inventory
+            plan_inventory(document, prepared, foundation=True)
             rm.require(prepare(selected, execution, checkout)[1] == prepared and plan.regular_bytes(work / PLAN_FILE) == files[PLAN_FILE]
                        and all(plan.regular_bytes(checkout / name) == files[name] for name in prepared["packages"]), "APPLY_INPUTS_CHANGED")
             try:
@@ -449,7 +462,7 @@ def outcome(selected, execution, grant, reported, token, store, read_publication
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("guard", "select", "prepare-packages", "plan", "publish", "approve", "seal-approval",
+    parser.add_argument("command", choices=("guard", "select", "status", "prepare-packages", "plan", "publish", "approve", "seal-approval",
                                            "admit", "download", "apply", "seal-outcome", "check-outcome", "outcome"))
     parser.add_argument("--environment")
     parser.add_argument("--operation")
@@ -465,8 +478,19 @@ def main():
         selected = select_target(raw, (ROOT / ".github/application-release/coordinators.json").read_bytes(), env["RELEASE_TARGET"], execution)
         verify_application_registration(selected, (ROOT / ".github/application-release/targets.json").read_bytes())
         target = selected["resolved"]["configuration"]
+        from job_release import load, observe, status_policy, verify_selection, condition_reader
+        selected['job_targets'] = load(selected, ROOT, foundation=True)
+        if args.command == 'status':
+            apply.require_stage(execution, 'job-status')
+            client = plan.aws_session(env, target['region'], target['coordination']['coordinator_role_arn'])
+            plan.emit('jobs', observe(selected['job_targets'], client('dynamodb'))[0], env)
+            return 0
+        if args.command != 'select':
+            selected['jobs'] = rc.read_json(env['RELEASE_JOBS'])
+            verify_selection(selected['jobs'], selected['job_targets'], rm.scope(target))
         if args.command == "select":
             plan.emit("selected", selected, env)
+            plan.emit("status_policy", status_policy(selected), env)
             return 0
         stages = {"prepare-packages": "plan", "plan": "plan", "publish": "plan", "approve": "approval", "seal-approval": "approval",
                   "admit": "admit", "download": "apply", "apply": "apply", "seal-outcome": "apply", "check-outcome": "apply", "outcome": "outcome"}
@@ -520,7 +544,8 @@ def main():
                 if args.command == "admit":
                     verified, _, _ = verify_candidate(prepared, handoff, approval, execution, client("s3"))
                     grant = apply.admit(prepared, verified, execution,
-                                        rc.DynamoStore(client("dynamodb"), target["coordination"]["table_arn"]), read_publication)
+                                        rc.DynamoStore(client("dynamodb"), target["coordination"]["table_arn"]), read_publication,
+                                        job_reader=condition_reader(selected['job_targets'], client('dynamodb'), rm.scope(target)))
                     plan.emit("grant", grant, env)
                 else:
                     grant = rc.read_json(env["RELEASE_GRANT"])

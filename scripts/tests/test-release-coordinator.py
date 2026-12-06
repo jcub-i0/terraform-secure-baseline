@@ -50,7 +50,7 @@ def environment():
 
 def binding(kind="application", run_id="100", mode="apply"):
     return {
-        "schema_version": 1, "scope": deepcopy(SCOPE), "kind": kind, "mode": mode,
+        "schema_version": 2, "jobs": [], "scope": deepcopy(SCOPE), "kind": kind, "mode": mode,
         "target_id": "reports-dev" if kind == "application" else "foundation-dev",
         "backend": {"bucket": "unit-state", "key": f"{kind}.tfstate", "region": "us-east-1", "workspace": "default"},
         "executor": {"repository": "example/platform", "workflow_ref": "example/platform/.github/workflows/release.yml@refs/heads/main",

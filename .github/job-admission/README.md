@@ -146,3 +146,12 @@ or retirement authority is supplied by this checkpoint.
 References: [DynamoDB transaction authorization](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html),
 [DynamoDB fine-grained conditions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/specifying-conditions.html),
 and [encryption usage notes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/encryption.usagenotes.html).
+
+## Release handoff and generations
+
+Status on a closed gate exposes `next_admission_generation`, derived from its
+scope, initialization and closure identities. Use it for the catalog and producer
+configuration. Opening requires a schema-v2 successful application release with
+DRAINED evidence for that exact closure and gate snapshot; bootstrap/legacy releases
+cannot qualify. Closing and reopening cannot reuse an earlier generation.
+See the [release conditions and first-install sequence](../job-release/README.md).

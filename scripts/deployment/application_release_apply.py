@@ -200,13 +200,13 @@ def verify_candidate(prepared, handoff, approval, execution, s3):
     return verified, manifest, bundle
 
 
-def admit(prepared, verified, execution, store, publication_reader):
+def admit(prepared, verified, execution, store, publication_reader, *, job_reader=None):
     require_stage(execution, "admit")
     binding = verified["binding"]
     target = prepared["resolved"]["configuration"]
     context = rc.TrustedContext(rm.scope(target), target["coordination"]["parameter_name"],
                                frozenset({"reserve", "claim-execution"}), binding)
-    controller = rc.Coordinator(store, context, publication_reader)
+    controller = rc.Coordinator(store, context, publication_reader, job_reader=job_reader)
     reserved = controller.execute("reserve", binding=binding)
     rm.require(reserved["status"] == "COMMITTED", "RESERVATION_NOT_ACKNOWLEDGED")
     claim = controller.execute("claim-execution", binding=binding)
@@ -219,6 +219,7 @@ def check_grant(grant, execution, verified=None, *, kind="application"):
     rm.require(execution["run_attempt"] == 1, "FRESH_DISPATCH_REQUIRED")
     binding, claim = grant["binding"], grant["claim"]
     rm.require(type(grant["schema_version"]) is int and grant["schema_version"] == 1
+               and binding["schema_version"] == 2 and "jobs" in binding
                and binding["executor"] == executor(execution) and binding["kind"] == kind and binding["mode"] == "apply"
                and claim["command"] == "claim-execution" and claim["status"] == "EXECUTION_GRANTED"
                and claim["execution_allowed"] is True and claim["state"] == "EXECUTION_CLAIMED"
@@ -311,6 +312,9 @@ def run_apply(selected, source, status, execution, checkout, work, grant, approv
             rm.require(version["terraform_version"] == prepared["toolchain"]["terraform_version"], "TOOLCHAIN_CHANGED")
             planned = show(["show", "-json", str(work / rm.PLAN_FILE)], "planned.json")
             disabled_resources(state_resources(planned["planned_values"]["root_module"]))
+            if prepared['jobs']:
+                from job_release import plan_inventory
+                plan_inventory(planned, prepared, foundation=False)
             if broker_package is not None:
                 from broker_artifact import check_deployment
                 check_deployment(planned["planned_values"], prepared, broker_package)
@@ -424,8 +428,11 @@ def main():
                 prepared = rm.json_bytes(plan.regular_bytes(work / "prepared.json"))
                 verified, _, _ = verify_candidate(prepared, handoff, approval, execution, client("s3"))
                 store = rc.DynamoStore(client("dynamodb"), target["coordination"]["table_arn"])
+                from job_release import condition_reader, verify_selection
+                verify_selection(prepared['jobs'], selected['job_targets'], rm.scope(target))
                 grant = admit(prepared, verified, execution, store,
-                              lambda name: client("ssm").get_parameter(Name=name, WithDecryption=False)["Parameter"])
+                              lambda name: client("ssm").get_parameter(Name=name, WithDecryption=False)["Parameter"],
+                              job_reader=condition_reader(selected['job_targets'], client('dynamodb'), rm.scope(target)))
                 plan.emit("grant", grant, env)
             else:
                 grant = rc.read_json(env["RELEASE_GRANT"])
