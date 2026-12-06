@@ -449,6 +449,20 @@ bootstrap promotes the exact object version; a fresh application Plan/Apply bind
 it to the source, foundation publication/epoch, generation and resource inventory.
 No delivery is enabled. Read the [input, ownership and promotion contract](../../.github/broker-artifacts/README.md).
 
+### Protected job-admission control
+
+`job_admission.py` implements conditional gate/accounting transitions;
+`job_admission_control.py` supplies protected selection, inspection, approval and
+retained evidence. The six commands are `status`, `initialize-closed`, `close`,
+`mark-fenced`, `mark-drained` and `open`. They reuse existing tables and evidence
+storage; counters remain owned by the broker after first-use initialization.
+
+Opening binds the promoted package, an accepted application deployment and the
+current foundation publication/epoch. Fence/drain observations cover tracked job
+obligations; they do not authorize deployment, stop tasks or replace independent
+writer fencing. AWS jobs remain disabled and the target registry stays empty.
+Read the [configuration and evidence contract](../../.github/job-admission/README.md).
+
 ## Production Retirement Helpers
 
 Use the [runbook](../../docs/production-retirement.md) for the complete order and approvals. These helpers must not be treated as interchangeable:
