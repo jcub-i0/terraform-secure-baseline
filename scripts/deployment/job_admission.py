@@ -39,6 +39,16 @@ def scope(target):
     return {k: target[k] for k in ('application_id', 'environment', 'account_id', 'region')}
 
 
+def generation(scope, initialization_id, closure_id):
+    return rc.digest({'schema_version': 1, 'purpose': 'job-admission-generation',
+                      'scope': scope, 'initialization_id': initialization_id, 'closure_id': closure_id})
+
+
+def next_generation(gate):
+    require(gate['state'] == 'CLOSED' and gate['closure'] is not None, 'GATE_NOT_CLOSED')
+    return generation(gate['scope'], gate['initialization_id'], gate['closure']['id'])
+
+
 def keys(target):
     return {kind: _key(kind, target['application_id'], target['environment']) for kind in ('gate', 'accounting')}
 
@@ -227,6 +237,15 @@ class Controller:
         verifier._environment(environment)
         verifier._operation(operation, binding['deployment_operation_id'])
         release = operation['binding']
+        require(release['schema_version'] == 2, 'DEPLOYMENT_JOB_PROOF_REQUIRED')
+        proofs = [p for p in release['jobs'] if p['scope'] == scope(target)]
+        gate = snapshot['gate']
+        require(len(proofs) == 1 and proofs[0]['mode'] == 'DRAINED'
+                and proofs[0]['tables'] == gate['tables']
+                and proofs[0]['initialization_id'] == gate['initialization_id']
+                and proofs[0]['closure_id'] == gate['closure']['id']
+                and proofs[0]['gate_sha256'] == rc.digest(gate)
+                and binding['admission_generation'] == next_generation(gate), 'DEPLOYMENT_CLOSURE_CHANGED')
         expected_foundation = {'eligibility_epoch': environment['eligibility_epoch'], 'publication': environment['publication']}
         require(environment['eligibility'] == 'ELIGIBLE' and environment['active_operation_id'] is None
                 and binding['foundation'] == expected_foundation and verifier._current_publication() == environment['publication'], 'FOUNDATION_NOT_ELIGIBLE')
@@ -258,6 +277,8 @@ class Controller:
             if gate is not None:
                 validate_gate(gate, target, context.tables, closing=command == 'close')
                 result.update(state=gate['state'], revision=gate['revision'], closure=gate['closure'])
+                if gate['state'] == 'CLOSED':
+                    result['next_admission_generation'] = next_generation(gate)
             if command == 'status':
                 if gate is None:
                     require(accounting is None, 'ORPHAN_ACCOUNTING_HISTORY')
