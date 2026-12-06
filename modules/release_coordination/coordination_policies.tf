@@ -4,20 +4,24 @@ data "aws_iam_policy_document" "coordination_key" {
     effect    = "Allow"
     actions   = ["kms:DescribeKey"]
     resources = ["*"]
+
     principals {
       type        = "AWS"
       identifiers = [local.account_arn]
     }
+
     condition {
       test     = "ArnEquals"
       variable = "aws:PrincipalArn"
-      values   = local.controller_role_arns
+      values   = local.coordination_readers
     }
+
     condition {
       test     = "StringEquals"
       variable = "kms:ViaService"
       values   = [local.dynamodb_service]
     }
+
     condition {
       test     = "StringEquals"
       variable = "kms:CallerAccount"
@@ -57,7 +61,7 @@ data "aws_iam_policy_document" "coordination_key" {
     condition {
       test     = "ArnEquals"
       variable = "aws:PrincipalArn"
-      values   = local.controller_role_arns
+      values   = local.coordination_readers
     }
 
     condition {
@@ -126,6 +130,9 @@ data "aws_iam_policy_document" "coordination_table" {
 }
 
 data "aws_iam_policy_document" "coordinator_permissions" {
+  # Inspection stays read-only and is reduced to one target by the workflow session.
+  source_policy_documents = length(local.job_controllers) == 0 ? [] : [data.aws_iam_policy_document.job_admission_read["coordinator"].json]
+
   statement {
     sid       = "DescribeCoordinationKeyThroughDynamoDB"
     effect    = "Allow"

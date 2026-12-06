@@ -2306,9 +2306,10 @@ restoration; the remaining M2 scope is unchanged.
 
 #### Protected broker artifact publication and promotion
 
-**Owner-approved contract; offline-tested reference (2026-12-04):** production
-files are supplied for owner implementation. Tests, CI entry and documentation are
-prepared on the implementation branch; owner-applied review remains pending.
+**Merged through PR #1031:** the owner reports Terraform Module Tests and plan
+checks passed, and the merged baseline is `58239c8f50ffda3c2b29a7bc258d971696d4b9b8`.
+The offline validation below describes the original reference; no AWS activation
+or live qualification is implied.
 
 Account bootstrap retains the existing release-artifact bucket/key and adds an
 optional publisher per application. Each exact GitHub publisher subject is separate
@@ -2364,6 +2365,79 @@ cases), 204 existing broker Python tests, and 109 native Terraform plan-only tes
 A real hash-locked SDK package passed local import/bootstrap and reproducibility
 checks. Effective AWS service permissions, runtime behavior, independent fencing,
 gate lifecycle, monitoring/recovery and live qualification remain prerequisites.
+
+#### Protected job-admission controller
+
+**Owner-approved six-command contract; offline-tested reference (2026-12-05):**
+production files are supplied for owner implementation on `feat/job-admission-control`.
+Tests, CI entry and documentation are prepared on the branch. Owner-applied review
+remains pending; all AWS jobs and runtime delivery stay disabled.
+
+The controller reuses the foundation gate, application execution ledger and
+bootstrap evidence bucket/key. Stable broker-format gate/accounting keys remain
+application/environment scoped across releases. No Terraform-managed records,
+new storage/key, application-specific policy or runtime identity is added.
+Account bootstrap optionally creates a separate bounded controller identity per
+registered application. Coordinator inspection receives exact-table/key reads,
+metadata access and key-only first-use scans, reduced by a read-only command
+session. Controller IAM permits gate Put/Update and accounting Put under transaction
+conditions; normal command sessions deny Put and the role never receives ledger
+Update/Delete. IAM bounds authority; reviewed code enforces conditional creation
+and no-reset semantics. Bootstrap/policy administrators remain trusted.
+
+The gate preserves broker-consumed schema/state/generation/catalog/ledger fields
+and adds scope, table incarnations, initialization identity, revision, closure
+identity/phase, approved binding and retained decision reference. Accounting gains
+scope/initialization identity while retaining unresolved-launch and occupied-slot
+counters. The controller never changes those counters after first initialization.
+
+| Command | Approved implementation boundary |
+| --- | --- |
+| `status` | Read-only observation; missing/invalid records authorize nothing. |
+| `initialize-closed` | Reviewed first-use/history/writer-fence evidence, non-restored empty tables, and two absent-key conditional puts in one transaction; CLOSED and unbound. |
+| `close` | Conditional gate-only update; already CLOSED preserves its closure. Ledger availability and current publication/approval are not required. |
+| `mark-fenced` | Same closure and zero unresolved launches; occupied tasks may remain. |
+| `mark-drained` | Same FENCED closure and both counters zero. |
+| `open` | DRAINED and both counters zero, protected promoted/deployed package, current eligible/unowned release environment, and reviewed qualification/fencing evidence. |
+
+Gate revision/snapshot, scope/incarnations, protected source/selection, requesting
+operator and expiring evidence bind the approval. Counter observations are
+informational; live atomic predicates permit completions during review. Opening
+also condition-checks the ENVIRONMENT and referenced successful OPERATION, verifies
+GitHub Apply/outcome provenance and requires the deployed protected target at its
+exact workflow SHA to equal current configuration, including promotion. Source,
+publication/epoch, generation and package/catalog identities must agree. SSM is
+reread separately; independent writer fencing must cover that race and current
+runtime effects. Digests and successful runs cannot prove no drift.
+
+The protected controller Environment is distinct from deployment, coordinator,
+operator and publisher trust. Existing approval verification supports these new
+job names while preserving existing defaults. Independent review is default;
+explicit single-operator mode records self-review, with administrator bypass still
+disabled. Decisions are encrypted/versioned and read-verified before mutation;
+results are separately retained. Statuses are OBSERVED, COMMITTED, REJECTED,
+UNCERTAIN and ERROR, always `execution_allowed: false`. Lost acknowledgements are
+never automatically retried; receipt failure cannot undo an acknowledged commit.
+A retry requires fresh dispatch and review.
+
+**Reference validation:** 246 release/controller Python tests (202 existing plus
+44 admission-control cases), all 204 broker Python tests, and 117 native Terraform
+plan-only tests (51 release-coordination; 22 per account root). Focused cases cover
+no-reset initialization, closure/fence/drain predicates, stale decisions, table
+replacement, deployment/promotion/publication mismatch, unknown acknowledgements,
+retention failures, trust isolation and disabled workflow defaults. A separate
+local rendering check substitutes synthetic literal KMS ARNs to resolve plan-time
+policy dependencies; controller and coordinator policies fit the managed-policy
+limit for two registered applications. Shared read actions are grouped while
+per-table item-key conditions remain distinct. These checks do not prove effective
+AWS permissions, transaction race outcomes or runtime behavior.
+
+The claim covers tracked job obligations only. Independent writer fencing,
+coordinated lifecycle integration/retirement, unresolved-launch recovery,
+monitoring, evidence retention and live qualification remain within the existing
+M2 plan. Missing/deleted/restored history cannot be repaired by initialization.
+No AWS activation, broad service-drain assertion or new implementation scope is
+approved here. See the [operational contract](../.github/job-admission/README.md).
 
 #### Focused acceptance cases
 

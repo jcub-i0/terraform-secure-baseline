@@ -167,12 +167,28 @@ variable "release_coordination" {
     artifact_bucket_name         = optional(string)
     foundation_artifacts_enabled = optional(bool, false)
     broker_artifact_publishers   = optional(map(object({ repository = string, environment = string })), {})
+    job_admission_controllers = optional(map(object({
+      github         = object({ repository = string, environment = string })
+      gate_cmk_arn   = string
+      ledger_cmk_arn = string
+    })), {})
     operator_github = optional(object({
       repository  = string
       environment = string
     }))
   })
   default = null
+
+  validation {
+    condition = var.release_coordination == null ? true : alltrue([
+      for application, control in var.release_coordination.job_admission_controllers : (
+        contains(keys(var.application_deployments), application) &&
+        (lower(control.github.repository) != lower("${coalesce(var.owner_github, "unset")}/${coalesce(var.repo_github, "unset")}") ||
+        !contains(compact([lower("${var.environment}-plan"), var.environment_apply_github == null ? null : lower(replace(var.environment_apply_github, ":", "%3A"))]), lower(replace(control.github.environment, ":", "%3A"))))
+      )
+    ])
+    error_message = "Admission controllers require registered applications and trust separate from foundation execution."
+  }
 
   validation {
     condition = var.release_coordination == null ? true : alltrue([

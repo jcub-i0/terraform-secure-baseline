@@ -274,7 +274,7 @@ jobs:
             --output-file-path \
               "${REPORT_DIR}/repository/checkov-junit.xml,${REPORT_DIR}/repository/checkov.json" \
             --soft-fail
-            
+
       - name: Validate Checkov report integrity
         if: always()
         shell: bash

@@ -22,6 +22,7 @@ data "aws_iam_policy_document" "artifact_key" {
       { read = { principals = local.artifact_readers, actions = ["kms:Decrypt"] } },
       length(local.artifact_writers) == 0 ? {} : { write = { principals = local.artifact_writers, actions = ["kms:Encrypt", "kms:GenerateDataKey"] } }
     )
+
     content {
       effect    = "Allow"
       actions   = statement.value.actions
@@ -59,15 +60,18 @@ data "aws_iam_policy_document" "artifact_key" {
   }
   dynamic "statement" {
     for_each = length(local.broker_package_readers) == 0 ? [] : [true]
+
     content {
       sid       = "DelegatePromotedPackageKeyDescription"
       effect    = "Allow"
       actions   = ["kms:DescribeKey"]
       resources = ["*"]
+
       principals {
         type        = "AWS"
         identifiers = [local.account_arn]
       }
+
       condition {
         test     = "ArnEquals"
         variable = "aws:PrincipalArn"
@@ -84,10 +88,12 @@ data "aws_iam_policy_document" "artifact_bucket" {
     effect    = "Deny"
     actions   = ["s3:*"]
     resources = [local.artifact_bucket_arn, "${local.artifact_bucket_arn}/*"]
+
     principals {
       type        = "*"
       identifiers = ["*"]
     }
+
     condition {
       test     = "Bool"
       variable = "aws:SecureTransport"
@@ -100,10 +106,12 @@ data "aws_iam_policy_document" "artifact_bucket" {
     effect    = "Deny"
     actions   = ["s3:*"]
     resources = [local.artifact_bucket_arn, "${local.artifact_bucket_arn}/*"]
+
     principals {
       type        = "*"
       identifiers = ["*"]
     }
+
     condition {
       test     = "ArnNotEqualsIfExists"
       variable = "aws:PrincipalArn"
@@ -116,10 +124,12 @@ data "aws_iam_policy_document" "artifact_bucket" {
     effect      = "Deny"
     not_actions = ["s3:PutObject", "s3:GetObjectVersion"]
     resources   = [local.artifact_bucket_arn, "${local.artifact_bucket_arn}/*"]
+
     principals {
       type        = "*"
       identifiers = ["*"]
     }
+
     condition {
       test     = "ArnNotEqualsIfExists"
       variable = "aws:PrincipalArn"
@@ -132,10 +142,12 @@ data "aws_iam_policy_document" "artifact_bucket" {
     effect    = "Deny"
     actions   = ["s3:PutObject"]
     resources = ["${local.artifact_bucket_arn}/*"]
+
     principals {
       type        = "*"
       identifiers = ["*"]
     }
+
     condition {
       test     = "ArnNotEqualsIfExists"
       variable = "aws:PrincipalArn"
@@ -145,14 +157,17 @@ data "aws_iam_policy_document" "artifact_bucket" {
 
   dynamic "statement" {
     for_each = local.artifact_roles
+
     content {
       effect        = "Deny"
       actions       = ["s3:PutObject", "s3:GetObjectVersion"]
       not_resources = [statement.value.prefix_arn]
+
       principals {
         type        = "*"
         identifiers = ["*"]
       }
+
       condition {
         test     = "ArnEquals"
         variable = "aws:PrincipalArn"
@@ -163,15 +178,18 @@ data "aws_iam_policy_document" "artifact_bucket" {
 
   dynamic "statement" {
     for_each = local.operator_role_arns
+
     content {
       sid           = "RestrictOperatorEvidencePrefix"
       effect        = "Deny"
       actions       = ["s3:PutObject", "s3:GetObjectVersion"]
       not_resources = ["${local.artifact_bucket_arn}/${local.operator_evidence_prefix}*"]
+
       principals {
         type        = "*"
         identifiers = ["*"]
       }
+
       condition {
         test     = "ArnEquals"
         variable = "aws:PrincipalArn"
@@ -185,10 +203,12 @@ data "aws_iam_policy_document" "artifact_bucket" {
     effect    = "Deny"
     actions   = ["s3:PutObject", "s3:GetObjectVersion"]
     resources = ["${local.artifact_bucket_arn}/${local.operator_evidence_prefix}*"]
+
     principals {
       type        = "*"
       identifiers = ["*"]
     }
+
     condition {
       test     = "ArnNotEqualsIfExists"
       variable = "aws:PrincipalArn"
@@ -198,14 +218,17 @@ data "aws_iam_policy_document" "artifact_bucket" {
 
   dynamic "statement" {
     for_each = local.broker_publishers
+
     content {
       effect        = "Deny"
       actions       = ["s3:PutObject", "s3:GetObjectVersion"]
       not_resources = [statement.value.prefix_arn]
+
       principals {
         type        = "*"
         identifiers = ["*"]
       }
+
       condition {
         test     = "ArnEquals"
         variable = "aws:PrincipalArn"
@@ -255,15 +278,38 @@ data "aws_iam_policy_document" "artifact_bucket" {
     }
   }
 
+  dynamic "statement" {
+    for_each = local.job_controllers
+
+    content {
+      effect        = "Deny"
+      actions       = ["s3:PutObject", "s3:GetObjectVersion"]
+      not_resources = [statement.value.prefix_arn]
+
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = [statement.value.arn]
+      }
+    }
+  }
+
   statement {
     sid       = "RequireKmsEncryption"
     effect    = "Deny"
     actions   = ["s3:PutObject"]
     resources = ["${local.artifact_bucket_arn}/*"]
+
     principals {
       type        = "*"
       identifiers = ["*"]
     }
+
     condition {
       test     = "StringNotEquals"
       variable = "s3:x-amz-server-side-encryption"
@@ -276,10 +322,12 @@ data "aws_iam_policy_document" "artifact_bucket" {
     effect    = "Deny"
     actions   = ["s3:PutObject"]
     resources = ["${local.artifact_bucket_arn}/*"]
+
     principals {
       type        = "*"
       identifiers = ["*"]
     }
+
     condition {
       test     = "StringNotEquals"
       variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
