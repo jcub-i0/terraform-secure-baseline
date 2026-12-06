@@ -21,7 +21,7 @@ data "aws_iam_policy_document" "coordination_key" {
       variable = "kms:ViaService"
       values   = [local.dynamodb_service]
     }
-    
+
     condition {
       test     = "StringEquals"
       variable = "kms:CallerAccount"

@@ -157,7 +157,7 @@ data "aws_iam_policy_document" "job_admission" {
       }
     }
   }
-  
+
   # Reads never confer release-coordinator write authority.
   statement {
     effect    = "Allow"
@@ -169,7 +169,7 @@ data "aws_iam_policy_document" "job_admission" {
       variable = "dynamodb:LeadingKeys"
       values   = ["ENVIRONMENT", "OPERATION#*"]
     }
-    
+
     condition {
       test     = "Null"
       variable = "dynamodb:LeadingKeys"

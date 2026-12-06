@@ -22,7 +22,7 @@ data "aws_iam_policy_document" "artifact_key" {
       { read = { principals = local.artifact_readers, actions = ["kms:Decrypt"] } },
       length(local.artifact_writers) == 0 ? {} : { write = { principals = local.artifact_writers, actions = ["kms:Encrypt", "kms:GenerateDataKey"] } }
     )
-    
+
     content {
       effect    = "Allow"
       actions   = statement.value.actions
