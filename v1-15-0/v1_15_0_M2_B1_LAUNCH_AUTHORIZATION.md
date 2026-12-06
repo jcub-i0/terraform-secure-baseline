@@ -2368,10 +2368,9 @@ gate lifecycle, monitoring/recovery and live qualification remain prerequisites.
 
 #### Protected job-admission controller
 
-**Owner-approved six-command contract; offline-tested reference (2026-12-05):**
-production files are supplied for owner implementation on `feat/job-admission-control`.
-Tests, CI entry and documentation are prepared on the branch. Owner-applied review
-remains pending; all AWS jobs and runtime delivery stay disabled.
+**Implemented and merged in PR #1032 (2026-12-05):** the owner implemented the
+approved six-command controller; local regressions and PR review completed.
+All AWS jobs and runtime delivery stay disabled.
 
 The controller reuses the foundation gate, application execution ledger and
 bootstrap evidence bucket/key. Stable broker-format gate/accounting keys remain
@@ -2438,6 +2437,74 @@ monitoring, evidence retention and live qualification remain within the existing
 M2 plan. Missing/deleted/restored history cannot be repaired by initialization.
 No AWS activation, broad service-drain assertion or new implementation scope is
 approved here. See the [operational contract](../.github/job-admission/README.md).
+
+#### Job conditions for application and foundation releases
+
+**Owner-approved contract; offline-tested reference (2026-12-05):** production
+files and a walkthrough are prepared for owner implementation on
+`feat/job-release-coordination`. Tests, CI entry and documentation are prepared on
+the branch. Owner-applied review remains pending. AWS jobs and runtime delivery
+remain disabled; this is not live qualification or M2 completion.
+
+Schema-v2 release manifests/operation bindings add the approved affected-job
+inventory: application scope, target/policy identity, mode, exact table ARNs and
+incarnations, initialization/closure identities, gate revision/digest, and explicit
+first-install evidence when applicable. Existing ENVIRONMENT/OPERATION storage
+records and broker key formats retain their versions and ownership. Legacy
+bindings remain inspectable/cancellable/recoverable, but cannot reserve, claim,
+approve a new broker package or authorize gate opening.
+
+For DRAINED scopes, reserve and claim each condition-check the exact CLOSED/DRAINED
+gate plus matching accounting initialization and both counters at zero, together
+with the existing coordinator writes. Reopening checks unowned ENVIRONMENT, so
+conflicting opening/reservation cannot both commit. No partial transaction batches,
+automatic unlock, gate write or accounting update is added to the coordinator.
+Unknown acknowledgements grant no execution; retries require fresh dispatch.
+
+Application releases cover their own job scope. Foundation conservatively covers
+all registered applications in its environment and reconciles explicit gate inputs
+with its old/proposed saved-plan gate inventory. Missing registrations, unexpected
+gates and ordinary gate/ledger replacement/deletion fail closed. Foundation reads
+no application Terraform state. Existing account-owned IAM already permits the
+necessary exact-key reads/condition checks; no Terraform resource/address, state,
+key, storage or role change is needed. Read-only planning sessions reduce that
+existing authority. A disabled foundation job now carries the reviewed snapshot
+to Plan/approval/admission; the application status job supplies its own snapshot.
+
+FIRST_INSTALL is an explicit protected policy and release-bound attestation of
+first use, intact history and independently fenced writers, with provenance,
+references and expiration. Foundation may precede both tables; application requires
+an empty non-restored gate and an absent ledger. Only genuine ResourceNotFound
+observations mean absent; existing tables receive bounded consistent key-only
+scans. Application bootstrap must create the ledger without a broker package and
+with delivery disabled. An existing ledger requires initialization/recovery.
+Where a gate table exists, the transaction requires its gate key to remain absent.
+Absent tables cannot supply an atomic absence proof; independently reviewed writer
+fencing/provenance must persist through provisioning. Empty scans cannot establish
+lost-history safety. Successful bootstrap cannot qualify package publication/open.
+
+The initial disabled deployment is followed by initialize-closed/fence/drain, a
+DRAINED deployment establishing resource inventory, protected package publication/
+promotion, and deployment of that package under the same closure. Status exposes
+`next_admission_generation`, the digest of a versioned purpose/scope/initialization/
+closure object. Application inputs and publication use that exact value. Opening
+requires a successful schema-v2 DRAINED deployment for the same gate snapshot and
+generation. This fixes the prior controller's ability to reuse a generation after
+close/reopen, without new history records. Repeated close on CLOSED preserves the
+closure; fresh closures cannot cycle back to prior generations. Durable request
+identity and accounting remain independent of generation.
+
+**Reference validation:** 283 release/controller Python tests (246 existing plus
+37 focused integration cases), 204 unchanged broker Python tests, and 51 existing
+mocked native Terraform tests for `release_coordination`. Coverage includes stale
+closures/table identities, counter and reserve/open races, complete multi-application
+foundation scope, first-use misuse/history/expiry, disabled planning posture,
+legacy recovery, unknown acknowledgements, generation reuse, package provenance,
+manifest handoffs and actual SDK request shapes. These do not establish effective
+IAM/KMS permissions, live race behavior, no drift or service quiescence. Independent
+fencing, unresolved-launch recovery, monitoring, retention, lifecycle/retirement
+integration and live qualification retain their existing milestone scope. See the
+[operational contract](../.github/job-release/README.md).
 
 #### Focused acceptance cases
 
