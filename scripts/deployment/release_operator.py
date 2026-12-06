@@ -204,11 +204,11 @@ def github_actor(execution, token, fetch=plan.github_request):
     rm.require(run["actor"]["type"] == "User" and run["actor"]["id"] == execution["actor_id"], "ATTESTOR_IDENTITY_CHANGED")
 
 
-def approval(selected, execution, packet, token, fetch=plan.github_request):
+def approval(selected, execution, packet, token, fetch=plan.github_request, *, job_names=JOB_NAMES):
     jobs = apply.github_state(execution, token, fetch)
     github_actor(execution, token, fetch)
-    apply.observed_job(jobs, execution, "inspect", completed=True, job_names=JOB_NAMES)
-    job = apply.observed_job(jobs, execution, "mutate", job_names=JOB_NAMES)
+    apply.observed_job(jobs, execution, "inspect", completed=True, job_names=job_names)
+    job = apply.observed_job(jobs, execution, "mutate", job_names=job_names)
     policy = selected["operator"]
     prefix = f"repos/{execution['repository']}"
     environment = rm.json_bytes(fetch(prefix + "/environments/" + quote(policy["environment"], safe=""), token))
