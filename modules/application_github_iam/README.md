@@ -36,7 +36,10 @@ role's existing managed policy serves as both its grant and permissions boundary
 All policies remain under account-bootstrap control. The separate boundary uses
 compact action families for Plan and Apply to conserve policy space; identity
 grants retain explicit actions, exact resources and conditions. Additional actions
-matching a boundary family receive no permission from the boundary alone.
+matching a boundary family receive no permission from the boundary alone. The
+Apply ceiling uses `logs:*MetricFilter*` to fit the managed-policy size limit;
+the identity grant keeps `DescribeMetricFilters`, `PutMetricFilter` and
+`DeleteMetricFilter` explicit and scoped to the one broker log group.
 
 When `broker_infrastructure` is configured, the combined policy also permits:
 
@@ -46,6 +49,8 @@ When `broker_infrastructure` is configured, the combined policy also permits:
 | Create, update, tag and delete those queues and the ledger table | Not granted | Granted |
 | Discover regional log-group metadata and read the broker log group's tags | Granted | Granted |
 | Manage the broker log group, retention and KMS association | Not granted | Granted |
+| Read metric filters on the broker log group | Granted | Granted |
+| Create, update and delete those metric filters | Not granted | Granted |
 | Describe the approved ledger and log CMKs | Granted | Granted |
 | Use the ledger CMK through DynamoDB and create service-mediated grants | Not granted | Granted |
 
@@ -89,7 +94,7 @@ Lambda/S3 service paths. This scope grants no artifact publishing, Lambda
 invocation or Lambda resource-policy administration.
 
 The optional `broker_completion_delivery` scope lets Plan read the completion
-EventBridge rule, its targets and the four broker failure alarms. Apply can also
+EventBridge rule, its targets and the exact broker failure, job-signal, Lambda-health and queue-age alarms. Apply can also
 manage those resources. The exact grants restrict target writes to the broker's
 completion queue and alarm actions to the approved SNS topic, rejecting missing
 destination context. Both roles explicitly deny `events:PutEvents`,
@@ -288,13 +293,13 @@ the disabled state.
 
 ## Tests
 
-Coverage comprises **70 offline Terraform tests**: 52 module cases across
+Coverage includes **53 module plan-only tests** across
 [deployment](tests/deployment.tftest.hcl),
 [runtime authority](tests/runtime_authority.tftest.hcl),
 [completion delivery](tests/completion_delivery.tftest.hcl),
 [Scheduler infrastructure](tests/scheduler_infrastructure.tftest.hcl),
 [ECS task deployment](tests/ecs_task_infrastructure.tftest.hcl) and
-[foundation-contract reads](tests/foundation_contract.tftest.hcl), plus six wiring tests
+[foundation-contract reads](tests/foundation_contract.tftest.hcl), with additional wiring tests
 in each account root. They cover trust, backend/broker scope, exact role/boundary
 pairings, service-scoped `PassRole`, Lambda/artifact/KMS restrictions, separate
 ceilings and grants, policy size and rejected inputs. Coverage also checks invocation
