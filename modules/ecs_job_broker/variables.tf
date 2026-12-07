@@ -289,3 +289,13 @@ variable "broker_permissions_boundary_arn" {
   type        = string
   default     = null
 }
+
+variable "queue_age_alarm_threshold_seconds" {
+  description = "Independent request/completion queue age thresholds. Alerts are operational observations, not drain or recovery evidence."
+  type = object({
+    requests   = optional(number, 900)
+    completion = optional(number, 900)
+  })
+  default  = {}
+  nullable = false
+}

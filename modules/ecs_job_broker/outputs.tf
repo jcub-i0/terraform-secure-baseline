@@ -107,3 +107,16 @@ output "broker_completion_delivery" {
     event_source_mapping_uuid = try(aws_lambda_event_source_mapping.broker_completion[0].uuid, null)
   } : null
 }
+
+output "broker_observability" {
+  description = "Broker observation namespace, log group and alarm ARNs. Alerts do not establish execution success, recovery or drain."
+  value = length(var.jobs) > 0 ? {
+    metric_namespace = local.broker_metric_namespace
+    log_group_name   = aws_cloudwatch_log_group.broker[0].name
+    alarm_arns = merge(
+      { for key, alarm in aws_cloudwatch_metric_alarm.broker_signal : key => alarm.arn },
+      { for key, alarm in aws_cloudwatch_metric_alarm.broker_health : "Lambda${key}" => alarm.arn },
+      { for key, alarm in aws_cloudwatch_metric_alarm.broker_queue_age : "QueueAge_${key}" => alarm.arn },
+    )
+  } : null
+}
