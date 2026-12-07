@@ -11,6 +11,7 @@ The module creates an encrypted DynamoDB coordination table, a private versioned
 | Coordinator | Exact coordination table, current foundation SSM parameter, and saved-plan object versions; no infrastructure deployment or state access. |
 | Optional operator | Reviewed initialization, cancellation and recovery transitions; exact-table reads/writes and a separate evidence prefix in the existing artifact bucket. No deployment, IAM administration or state access. |
 | Optional job-admission controller | One application’s gate transitions, first-use accounting creation, read-only release evidence and its own retained-evidence prefix. No counter updates, deployment or task-launch authority. |
+| Optional job-recovery inspector/operator | Separate read-only inspection and protected per-application ledger repair. Neither can launch/stop tasks or open admission; the operator writes decision receipts, not source evidence. |
 | Application upload | Write bundles under that application's `plans/<application>/` prefix. |
 | Application download | Read explicit object versions under the same application prefix. |
 | Optional foundation upload/download | Write bundles or read explicit versions under `foundation-plans/`, using separate foundation Plan/Apply subjects. |
@@ -57,3 +58,16 @@ The protected controller must own eligibility and reservation records. Terraform
 Saved plans can contain sensitive values. Use the upload role for a single-part `PutObject` with explicit `aws:kms` encryption, the returned artifact key ARN, and Bucket Keys enabled. Record the returned object `VersionId` and a content digest; download that exact version. The role does not include multipart cleanup/list permissions. Protect approval and the manifest independently from the uploader. This bucket has no automatic expiration; protected retention must preserve unresolved releases and their keys.
 
 This module supplies infrastructure only. The [offline coordinator](../../scripts/deployment/README.md#offline-release-coordinator) implements conditional eligibility/operation transitions and a synthetic command-line harness. The release/operator workflows remain disabled pending qualification; Terraform initializes no records and application/broker delivery stays disabled. Resource policies do not protect against an administrator who can rewrite the governing IAM policies or trusted workflow; close those authority paths before live use.
+
+## Job recovery
+
+Optional `job_recovery` registers separate inspection/mutation GitHub Environments
+and an exact ECS cluster per application, alongside its `job_admission_controllers`
+entry. The matching output exports role ARNs, trust configuration and evidence
+prefix. The account roots pass this through `release_coordination.job_recovery`;
+the default empty map creates no recovery identities.
+
+Recovery reuses the gate, execution ledger, coordination table and encrypted
+artifact storage. Protected platform administrators supply versioned source
+evidence; recovery can write only its own decision/result receipts. All AWS jobs
+remain disabled pending qualification. See the [commands and evidence contract](../../.github/job-recovery/README.md).

@@ -12,7 +12,7 @@ The module separates broker execution permissions from job-specific ECS launch p
 
 **Current runtime source scope:** Python helpers load a complete schema-v1 catalog, resolve schema-v2 requests to approved job configuration, and prepare and submit four-record admission transactions. A dispatcher conditionally claims an admitted request, makes one ECS launch call, and transactionally records the observed launch outcome, including an immutable task lookup for an accepted launch. A completion helper uses caller-authenticated ECS `STOPPED` events to record termination and release the matching job slot atomically. `broker.lambda_handler` connects these helpers using fixed packaged configuration, queue-based attribution, scoped SDK clients, invocation-budget guards, and acknowledgement/retry decisions. Admission confirmation alone does not authorize dispatch; the dispatcher must acquire its own conditional claim.
 
-The 204-test offline Python suite uses fixtures, simulated protected delivery, scripted clients, and pinned SDK request-model tests. The runtime remains disabled. Independently protected deployment and invocation controls, gate initialization, completion-delivery integration, lifecycle coordination, runtime monitoring, protected recovery, and live AWS qualification remain outstanding. Queue metadata checks alone cannot authenticate a direct Lambda invocation.
+The 204-test offline Python suite uses fixtures, simulated protected delivery, scripted clients, and pinned SDK request-model tests. The runtime remains disabled. Independently protected deployment and invocation controls, gate initialization, completion-delivery integration, lifecycle coordination, runtime monitoring, qualified recovery procedures, and live AWS qualification remain required. Queue metadata checks alone cannot authenticate a direct Lambda invocation.
 
 ## Runtime Helpers
 
@@ -116,7 +116,7 @@ The prepared transaction targets four records:
 | Job slot, in the execution ledger | `slot:v1:<sha256>` of application/environment/job | Require an absent slot or a schema-v1 `SLOT` in state `FREE`; set it to `OCCUPIED` by this request and attempt. |
 | Accounting, in the execution ledger | `accounting:v1:<sha256>` of application/environment | Require an existing schema-v1 `ACCOUNTING` record with `unresolved_launches >= 0` and `occupied_slots >= unresolved_launches`; increment both counters by one. |
 
-The additional keys use SHA-256 over ordered, compact ASCII-escaped JSON arrays, as the request identity does. Slot and accounting keys exclude generations and releases so later catalogs cannot bypass outstanding work. The approved design tracks unresolved launch attempts separately from occupied job slots, including slots held by known tasks. Dispatch implements launch-result transitions, and completion implements terminal-state slot release through supplied clients. Protected initialization, deployed integration, and recovery remain outstanding. Admission never initializes missing accounting or releases a slot.
+The additional keys use SHA-256 over ordered, compact ASCII-escaped JSON arrays, as the request identity does. Slot and accounting keys exclude generations and releases so later catalogs cannot bypass outstanding work. The approved design tracks unresolved launch attempts separately from occupied job slots, including slots held by known tasks. Dispatch implements launch-result transitions, and completion implements terminal-state slot release through supplied clients. Protected gate initialization and recovery use separate controller workflows; deployed qualification remains required. Admission never initializes missing accounting or releases a slot.
 
 Using the loaded catalog and request from the previous example:
 
@@ -134,11 +134,11 @@ prepared = prepare_admission(
 transaction = prepared.transaction_request()
 ```
 
-Each preparation generates a fresh attempt ID used as both the DynamoDB `ClientRequestToken` and the stored ECS `clientToken`. SDK retries must retain the same preparation and unchanged payload; a newly authenticated delivery receives a new preparation and must not reuse another invocation's ownership. The executor provides no outer retry or recovery loop. The request snapshot includes the exact `RunTask` parameters, role bindings, and execution policy. Neither these tokens nor a stored owner ID independently authorize dispatch.
+Each preparation generates a fresh attempt ID used as the DynamoDB `ClientRequestToken`, stored ECS `clientToken`, and ECS `startedBy` correlation value. Generated correlation fields are excluded from duplicate execution intent; existing persisted requests retain their original parameters. SDK retries must retain the same preparation and unchanged payload; a newly authenticated delivery receives a new preparation and must not reuse another invocation's ownership. The executor provides no outer retry or recovery loop. The request snapshot includes the exact `RunTask` parameters, role bindings, and execution policy. Neither these tokens nor a stored owner ID independently authorize dispatch.
 
 `classify_existing_request(prepared, item)` accepts a supplied low-level DynamoDB `Item`, or `None` for absence. It returns `ABSENT`, `DUPLICATE`, or `CONFLICT`; unexpected record identity or schema raises `InvalidLedgerRecord`. The comparison uses canonical execution intent, excluding generation, catalog provenance, invocation/attempt IDs, generated tokens, and schedule correlation metadata. An unchanged intent across generations is a duplicate; changing the job or approved execution intent conflicts. The original record is not modified, and even a duplicate owned by the same invocation grants no new launch authority.
 
-All classifications require current authentication, authorization, and gate eligibility. Absence is not a reservation. The executor below handles submission results and collision lookups; the [dispatcher](#dispatch-and-launch-results) acquires dispatch ownership separately. Protected recovery remains unimplemented. The [architecture record](../../v1-15-0/v1_15_0_M2_B1_LAUNCH_AUTHORIZATION.md#approved-four-record-admission-model) describes the approved accounting and lifecycle requirements.
+All classifications require current authentication, authorization, and gate eligibility. Absence is not a reservation. The executor below handles submission results and collision lookups; the [dispatcher](#dispatch-and-launch-results) acquires dispatch ownership separately. Protected recovery uses a separate operator workflow described below. The [architecture record](../../v1-15-0/v1_15_0_M2_B1_LAUNCH_AUTHORIZATION.md#approved-four-record-admission-model) describes the approved accounting and lifecycle requirements.
 
 ### Admission Executor
 
@@ -250,7 +250,20 @@ The frozen `CompletionResult` separates its outcome/reason from `recording` writ
 | `REJECTED` | Event/record consistency checks failed, or the write was conclusively rejected. The reason and write evidence distinguish these cases. |
 | `UNKNOWN` | A read failed or returned an unexpected response, or the completion write may have committed without an acknowledgement. |
 
-An early event can be retried after the accepted-launch transaction creates its lookup. A later delivery can also discover that an uncertain completion write committed. Missing lookups, including older accepted records without a lookup, never authorize release or automatic backfill. The handler supplies a ledger client, budget guards, and acknowledgement/retry decisions; deployed completion delivery and failure routing, retained delivery evidence, and protected recovery remain outstanding.
+An early event can be retried after the accepted-launch transaction creates its lookup. A later delivery can also discover that an uncertain completion write committed. Missing lookups, including older accepted records without a lookup, never authorize release or automatic backfill. The handler supplies a ledger client, budget guards, and acknowledgement/retry decisions; deployed completion delivery, failure routing and retained-evidence qualification remain required; the separate protected recovery workflow is described below.
+
+### Protected recovery
+
+The disabled [job-recovery workflow](../../.github/job-recovery/README.md) inspects
+outstanding requests across generations and repairs one approved attempt at a time.
+It can cancel an unclaimed request, record a proven launch/rejection, or record a
+known task's termination. Conditional transactions preserve request identity and
+release only the matching reservation; uncertainty leaves accounting intact.
+
+Recovery requires a closed gate, no active deployment owner, protected approval
+and retained evidence. It does not run inside the broker Lambda, launch/stop tasks,
+or open admission. A missing task is not proof that no task launched, and STOPPED
+is not proof that the application job succeeded.
 
 ### Integrated Broker and Message Handling
 
@@ -264,6 +277,7 @@ The frozen `DeliveryResult` contains a disposition, diagnostic reason, and avail
 |---|---|
 | ECS acceptance or conclusive no-task rejection is durably recorded | `ACK` |
 | Eligible matching duplicate has a consistent original `LAUNCH_ACCEPTED`, `LAUNCH_REJECTED`, or `TASK_STOPPED` record | `ACK`; never dispatch again |
+| Matching duplicate has a valid `CANCELLED_BEFORE_DISPATCH` recovery record | `ACK`; the cancelled request cannot acquire dispatch ownership. |
 | Duplicate remains `REGISTERED`, `DISPATCHING`, or `LAUNCH_UNKNOWN`, or its resolved evidence is inconsistent | `RETRY`; preserve the original attempt |
 | Invalid, unauthorized, stale, or conflicting request; gate/slot/accounting failure; authentication or infrastructure fault | `RETRY` |
 | Uncertain admission, launcher setup failure, unconfirmed claim, unknown launch, or unconfirmed result recording | `RETRY`; no takeover or reservation cleanup |
@@ -419,7 +433,7 @@ When `jobs` is nonempty, the module creates one DynamoDB table named `${name_pre
 - **Deletion protection:** Enabled to guard against accidental table deletion; deliberate destruction requires a separately authorized protection change.
 - **Retention:** No DynamoDB TTL configured. Durable request identities are initially retained without automatic expiry or cleanup, and expiration must not remove an unresolved execution reservation.
 
-The module provisions storage and includes [transaction preparation](#admission-transaction-preparation), an [admission executor](#admission-executor), [dispatch/result recording](#dispatch-and-launch-results), and [completion recording](#task-completion-and-slot-release). Preparation binds admission to a condition on a separate [foundation-owned gate](../ecs_job_admission_gate/README.md). Accepted launch results add an immutable task lookup in the existing table; terminal recording updates the original request, slot, and accounting together. The eligibility controller, protected accounting initialization, deployed runtime/delivery integration, and recovery remain outstanding.
+The module provisions storage and includes [transaction preparation](#admission-transaction-preparation), an [admission executor](#admission-executor), [dispatch/result recording](#dispatch-and-launch-results), and [completion recording](#task-completion-and-slot-release). Preparation binds admission to a condition on a separate [foundation-owned gate](../ecs_job_admission_gate/README.md). Accepted launch results add an immutable task lookup in the existing table; terminal recording updates the original request, slot, and accounting together. Gate initialization and protected recovery use separate controller workflows. Deployed runtime/delivery integration and qualification remain required.
 
 The protected gate controller exposes `next_admission_generation` for each closure.
 Use that value in the approved catalog and producer configuration; reopening requires

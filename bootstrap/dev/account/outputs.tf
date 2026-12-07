@@ -53,3 +53,8 @@ output "job_admission_controllers" {
   description = "Optional protected job-admission controller references."
   value       = length(module.release_coordination) == 0 ? {} : module.release_coordination[0].job_admission_controllers
 }
+
+output "job_recovery" {
+  description = "Optional protected job recovery identities and evidence prefixes."
+  value       = length(module.release_coordination) == 0 ? {} : module.release_coordination[0].job_recovery
+}

@@ -5,7 +5,7 @@ from enum import Enum
 import json
 from uuid import uuid4
 
-from admission import _json, _key
+from admission import launch_matches, _json, _key
 from dispatch import (
     WriteEvidence, WriteOutcome, _error_code, _mapping, _metadata, _request_id,
     _retries, _slot_operation, _submit, _text,
@@ -254,10 +254,8 @@ def record_task_completion(
         consistent = (
             launch["cluster"] == detail["clusterArn"]
             and launch["taskDefinition"] == detail["taskDefinitionArn"]
-            and launch["clientToken"] == attempt_id
             and intent["job_key"] == item["job_key"]["S"]
-            and intent["run_task"] == {key: value for key, value in launch.items()
-                                       if key != "clientToken"}
+            and launch_matches(intent, launch, attempt_id)
         )
     except (ValueError, TypeError, KeyError):
         consistent = False

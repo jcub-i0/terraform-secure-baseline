@@ -167,6 +167,14 @@ variable "release_coordination" {
     artifact_bucket_name         = optional(string)
     foundation_artifacts_enabled = optional(bool, false)
     broker_artifact_publishers   = optional(map(object({ repository = string, environment = string })), {})
+    job_recovery = optional(map(object({
+      github = object({
+        repository             = string
+        inspection_environment = string
+        mutation_environment   = string
+      })
+      cluster_arn = string
+    })), {})
     job_admission_controllers = optional(map(object({
       github         = object({ repository = string, environment = string })
       gate_cmk_arn   = string
@@ -178,6 +186,17 @@ variable "release_coordination" {
     }))
   })
   default = null
+
+  validation {
+    condition = var.release_coordination == null ? true : alltrue(flatten([
+      for recovery in values(var.release_coordination.job_recovery) : [
+        for environment in [recovery.github.inspection_environment, recovery.github.mutation_environment] :
+        lower(recovery.github.repository) != lower("${coalesce(var.owner_github, "unset")}/${coalesce(var.repo_github, "unset")}") ||
+        !contains(compact([lower("${var.environment}-plan"), var.environment_apply_github == null ? null : lower(replace(var.environment_apply_github, ":", "%3A"))]), lower(replace(environment, ":", "%3A")))
+      ]
+    ]))
+    error_message = "Recovery trust must remain separate from foundation execution."
+  }
 
   validation {
     condition = var.release_coordination == null ? true : alltrue([

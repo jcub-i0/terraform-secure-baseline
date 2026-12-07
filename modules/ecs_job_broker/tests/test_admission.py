@@ -153,14 +153,14 @@ class AdmissionTests(unittest.TestCase):
                 "subnets": ["subnet-1234abcd"], "securityGroups": ["sg-1234abcd"],
                 "assignPublicIp": "DISABLED",
             }},
-            "clientToken": prepared.attempt_id,
+            "clientToken": prepared.attempt_id, "startedBy": prepared.attempt_id,
         })
         for role in ("launcher", "execution", "task"):
             self.assertEqual(intent[f"{role}_role_arn"],
                              job["binding"][f"{role}_role_arn"])
         self.assertEqual(intent["execution_policy"], job["execution_policy"])
         self.assertEqual(intent["run_task"],
-                         {k: v for k, v in run_task.items() if k != "clientToken"})
+                         {k: v for k, v in run_task.items() if k not in ("clientToken", "startedBy")})
         self.assertEqual(item["owner_invocation_id"], {"S": "invocation-1"})
         self.assertEqual(item["attempt_id"], {"S": prepared.attempt_id})
         self.assertEqual(item["status"], {"S": "REGISTERED"})

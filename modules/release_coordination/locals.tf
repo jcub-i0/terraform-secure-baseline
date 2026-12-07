@@ -43,8 +43,8 @@ locals {
     }
   }
   artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles)
-  artifact_writers    = sort(concat(local.operator_role_arns, local.job_controller_arns, local.broker_publisher_arns, [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
-  artifact_readers    = sort(concat(local.controller_role_arns, local.job_controller_arns, local.broker_publisher_arns, keys(local.broker_package_readers), [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
+  artifact_writers    = sort(concat(local.operator_role_arns, local.job_controller_arns, local.broker_publisher_arns, [for role in values(local.job_recovery_roles) : role.arn if role.mode == "mutate"], [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
+  artifact_readers    = sort(concat(local.controller_role_arns, local.job_controller_arns, local.broker_publisher_arns, local.job_recovery_arns, keys(local.broker_package_readers), [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
   artifact_principals = sort(distinct(concat(local.administrators, local.artifact_writers, local.artifact_readers)))
   broker_publishers = {
     for application, artifact in var.broker_artifacts : application => {
@@ -87,8 +87,30 @@ locals {
     { for application in keys(local.job_controllers) : "application/${application}" => [for target in local.job_inspection_targets : target if target.application == application] },
     length(local.job_controllers) == 0 ? {} : { coordinator = local.job_inspection_targets }
   )
+  # Names are derived before application resources exist; no application state read.
+  job_recovery_roles = merge({}, [for application, recovery in var.job_recovery : {
+    for mode in ["inspect", "mutate"] : "${application}/${mode}" => {
+      application   = application
+      mode          = mode
+      name          = "${var.name_prefix}-${application}-job-recovery-${mode}"
+      arn           = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/job-recovery/${var.name_prefix}-${application}-job-recovery-${mode}"
+      subject       = "repo:${recovery.github.repository}:environment:${replace(mode == "inspect" ? recovery.github.inspection_environment : recovery.github.mutation_environment, ":", "%3A")}"
+      evidence_arn  = "${local.artifact_bucket_arn}/job-recovery-evidence/${application}"
+      gate_name     = local.job_controllers[application].gate_name
+      ledger_name   = local.job_controllers[application].ledger_name
+      gate_arn      = local.job_controllers[application].gate_arn
+      ledger_arn    = local.job_controllers[application].ledger_arn
+      gate_pk       = local.job_controllers[application].gate_pk
+      accounting_pk = local.job_controllers[application].accounting_pk
+      gate_key      = var.job_admission_controllers[application].gate_cmk_arn
+      ledger_key    = var.job_admission_controllers[application].ledger_cmk_arn
+      cluster_arn   = recovery.cluster_arn
+    }
+  } if contains(keys(local.job_controllers), application)]...)
+  job_recovery_arns = [for role in values(local.job_recovery_roles) : role.arn]
+
   job_controller_arns  = [for controller in values(local.job_controllers) : controller.arn]
-  coordination_readers = concat(local.controller_role_arns, local.job_controller_arns)
+  coordination_readers = concat(local.controller_role_arns, local.job_controller_arns, local.job_recovery_arns)
 
   tags = {
     Name        = local.table_name

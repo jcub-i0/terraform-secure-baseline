@@ -299,6 +299,44 @@ data "aws_iam_policy_document" "artifact_bucket" {
     }
   }
 
+  dynamic "statement" {
+    for_each = local.job_recovery_roles
+    content {
+      effect        = "Deny"
+      actions       = ["s3:PutObject", "s3:GetObjectVersion"]
+      not_resources = ["${statement.value.evidence_arn}/*"]
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = [statement.value.arn]
+      }
+    }
+  }
+
+  # Recovery reviewers consume evidence produced through protected platform
+  # administration; neither recovery identity can manufacture source objects.
+  dynamic "statement" {
+    for_each = var.job_recovery
+    content {
+      effect    = "Deny"
+      actions   = ["s3:PutObject"]
+      resources = ["${local.artifact_bucket_arn}/job-recovery-evidence/${statement.key}/sources/*"]
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+      condition {
+        test     = "ArnNotEqualsIfExists"
+        variable = "aws:PrincipalArn"
+        values   = local.administrators
+      }
+    }
+  }
+
   statement {
     sid       = "RequireKmsEncryption"
     effect    = "Deny"
