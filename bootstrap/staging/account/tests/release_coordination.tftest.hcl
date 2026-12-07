@@ -21,7 +21,7 @@ override_resource {
 run "absent_by_default" {
   command = plan
   assert {
-    condition     = length(module.release_coordination) == 0 && output.release_coordination == null && output.release_plan_artifacts == null && output.release_operator == null && output.job_admission_controllers == {}
+    condition     = length(module.release_coordination) == 0 && output.release_coordination == null && output.release_plan_artifacts == null && output.release_operator == null && output.job_admission_controllers == {} && output.job_recovery == {}
     error_message = "Existing roots must not gain coordination infrastructure by default."
   }
 }
@@ -258,6 +258,99 @@ run "reject_controller_foundation_apply_subject" {
       job_admission_controllers = {
         reports = {
           github         = { repository = "example/platform", environment = "staging" }
+          gate_cmk_arn   = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
+          ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/44444444-4444-4444-4444-444444444444"
+        }
+      }
+    }
+    application_deployments = {
+      reports = {
+        github  = { repository = "example/platform", plan_environment = "reports-staging-plan", apply_environment = "reports-staging-apply" }
+        backend = { bucket_arn = "arn:aws:s3:::reports-state", state_object_arn = "arn:aws:s3:::reports-state/application.tfstate", lock_object_arn = "arn:aws:s3:::reports-state/application.tfstate.tflock", cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111" }
+      }
+    }
+  }
+  expect_failures = [var.release_coordination]
+}
+
+run "job_recovery_wiring" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                  = { repository = "example/platform", environment = "staging-coordinator" }
+      administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+      job_recovery = {
+        reports = {
+          github      = { repository = "example/platform", inspection_environment = "reports-recovery-inspect", mutation_environment = "reports-recovery-mutate" }
+          cluster_arn = "arn:aws:ecs:us-east-1:123456789012:cluster/shared"
+        }
+      }
+      job_admission_controllers = {
+        reports = {
+          github         = { repository = "example/platform", environment = "reports-staging-admission" }
+          gate_cmk_arn   = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
+          ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/44444444-4444-4444-4444-444444444444"
+        }
+      }
+    }
+    application_deployments = {
+      reports = {
+        github  = { repository = "example/platform", plan_environment = "reports-staging-plan", apply_environment = "reports-staging-apply" }
+        backend = { bucket_arn = "arn:aws:s3:::reports-state", state_object_arn = "arn:aws:s3:::reports-state/application.tfstate", lock_object_arn = "arn:aws:s3:::reports-state/application.tfstate.tflock", cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111" }
+      }
+    }
+  }
+  assert {
+    condition     = output.job_recovery["reports"].evidence_key_prefix == "job-recovery-evidence/reports/" && output.job_recovery["reports"].github.inspection_environment != output.job_recovery["reports"].github.mutation_environment
+    error_message = "Account roots must forward distinct recovery identities without activation."
+  }
+}
+
+run "reject_recovery_inspection_foundation_subject" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                  = { repository = "example/platform", environment = "staging-coordinator" }
+      administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+      job_recovery = {
+        reports = {
+          github      = { repository = "example/platform", inspection_environment = "staging-plan", mutation_environment = "reports-recovery-mutate" }
+          cluster_arn = "arn:aws:ecs:us-east-1:123456789012:cluster/shared"
+        }
+      }
+      job_admission_controllers = {
+        reports = {
+          github         = { repository = "example/platform", environment = "reports-staging-admission" }
+          gate_cmk_arn   = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
+          ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/44444444-4444-4444-4444-444444444444"
+        }
+      }
+    }
+    application_deployments = {
+      reports = {
+        github  = { repository = "example/platform", plan_environment = "reports-staging-plan", apply_environment = "reports-staging-apply" }
+        backend = { bucket_arn = "arn:aws:s3:::reports-state", state_object_arn = "arn:aws:s3:::reports-state/application.tfstate", lock_object_arn = "arn:aws:s3:::reports-state/application.tfstate.tflock", cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111" }
+      }
+    }
+  }
+  expect_failures = [var.release_coordination]
+}
+
+run "reject_recovery_mutation_foundation_subject" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                  = { repository = "example/platform", environment = "staging-coordinator" }
+      administrator_role_arns = ["arn:aws:iam::123456789012:role/BootstrapAdministrator"]
+      job_recovery = {
+        reports = {
+          github      = { repository = "example/platform", inspection_environment = "reports-recovery-inspect", mutation_environment = "staging-plan" }
+          cluster_arn = "arn:aws:ecs:us-east-1:123456789012:cluster/shared"
+        }
+      }
+      job_admission_controllers = {
+        reports = {
+          github         = { repository = "example/platform", environment = "reports-staging-admission" }
           gate_cmk_arn   = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
           ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/44444444-4444-4444-4444-444444444444"
         }
