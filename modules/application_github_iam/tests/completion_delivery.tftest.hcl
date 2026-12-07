@@ -109,13 +109,21 @@ run "completion_apply_scope_and_destination_conditions" {
         "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-completion-processing-dlq-messages",
         "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-completion-delivery-dlq-messages",
         "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-completion-dlq-delivery-failed",
+        "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-launch-rejected",
+        "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-recovery-attention",
+        "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-task-failure",
+        "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-broker-fault",
+        "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-broker-errors",
+        "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-broker-throttles",
+        "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-requests-queue-age",
+        "arn:aws:cloudwatch:us-east-1:123456789012:alarm:unit-dev-demo-job-completion-queue-age",
       ]) &&
       alltrue([for s in jsondecode(aws_iam_policy.broker_completion_delivery[mode].policy).Statement : !contains(flatten([s.Resource]), "*") if s.Effect == "Allow"]) &&
       toset(flatten([{ for s in jsondecode(aws_iam_policy.broker_completion_delivery[mode].policy).Statement : s.Sid => s }["DenySyntheticCompletionSignals"].Action])) == toset([
         "events:PutEvents", "cloudwatch:PutMetricData", "cloudwatch:SetAlarmState",
       ])
     )])
-    error_message = "Delivery grants must select the exact default-bus rule and four failure alarms and deny synthetic signals."
+    error_message = "Delivery grants must select the exact default-bus rule and approved broker alarms and deny synthetic signals."
   }
 
   assert {
@@ -163,4 +171,25 @@ run "reject_wildcard_alarm_topic" {
     broker_completion_delivery = { alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-*" }
   }
   expect_failures = [var.broker_completion_delivery]
+}
+
+run "metric_filter_authority_is_configuration_only" {
+  command = plan
+  assert {
+    condition = alltrue([for mode in ["plan", "apply"] : (
+      toset(flatten([{ for s in jsondecode(aws_iam_policy.deployment[mode].policy).Statement : s.Sid => s }["BrokerMetricFilterConfiguration"].Resource])) == toset([
+        "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/unit-dev-demo-job-broker:*"
+      ]) &&
+      toset(flatten([{ for s in jsondecode(aws_iam_policy.deployment[mode].policy).Statement : s.Sid => s }["BrokerMetricFilterConfiguration"].Action])) == toset(concat(
+        ["logs:DescribeMetricFilters"], mode == "apply" ? ["logs:PutMetricFilter", "logs:DeleteMetricFilter"] : []
+      )) &&
+      alltrue([for s in jsondecode(aws_iam_policy.deployment[mode].policy).Statement :
+        !contains(flatten([s.Action]), "logs:PutLogEvents") if s.Effect == "Allow"
+      ]) &&
+      alltrue([for action in concat(["logs:DescribeMetricFilters"], mode == "apply" ? ["logs:PutMetricFilter", "logs:DeleteMetricFilter"] : []) :
+        contains(flatten([for s in jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement : s.Action if s.Effect == "Allow"]), mode == "apply" ? "logs:*MetricFilter*" : action)
+      ])
+    )])
+    error_message = "Plan reads and Apply manages filters only on the exact broker log group; the boundary must permit those configuration actions without granting event injection."
+  }
 }

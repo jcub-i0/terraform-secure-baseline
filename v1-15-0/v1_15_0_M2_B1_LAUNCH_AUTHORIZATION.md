@@ -2506,11 +2506,9 @@ integration and live qualification retain their existing milestone scope. See th
 
 #### Protected job recovery
 
-**Owner-approved contract; offline-tested reference (2026-12-05):** complete
-production files and walkthrough prepared for owner implementation on
-`feat/job-recovery`. Tests, CI and documentation are prepared on the branch;
-owner-applied production review remains pending. AWS jobs and runtime delivery
-remain disabled. This checkpoint does not complete M2 or qualify external fencing.
+**Merged through PR #1034 (owner confirmed 2026-12-07):** protected job
+recovery is implemented. AWS jobs and runtime delivery remain disabled. This
+checkpoint does not complete M2 or qualify external fencing.
 
 The five commands are status, cancel-unclaimed, record-launch, resolve-no-launch,
 and record-stopped. Cancellation uses an explicit CANCELLED_BEFORE_DISPATCH state
@@ -2569,6 +2567,62 @@ Monitoring, evidence-production/retention operations, coordinated lifecycle and
 retirement, independent fencing and live qualification retain their planned scope.
 See the [recovery evidence contract](../.github/job-recovery/README.md).
 
+#### Job observability
+
+**Owner implemented; locally reviewed (2026-12-07):** the implementation on
+`feat/job-observability` is ready for owner commit and PR review. No AWS jobs or
+runtime delivery are enabled, and no state ownership or execution/accounting
+conditions change.
+
+The broker emits best-effort schema-v1 `JOB_BROKER_RESULT` JSON observations into
+its existing encrypted log group. The projection contains fixed reasons,
+protected scope, opaque correlation identifiers, outcome/write certainty and
+minimal bound terminal diagnostics; raw request keys, payloads, commands,
+environment values, secrets and free-form service text are excluded. Logging
+failure cannot change acknowledgement, retry, admission, launch or slot release.
+
+Four boolean signals feed log metric filters: `LaunchRejected` for a conclusive
+no-task launch result (including handled acknowledgements), `RecoveryAttention`
+for unresolved/uncertain obligations, `TaskFailure` for a bound startup failure
+or named container's nonzero exit, and `BrokerFault` for configuration, IAM,
+accounting/integrity, processing or budget faults. Expected admission denials,
+resolved duplicates and early completion deferrals are not broker faults.
+Completion diagnostics bind to the original immutable launch; duplicate handling
+uses retained evidence rather than the current catalog or replacement event.
+Each name/exit pair comes from the same container row. Missing exits remain
+unknown; neither STOPPED nor zero exits establishes application success.
+
+Application state owns four signal alarms (Sum > 0, one 300-second period),
+Lambda Errors/Throttles alarms (Sum > 0, two of three 300-second periods), and
+request/completion age alarms (Maximum > threshold, two 60-second periods).
+Age thresholds default independently to 900 seconds. Native alarms exist only
+for configured resources; existing DLQ alarms remain. All use `notBreaching`
+for missing data and notify only the existing foundation-owned alarm topic.
+No request/task dimensions are introduced. Metrics count observations and can
+repeat or be absent; they are neither complete execution counts nor recovery
+or drain evidence. An OK state never authorizes reopening or release.
+
+Account-bootstrap permits Plan/Apply to describe filters on the exact broker
+log group; only Apply can put/delete them. Exact alarm grants expand to the
+new names with the existing required SNS destination condition. The Apply
+boundary compacts filter actions as `logs:*MetricFilter*`; explicit identity
+grants, synthetic-signal denials and runtime permissions remain intact. No new
+runtime metric-publishing, SNS, KMS or operator authority is introduced.
+
+**Local validation:** 225 broker Python tests (21 new observation cases),
+320 release/controller regressions, and 100 native plan-only Terraform cases
+(33 broker, 53 application IAM, 11 composition, 3 reference-root). Coverage
+includes safe diagnostics on handled rejection, failed writes, duplicates,
+terminal binding, malformed completion JSON fault reporting, logging failure,
+optional resources, alarm destinations,
+scoped filter permissions and managed-policy size. Local validation does not
+prove effective CloudWatch delivery/evaluation, IAM/KMS access, notification
+receipt or runtime behavior. Those require focused AWS qualification.
+
+Independent fencing, operational evidence production/retention, coordinated
+lifecycle/retirement and focused live qualification retain their planned M2
+scope. This checkpoint does not activate runtime or complete the milestone.
+
 #### Focused acceptance cases
 
 | Case | Required outcome |
@@ -2597,13 +2651,13 @@ See the [recovery evidence contract](../.github/job-recovery/README.md).
 | Current catalog or request-specific configuration is unavailable for completion | Completion can still use common protected configuration and the original stored launch |
 | Ledger restore or history removal | No silent restoration of replay authority |
 
-The 204-test suite covers offline parsing, authorization, catalog loading,
+The 225-test suite covers offline parsing, authorization, catalog loading,
 key derivation, transaction preparation, supplied-record classification,
 executor responses/cancellations, dispatch claim/result and task-lookup
 contracts, completion identity/transaction/redelivery behavior, integrated
 acknowledgement/retry flows, fixed runtime configuration, attribution consistency,
-scoped client construction, budget guards, and pinned SDK request compatibility
-relevant to these cases.
+scoped client construction, budget guards, safe observations, and pinned SDK
+request compatibility relevant to these cases.
 The full runtime outcomes in this table remain acceptance requirements
 for subsequent implementation and qualification; offline coverage does
 not establish deployed enforcement.

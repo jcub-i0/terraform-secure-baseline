@@ -94,6 +94,8 @@ run "fresh_on_demand_composition" {
   assert {
     condition = (
       output.name_prefix == "unit-staging-reports" &&
+      output.broker.observability.metric_namespace == "TerraformSecureBaseline/Jobs/unit-staging-reports" &&
+      toset(keys(output.broker.observability.alarm_arns)) == toset(["LaunchRejected", "RecoveryAttention", "TaskFailure", "BrokerFault", "QueueAge_requests", "QueueAge_completion"]) &&
       output.foundation_publication.terraform_value_sha256 == var.expected_publication.value_sha256 &&
       output.job_infrastructure.application_id == "reports" &&
       output.job_infrastructure.keys == jsondecode(file("tests/fixtures/foundation-v1.json")).application_job_keys.reports &&

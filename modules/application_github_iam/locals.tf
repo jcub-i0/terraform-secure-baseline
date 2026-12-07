@@ -70,6 +70,14 @@ locals {
       "job-completion-processing-dlq-messages",
       "job-completion-delivery-dlq-messages",
       "job-completion-dlq-delivery-failed",
+      "job-launch-rejected",
+      "job-recovery-attention",
+      "job-task-failure",
+      "job-broker-fault",
+      "job-broker-errors",
+      "job-broker-throttles",
+      "job-requests-queue-age",
+      "job-completion-queue-age",
     ] : "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-${suffix}"
   ]
 
@@ -128,8 +136,12 @@ locals {
       "lambda:GetFunctionCodeSigningConfig" = "lambda:GetFunction*"
       "lambda:GetFunctionConcurrency"       = "lambda:GetFunction*"
       }, mode == "apply" ? {
-      "ecs:TagResource"               = "ecs:*TagResource"
-      "ecs:UntagResource"             = "ecs:*TagResource"
+      "ecs:TagResource"   = "ecs:*TagResource"
+      "ecs:UntagResource" = "ecs:*TagResource"
+      # Compact only the ceiling; broker filter grants retain exact actions/scope.
+      "logs:DescribeMetricFilters"    = "logs:*MetricFilter*"
+      "logs:PutMetricFilter"          = "logs:*MetricFilter*"
+      "logs:DeleteMetricFilter"       = "logs:*MetricFilter*"
       "logs:CreateLogGroup"           = "logs:*LogGroup"
       "logs:DeleteLogGroup"           = "logs:*LogGroup"
       "events:DescribeRule"           = "events:*Rule"

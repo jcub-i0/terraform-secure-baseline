@@ -77,6 +77,8 @@ run "default_root_preserves_release_outputs" {
   assert {
     condition = (
       output.name_prefix == "unit-staging-reports" &&
+      output.broker.observability.metric_namespace == "TerraformSecureBaseline/Jobs/unit-staging-reports" &&
+      toset(keys(output.broker.observability.alarm_arns)) == toset(["LaunchRejected", "RecoveryAttention", "TaskFailure", "BrokerFault", "QueueAge_requests", "QueueAge_completion"]) &&
       output.foundation_publication.name == var.expected_publication.name &&
       output.foundation_publication.version == var.expected_publication.version &&
       output.foundation_publication.foundation_revision == var.expected_publication.foundation_revision &&

@@ -41,6 +41,7 @@ output "broker" {
     execution_ledger    = module.ecs_job_broker.execution_ledger
     log_group           = module.ecs_job_broker.broker_log_group
     completion_delivery = module.ecs_job_broker.broker_completion_delivery
+    observability       = module.ecs_job_broker.broker_observability
   }
 }
 

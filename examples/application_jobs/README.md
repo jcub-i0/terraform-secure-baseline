@@ -43,7 +43,8 @@ state; it does not provide the cross-state foundation/application release lease.
 [terraform.tfvars.example](terraform.tfvars.example) illustrates job inputs with
 synthetic, non-deployable values. Replace them with independently approved values.
 Optional inputs and their shapes are documented in
-[variables.tf](variables.tf) and the composition module. Security validations stay
+[variables.tf](variables.tf) and the composition module. Optional `queue_age_alarm_threshold_seconds` tunes request/completion age alarms;
+`broker.observability` exposes their namespace and alarm references. Security validations stay
 in the composition and its children; this root forwards their inputs unchanged.
 
 Supply credentials externally for both backend and provider. The provider restricts

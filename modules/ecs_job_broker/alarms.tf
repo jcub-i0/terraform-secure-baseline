@@ -75,3 +75,76 @@ resource "aws_cloudwatch_metric_alarm" "broker_completion_dlq_delivery_failed" {
     Terraform   = "true"
   }
 }
+
+resource "aws_cloudwatch_metric_alarm" "broker_signal" {
+  for_each = aws_cloudwatch_log_metric_filter.broker_signal
+
+  alarm_name          = each.value.name
+  alarm_description   = local.broker_signals[each.key].description
+  namespace           = local.broker_metric_namespace
+  metric_name         = each.key
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  datapoints_to_alarm = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+
+  # Notifications request investigation; OK never establishes recovery or drain.
+  alarm_actions = [var.alarm_topic_arn]
+
+  tags = {
+    Name        = each.value.name
+    Environment = var.environment
+    Terraform   = "true"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "broker_health" {
+  for_each = length(aws_lambda_function.broker) > 0 ? local.broker_health_metrics : {}
+
+  alarm_name          = "${var.name_prefix}-job-broker-${each.value}"
+  alarm_description   = "Sustained broker Lambda ${lower(each.key)}; inspect delivery and execution records."
+  namespace           = "AWS/Lambda"
+  metric_name         = each.key
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  dimensions          = { FunctionName = aws_lambda_function.broker[0].function_name }
+  alarm_actions       = [var.alarm_topic_arn]
+
+  tags = {
+    Name        = "${var.name_prefix}-job-broker-${each.value}"
+    Environment = var.environment
+    Terraform   = "true"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "broker_queue_age" {
+  for_each = local.broker_age_queues
+
+  alarm_name          = "${var.name_prefix}-job-${each.key}-queue-age"
+  alarm_description   = "Broker ${each.key} queue age exceeds the operating threshold; approximate age does not establish drain or replace DLQ monitoring."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateAgeOfOldestMessage"
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 2
+  datapoints_to_alarm = 2
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = each.value.threshold
+  treat_missing_data  = "notBreaching"
+  dimensions          = { QueueName = each.value.name }
+  alarm_actions       = [var.alarm_topic_arn]
+
+  tags = {
+    Name        = "${var.name_prefix}-job-${each.key}-queue-age"
+    Environment = var.environment
+    Terraform   = "true"
+  }
+}

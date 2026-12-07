@@ -246,13 +246,13 @@ run "scoped_broker_configuration_grants" {
       toset(flatten([for s in jsondecode(data.aws_iam_policy_document.broker_infrastructure["plan"].json).Statement : s.Action if s.Effect == "Allow"])) == toset([
         "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ListQueueTags",
         "dynamodb:DescribeTable", "dynamodb:DescribeContinuousBackups", "dynamodb:DescribeTimeToLive", "dynamodb:ListTagsOfResource",
-        "logs:DescribeLogGroups", "logs:ListTagsForResource", "kms:DescribeKey",
+        "logs:DescribeLogGroups", "logs:ListTagsForResource", "logs:DescribeMetricFilters", "kms:DescribeKey",
       ]) &&
       toset(flatten([for s in jsondecode(data.aws_iam_policy_document.broker_infrastructure["apply"].json).Statement : s.Action if s.Effect == "Allow"])) == toset([
         "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ListQueueTags", "sqs:CreateQueue", "sqs:DeleteQueue", "sqs:SetQueueAttributes", "sqs:TagQueue", "sqs:UntagQueue",
         "dynamodb:DescribeTable", "dynamodb:DescribeContinuousBackups", "dynamodb:DescribeTimeToLive", "dynamodb:ListTagsOfResource",
         "dynamodb:CreateTable", "dynamodb:UpdateTable", "dynamodb:DeleteTable", "dynamodb:UpdateContinuousBackups", "dynamodb:TagResource", "dynamodb:UntagResource",
-        "logs:DescribeLogGroups", "logs:ListTagsForResource", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:AssociateKmsKey", "logs:TagResource", "logs:UntagResource",
+        "logs:DescribeLogGroups", "logs:ListTagsForResource", "logs:DescribeMetricFilters", "logs:PutMetricFilter", "logs:DeleteMetricFilter", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:AssociateKmsKey", "logs:TagResource", "logs:UntagResource",
         "kms:DescribeKey", "kms:CreateGrant", "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext",
       ])
     )

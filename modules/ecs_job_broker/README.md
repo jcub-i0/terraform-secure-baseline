@@ -12,7 +12,7 @@ The module separates broker execution permissions from job-specific ECS launch p
 
 **Current runtime source scope:** Python helpers load a complete schema-v1 catalog, resolve schema-v2 requests to approved job configuration, and prepare and submit four-record admission transactions. A dispatcher conditionally claims an admitted request, makes one ECS launch call, and transactionally records the observed launch outcome, including an immutable task lookup for an accepted launch. A completion helper uses caller-authenticated ECS `STOPPED` events to record termination and release the matching job slot atomically. `broker.lambda_handler` connects these helpers using fixed packaged configuration, queue-based attribution, scoped SDK clients, invocation-budget guards, and acknowledgement/retry decisions. Admission confirmation alone does not authorize dispatch; the dispatcher must acquire its own conditional claim.
 
-The 204-test offline Python suite uses fixtures, simulated protected delivery, scripted clients, and pinned SDK request-model tests. The runtime remains disabled. Independently protected deployment and invocation controls, gate initialization, completion-delivery integration, lifecycle coordination, runtime monitoring, qualified recovery procedures, and live AWS qualification remain required. Queue metadata checks alone cannot authenticate a direct Lambda invocation.
+The 225-test offline Python suite uses fixtures, simulated protected delivery, scripted clients, and pinned SDK request-model tests. The runtime remains disabled. Independently protected deployment and invocation controls, gate initialization, completion-delivery integration, lifecycle coordination, operational evidence and qualified recovery procedures, and live AWS qualification remain required. Queue metadata checks alone cannot authenticate a direct Lambda invocation.
 
 ## Runtime Helpers
 
@@ -34,6 +34,7 @@ Parsing, catalog loading, and transaction preparation make no AWS calls. `execut
 | [admission_executor.py](lambda/admission_executor.py) | Submits one prepared admission through a supplied low-level DynamoDB client, separates outcome certainty from failure reasons, and reads current eligibility and the original record after an established request collision. Defines bounded DynamoDB client settings through `admission_client_config`; it does not construct or configure the supplied client. |
 | [dispatch.py](lambda/dispatch.py) | Conditionally claims dispatch ownership, calls ECS once with the stored launch parameters and token, and records the observed outcome through a separate conditional transaction. Accepted results also create an immutable task-to-request lookup. Keeps claim, ECS observation, and recording certainty separate; it does not construct clients, monitor task completion, or perform recovery. |
 | [completion.py](lambda/completion.py) | Reads the task lookup and original request consistently, checks supplied trusted terminal evidence against the recorded launch, and atomically records `TASK_STOPPED`, frees the matching slot, and decrements occupied capacity. Handles duplicate completion without another write; it does not authenticate or retain event delivery, acknowledge queue messages, or recover unresolved launches. |
+| [observability.py](lambda/observability.py) | Projects safe structured observations from broker results; it makes no AWS calls and cannot authorize execution or recovery. |
 | [broker.py](lambda/broker.py) | Exposes `lambda_handler` with fixed packaged configuration, queue attribution under independently enforced delivery controls, scoped DynamoDB/STS/ECS clients, and budget guards. Connects admission, dispatch, completion, and durable duplicate classification. Returns normally only for `ACK` and raises `RetryDelivery` otherwise. |
 
 ### Request Contract
@@ -422,6 +423,37 @@ The `broker_completion_delivery` output groups `queue`, `dlqs.delivery`, `dlqs.p
 
 The EventBridge rule and completion mapping remain disabled, and Lambda concurrency remains zero. A disabled rule captures no events. Deployment/invocation protections, key authorization, and live qualification are required before activation. DLQs retain evidence for investigation; they do not authorize slot release or automatic replay.
 
+## Job Observability
+
+The broker emits versioned JSON observations to its encrypted log group. Four
+CloudWatch metric filters identify `LaunchRejected`, `RecoveryAttention`,
+`TaskFailure`, and `BrokerFault`. Expected admission denials and early completion
+deferrals are not broker faults. Diagnostics omit request payloads, raw request
+keys, commands, environment values, secrets, and free-form service errors.
+
+Terminal diagnostics use the original task binding and pair each container name
+with its own exit code. A startup failure or any named container's nonzero exit
+raises `TaskFailure`; missing exits remain unknown. Task termination and queue
+acknowledgement do not establish application success.
+
+| Alarm | Trigger |
+| --- | --- |
+| Four broker signals | Any observation in one five-minute period |
+| Lambda Errors / Throttles | Nonzero in two of three five-minute periods; created when a package is configured |
+| Request / completion queue age | Above 900 seconds in two consecutive one-minute periods; only configured queues |
+
+Set `queue_age_alarm_threshold_seconds = { requests = 900, completion = 900 }`
+to tune age thresholds independently. All alarms notify `alarm_topic_arn` and
+treat missing data as non-breaching; existing DLQ alarms remain in place. Alarms
+operate when deployed, while runtime delivery stays disabled.
+
+Use `broker_observability` for the namespace, log group, and new alarm ARNs.
+Counts describe observations, not unique executions: retries can repeat signals,
+and abrupt termination or log-delivery loss can omit them. Lambda metrics provide
+additional coverage. An alarm requests investigation through the
+[protected recovery procedure](../../.github/job-recovery/README.md); neither an
+alarm nor an OK state proves drain, authorizes recovery, or reopens admission.
+
 ## DynamoDB Execution Ledger
 
 When `jobs` is nonempty, the module creates one DynamoDB table named `${name_prefix}-job-execution-ledger` with the following infrastructure settings:
@@ -511,7 +543,8 @@ The mappings and completion rule must not be enabled, Lambda reserved concurrenc
 | `cloudwatch_retention_days` | Approved CloudWatch log retention period supplied by the application composition | Required when `jobs` is nonempty; otherwise `null` |
 | `broker_lambda_package` | S3 ZIP artifact coordinates (`bucket`, `key`, `version_id`) for optional Lambda creation | `null` (no Lambda) |
 | `broker_lambda_cmk_arn` | Customer-managed KMS key ARN for Lambda environment encryption | Required when `broker_lambda_package` is set; otherwise `null` |
-| `alarm_topic_arn` | Approved SNS topic ARN for request/completion DLQ and delivery-failure alarms | Required when `jobs` is nonempty; otherwise `null` |
+| `alarm_topic_arn` | Approved SNS topic ARN for broker signals, runtime health, queue age, and failure alarms | Required when `jobs` is nonempty; otherwise `null` |
+| `queue_age_alarm_threshold_seconds` | Independent request/completion queue age thresholds | `{ requests = 900, completion = 900 }` |
 
 Each `jobs` entry requires:
 
@@ -533,6 +566,8 @@ An empty `jobs` map with the default optional inputs creates no managed resource
 - `broker_processing_dlq`: Processing DLQ ARN, URL, and name, or `null` when no jobs are configured.
 - `broker_event_source_mapping_uuid`: Disabled SQS-to-Lambda mapping UUID, or `null` when no broker Lambda is configured.
 - `broker_completion_delivery`: Completion queue, delivery/processing DLQs, rule metadata, and optional mapping UUID; `null` when `completion_delivery` is omitted.
+
+- `broker_observability`: Metric namespace, log group name, and signal/health/queue-age alarm ARNs; `null` when no jobs are configured. Existing DLQ outputs remain separate.
 
 ## Security Responsibilities
 
@@ -564,7 +599,7 @@ terraform -chdir=modules/ecs_job_broker init \
 terraform -chdir=modules/ecs_job_broker test
 ```
 
-The 24 plan-only tests cover resource and IAM contracts, encryption, scoped gate access, and disabled activation. The seven [completion-delivery tests](tests/completion_delivery.tftest.hcl) cover optional resource creation, family-scoped routing across revisions, queue submission restrictions, failure routing and alarms, scoped consumer permissions, and rejected scope/family configurations. The five [request-delivery tests](tests/request_delivery.tftest.hcl) cover default-deny submission, exact role allowlisting without grants or activation, and rejection of wildcard, cross-account, and session ARNs. The suite also asserts the 60-second function timeout and 360-second queue visibility settings.
+The 33 plan-only tests cover resource and IAM contracts, encryption, scoped gate access, and disabled activation. The seven [completion-delivery tests](tests/completion_delivery.tftest.hcl) cover optional resource creation, family-scoped routing across revisions, queue submission restrictions, failure routing and alarms, scoped consumer permissions, and rejected scope/family configurations. The five [request-delivery tests](tests/request_delivery.tftest.hcl) cover default-deny submission, exact role allowlisting without grants or activation, and rejection of wildcard, cross-account, and session ARNs. The three [observability cases](tests/observability.tftest.hcl) cover scoped filters/alarms, optional resources, independent age thresholds, and disabled runtime. The suite also asserts the 60-second function timeout and 360-second queue visibility settings.
 
 They verify configured Terraform permissions and relationships, not effective AWS permissions or deployed runtime behavior.
 
@@ -586,7 +621,7 @@ python -m unittest discover \
   -v
 ```
 
-The current suite contains 204 offline Python tests:
+The current suite contains 225 offline Python tests:
 
 | Test file | Tests | Coverage |
 |---|---|---|
@@ -603,6 +638,7 @@ The current suite contains 204 offline Python tests:
 | [test_dispatch.py](tests/test_dispatch.py) | 27 | Conditional claims and result transactions, exact launcher/launch inputs, SDK retry-policy checks, repeated and competing dispatch entries, claim uncertainty, accepted/refused/unknown launches, slot and counter changes, failed result recording, immutable task-lookup creation and conflicts, retained task identifiers, response binding checks, and selective diagnostic evidence. |
 | [test_completion.py](tests/test_completion.py) | 26 | Consistent lookup/request reads, exact task and launch identity, atomic slot release and occupied-count decrement, completion across catalog changes, nonterminal events, early/missing records, duplicate and competing completion, rejected/uncertain writes, lost-acknowledgement redelivery, read failures, and minimal terminal evidence. |
 | [test_broker.py](tests/test_broker.py) | 38 | 22 orchestration tests covering request/duplicate/completion flows, acknowledgement/retry decisions, denials, uncertainty, redelivery, and restricted diagnostics; 16 runtime tests covering fixed configuration, queue/SenderId attribution, exact catalog bytes and independent approvals, launcher credentials and client settings, budget loss, completion independence, bootstrap failures, and pinned SDK request compatibility. |
+| [test_observability.py](tests/test_observability.py) | 21 | Signal classification including malformed completion JSON, immutable task/exit binding, redelivery, unknown outcomes, payload redaction, and logging failures without changing execution decisions. |
 
 Fixed expected hashes in the request-identity, catalog, admission, and dispatch tests guard against accidental changes to persistent key formats. Broker tests connect the actual helpers with simulated protected delivery; completion fixtures use the actual dispatch-generated lookup. Admission tests inspect generated operations and supplied records. Scripted and SDK-stubbed responses model service outcomes; they do not execute DynamoDB conditions, exercise actual HTTP retries, establish AWS transaction atomicity or event authenticity, or launch ECS tasks. The SDK test is required rather than skipped when dependencies are missing.
 
