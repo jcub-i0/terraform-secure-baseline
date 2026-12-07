@@ -2440,11 +2440,9 @@ approved here. See the [operational contract](../.github/job-admission/README.md
 
 #### Job conditions for application and foundation releases
 
-**Owner-approved contract; offline-tested reference (2026-12-05):** production
-files and a walkthrough are prepared for owner implementation on
-`feat/job-release-coordination`. Tests, CI entry and documentation are prepared on
-the branch. Owner-applied review remains pending. AWS jobs and runtime delivery
-remain disabled; this is not live qualification or M2 completion.
+**Implemented through PR #1033 (merged):** owner implementation/review completed.
+AWS jobs and runtime delivery remain disabled; this is not live qualification or
+M2 completion.
 
 Schema-v2 release manifests/operation bindings add the approved affected-job
 inventory: application scope, target/policy identity, mode, exact table ARNs and
@@ -2505,6 +2503,71 @@ IAM/KMS permissions, live race behavior, no drift or service quiescence. Indepen
 fencing, unresolved-launch recovery, monitoring, retention, lifecycle/retirement
 integration and live qualification retain their existing milestone scope. See the
 [operational contract](../.github/job-release/README.md).
+
+#### Protected job recovery
+
+**Owner-approved contract; offline-tested reference (2026-12-05):** complete
+production files and walkthrough prepared for owner implementation on
+`feat/job-recovery`. Tests, CI and documentation are prepared on the branch;
+owner-applied production review remains pending. AWS jobs and runtime delivery
+remain disabled. This checkpoint does not complete M2 or qualify external fencing.
+
+The five commands are status, cancel-unclaimed, record-launch, resolve-no-launch,
+and record-stopped. Cancellation uses an explicit CANCELLED_BEFORE_DISPATCH state
+and competes atomically with dispatch claim. Accepted recovery records an immutable
+lookup and decrements unresolved launches while retaining occupied capacity.
+Conclusive no-launch resolution decrements both counters and releases its matching
+slot. STOPPED recording decrements only occupied capacity. All writes bind the
+original request/attempt/intent, slot, accounting, same CLOSED gate/closure and an
+unowned release ENVIRONMENT in one transaction. Table incarnations are rechecked;
+restore or missing history cannot be repaired by resetting counters. Other broker
+and completion writers race safely through the existing prior-state conditions.
+
+New admissions persist startedBy equal to attempt_id alongside clientToken; both
+remain outside duplicate execution intent. Legacy launch snapshots remain unchanged.
+Correlation is not authentication. Original positive launch/rejection/non-dispatch
+provenance and safe fencing are required to resolve uncertain launches. Direct ECS
+observations corroborate task identity; exact MISSING can use qualified retained
+positive evidence, never absence as proof. Missing completion is recoverable after
+launch recording; task termination does not establish application success.
+
+Bootstrap adds optional separate per-application inspector/operator roles, each
+using its scoped managed policy as boundary and grant. Existing coordinator request
+access remains unchanged. Reads cover exact tables/control keys, projected ledger
+discovery and an approved ECS cluster. Transactional writes cover existing
+request/slot/accounting records and absent task lookups. No gate writes, record
+initialization/deletion, task control, IAM or deployment authority is granted.
+Account roots pass optional recovery configuration through; existing state ownership
+and resource addresses are preserved. No new tables, buckets or keys are needed.
+
+Protected platform administrators populate encrypted, versioned source evidence
+under job-recovery-evidence/<application>/sources/. Recovery roles cannot write
+sources; the operator writes only decisions/results. Protected configuration pins
+a qualification-procedure reference; launch/no-launch sources include exact attempt
+bindings and executor-termination/dispatch-resolution references. The workflow
+verifies source version/digest/encryption, protected approval, scope and expiry,
+retains/read-verifies its full decision before mutation, and retains a separate
+receipt afterward. Hashes and references bind reviewed assessments, not the truth
+of independent fencing. An unsupported/inconclusive assessment retains obligations.
+Independent review remains default; configured single-operator approval remains
+supported with administrator bypass disabled.
+
+Results distinguish OBSERVED, COMMITTED, ALREADY_RESOLVED, REJECTED, UNCERTAIN and
+ERROR; no automatic retry, relaunch or unlock follows a lost acknowledgement.
+Status exposes bounded cross-generation discovery and a continuation cursor; scan
+completion never substitutes for accounting. Decision snapshots stay in encrypted
+storage; workflow outputs omit raw intent and application request keys.
+
+**Reference validation:** 320 release/controller Python tests (283 existing plus
+37 recovery cases), 204 broker Python tests, and 140 native Terraform plan-only
+cases (65 release-coordination and 25 per account root). Coverage includes competing claims/
+completion, stale scope/closure/owner/table evidence, duplicate/lost acknowledgements,
+retained positive outcomes, cross-generation pagination, protected handoff/retention,
+scoped IAM and disabled workflows. Offline results do not prove effective AWS
+permissions, task visibility/provenance, independent fencing or drift absence.
+Monitoring, evidence-production/retention operations, coordinated lifecycle and
+retirement, independent fencing and live qualification retain their planned scope.
+See the [recovery evidence contract](../.github/job-recovery/README.md).
 
 #### Focused acceptance cases
 
