@@ -22,7 +22,7 @@ from enum import Enum
 import json
 from pathlib import Path
 
-from admission import prepare_admission
+from admission import launch_matches, prepare_admission
 from admission_executor import AdmissionOutcome, admission_client_config, execute_admission
 from catalog import InvalidCatalog, load_catalog
 from completion import CompletionOutcome, _string, record_task_completion
@@ -107,13 +107,26 @@ def _duplicate_result(admitted, prepared):
         }
         if status in ("REGISTERED", "DISPATCHING", "LAUNCH_UNKNOWN"):
             return DeliveryResult(Disposition.RETRY, "DUPLICATE_UNRESOLVED", **identifiers)
+        if status == "CANCELLED_BEFORE_DISPATCH":
+            recovery = item.get("recovery_decision", {}).get("M", {})
+            decision = recovery.get("decision_id", {}).get("S", "")
+            reference = recovery.get("reference", {}).get("M", {})
+            digest = reference.get("sha256", {}).get("S", "")
+            if (not attempt or dispatch or task or not _string(item, "owner_invocation_id")
+                    or recovery.get("command") != {"S": "cancel-unclaimed"}
+                    or len(decision) != 64 or any(c not in "0123456789abcdef" for c in decision)
+                    or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
+                    or not reference.get("uri", {}).get("S")
+                    or not launch_matches(json.loads(prepared.intent_json),
+                                          json.loads(_string(item, "run_task_request_json")), attempt)):
+                raise ValueError("Incomplete cancellation record.")
+            return DeliveryResult(Disposition.ACK, "DUPLICATE_RESOLVED", **identifiers)
         if (status not in ("LAUNCH_ACCEPTED", "LAUNCH_REJECTED", "TASK_STOPPED")
                 or not attempt or not dispatch or not _string(item, "owner_invocation_id")):
             raise ValueError("Incomplete resolved request.")
         launch = json.loads(_string(item, "run_task_request_json"))
-        expected = json.loads(prepared.intent_json)["run_task"] | {"clientToken": attempt}
         observation = json.loads(_string(item, "launch_observation_json"))
-        if launch != expected:
+        if not launch_matches(json.loads(prepared.intent_json), launch, attempt):
             raise ValueError("Inconsistent original launch.")
         if status == "LAUNCH_REJECTED":
             valid = (observation["outcome"] == "REJECTED"
