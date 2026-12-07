@@ -45,7 +45,7 @@ variable "administrator_role_arns" {
   validation {
     condition = length(var.administrator_role_arns) > 0 && alltrue([
       for arn in var.administrator_role_arns :
-      can(regex("^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) && !contains(concat(local.controller_role_arns, local.job_controller_arns, local.broker_publisher_arns, flatten([for artifact in values(var.broker_artifacts) : tolist(artifact.deployment_role_arns)]), [for role in values(local.artifact_roles) : role.arn]), arn)
+      can(regex("^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) && !contains(concat(local.controller_role_arns, local.job_controller_arns, local.job_recovery_arns, local.broker_publisher_arns, flatten([for artifact in values(var.broker_artifacts) : tolist(artifact.deployment_role_arns)]), [for role in values(local.artifact_roles) : role.arn]), arn)
     ])
     error_message = "Supply exact same-account bootstrap/recovery roles, separate from the coordinator identity."
   }
@@ -224,5 +224,41 @@ variable "job_admission_controllers" {
       ])
     )]) && length(distinct([for control in values(var.job_admission_controllers) : lower("repo:${control.github.repository}:environment:${replace(control.github.environment, ":", "%3A")}")])) == length(var.job_admission_controllers)
     error_message = "Admission controllers require registered applications, distinct exact trust, and same-account/Region key ARNs."
+  }
+}
+
+variable "job_recovery" {
+  description = "Optional per-application recovery inspection/mutation identities. Requires the registered admission controller; creates no records or runtime activation."
+  type = map(object({
+    github = object({
+      repository             = string
+      inspection_environment = string
+      mutation_environment   = string
+    })
+    cluster_arn = string
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue([for application, recovery in var.job_recovery : (
+      contains(keys(var.job_admission_controllers), application) &&
+      can(regex("^[^/:*?\\s]+/[^/:*?\\s]+$", recovery.github.repository)) &&
+      can(regex("^arn:${data.aws_partition.current.partition}:ecs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:cluster/[^*?$]+$", recovery.cluster_arn)) &&
+      alltrue([for environment in [recovery.github.inspection_environment, recovery.github.mutation_environment] : (
+        length(trimspace(environment)) > 0 && length(regexall("[*?$]", environment)) == 0 &&
+        !contains(concat(
+          [lower("repo:${var.github.repository}:environment:${replace(var.github.environment, ":", "%3A")}")],
+          [for role in values(local.artifact_roles) : lower(role.subject)],
+          [for role in values(local.broker_publishers) : lower(role.subject)],
+          [for role in values(local.job_controllers) : lower(role.subject)],
+          var.operator_github == null ? [] : [lower("repo:${var.operator_github.repository}:environment:${replace(var.operator_github.environment, ":", "%3A")}")]
+        ), lower("repo:${recovery.github.repository}:environment:${replace(environment, ":", "%3A")}"))
+      )])
+      )]) && length(distinct(flatten([for recovery in values(var.job_recovery) : [
+        for environment in [recovery.github.inspection_environment, recovery.github.mutation_environment] :
+        lower("repo:${recovery.github.repository}:environment:${replace(environment, ":", "%3A")}")
+    ]]))) == 2 * length(var.job_recovery)
+    error_message = "Recovery requires a registered admission scope, an exact same-account/Region cluster, and distinct inspection/mutation trust separate from every other execution identity."
   }
 }
