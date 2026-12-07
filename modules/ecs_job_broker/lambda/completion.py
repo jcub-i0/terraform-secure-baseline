@@ -1,11 +1,12 @@
 """Record trusted ECS STOPPED evidence; offline clients do not authenticate delivery."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 import json
 from uuid import uuid4
 
 from admission import launch_matches, _json, _key
+from observability import terminal_diagnostics
 from dispatch import (
     WriteEvidence, WriteOutcome, _error_code, _mapping, _metadata, _request_id,
     _retries, _slot_operation, _submit, _text,
@@ -42,6 +43,8 @@ class CompletionResult:
     read_aws_request_id: str | None = None
     read_sdk_retry_attempts: int | None = None
     read_error_code: str | None = None
+    job_key: str | None = None
+    task_diagnostics: dict | None = field(default=None, repr=False)
 
 
 def _string(item, name):
@@ -191,11 +194,13 @@ def record_task_completion(
     task_arn = _text(detail.get("taskArn"))
     request_pk = attempt_id = dispatch_id = None
 
+    job_key = task_diagnostics = None
+
     def result(outcome, reason, recording=None, read=None):
         return CompletionResult(
             outcome, reason, task_arn, request_pk, attempt_id, dispatch_id,
             recording if recording is not None else WriteEvidence(WriteOutcome.NOT_ATTEMPTED),
-            **(read or {}),
+            job_key=job_key, task_diagnostics=task_diagnostics, **(read or {}),
         )
 
     if (event.get("source") != "aws.ecs" or event.get("detail-type") != "ECS Task State Change"
@@ -270,10 +275,15 @@ def record_task_completion(
                            ("task_arn", "cluster_arn", "task_definition_arn", "last_status"))
         except (ValueError, TypeError, KeyError):
             recorded = False
+        if recorded:
+            job_key = _string(item, "job_key")
+            task_diagnostics = terminal_diagnostics(previous)
         return result(CompletionOutcome.ALREADY_RECORDED if recorded else CompletionOutcome.REJECTED,
                       "TERMINAL_ALREADY_RECORDED" if recorded else "INVALID_TERMINAL_RECORD")
     if "completion_observation_json" in item:
         return result(CompletionOutcome.REJECTED, "INVALID_TERMINAL_RECORD")
+    job_key = _string(item, "job_key")
+    task_diagnostics = terminal_diagnostics(evidence)
     if check_budget is not None:
         check_budget(15000)
     recording = _submit(ledger_client, _completion_transaction(ledger_table_arn, item, evidence))
