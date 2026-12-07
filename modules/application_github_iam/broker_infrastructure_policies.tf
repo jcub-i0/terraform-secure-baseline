@@ -73,6 +73,16 @@ data "aws_iam_policy_document" "broker_infrastructure" {
   }
 
   statement {
+    sid    = "BrokerMetricFilterConfiguration"
+    effect = "Allow"
+    actions = concat(
+      ["logs:DescribeMetricFilters"],
+      each.key == "apply" ? ["logs:PutMetricFilter", "logs:DeleteMetricFilter"] : [],
+    )
+    resources = ["${local.broker_log_group_arn}:*"]
+  }
+
+  statement {
     sid     = "BrokerInfrastructureKeyDescriptions"
     effect  = "Allow"
     actions = ["kms:DescribeKey"]
