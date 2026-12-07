@@ -71,3 +71,16 @@ output "job_admission_controllers" {
     }
   }
 }
+
+output "job_recovery" {
+  description = "Protected recovery identities and evidence prefix; no initialization, launch or admission authority."
+  value = {
+    for application, recovery in var.job_recovery : application => {
+      inspection_role_arn = aws_iam_role.job_recovery["${application}/inspect"].arn
+      mutation_role_arn   = aws_iam_role.job_recovery["${application}/mutate"].arn
+      github              = recovery.github
+      cluster_arn         = recovery.cluster_arn
+      evidence_key_prefix = "job-recovery-evidence/${application}/"
+    } if contains(keys(local.job_controllers), application)
+  }
+}
