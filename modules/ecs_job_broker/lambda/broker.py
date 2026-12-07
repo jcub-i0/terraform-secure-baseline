@@ -27,6 +27,7 @@ from admission_executor import AdmissionOutcome, admission_client_config, execut
 from catalog import InvalidCatalog, load_catalog
 from completion import CompletionOutcome, _string, record_task_completion
 from dispatch import LaunchOutcome, WriteOutcome, dispatch_admitted
+from observability import emit_result, terminal_diagnostics
 from producer_authorization import UnauthorizedProducer
 from request_schema import RejectedRequest
 
@@ -71,6 +72,11 @@ class DeliveryResult:
     dispatch_id: str | None = None
     task_arn: str | None = None
     error_code: str | None = None
+    job_key: str | None = None
+    launch_outcome: str | None = None
+    recording_outcome: str | None = None
+    recovery_attention: bool = False
+    task_diagnostics: dict | None = None
 
 
 class RetryDelivery(RuntimeError):
@@ -104,9 +110,10 @@ def _duplicate_result(admitted, prepared):
         identifiers = {
             "request_pk": prepared.request_pk, "attempt_id": attempt,
             "dispatch_id": dispatch, "task_arn": task,
+            "job_key": json.loads(prepared.intent_json)["job_key"],
         }
         if status in ("REGISTERED", "DISPATCHING", "LAUNCH_UNKNOWN"):
-            return DeliveryResult(Disposition.RETRY, "DUPLICATE_UNRESOLVED", **identifiers)
+            return DeliveryResult(Disposition.RETRY, "DUPLICATE_UNRESOLVED", recovery_attention=True, **identifiers)
         if status == "CANCELLED_BEFORE_DISPATCH":
             recovery = item.get("recovery_decision", {}).get("M", {})
             decision = recovery.get("decision_id", {}).get("S", "")
@@ -120,7 +127,7 @@ def _duplicate_result(admitted, prepared):
                     or not launch_matches(json.loads(prepared.intent_json),
                                           json.loads(_string(item, "run_task_request_json")), attempt)):
                 raise ValueError("Incomplete cancellation record.")
-            return DeliveryResult(Disposition.ACK, "DUPLICATE_RESOLVED", **identifiers)
+            return DeliveryResult(Disposition.ACK, "DUPLICATE_RESOLVED", recording_outcome="OBSERVED", **identifiers)
         if (status not in ("LAUNCH_ACCEPTED", "LAUNCH_REJECTED", "TASK_STOPPED")
                 or not attempt or not dispatch or not _string(item, "owner_invocation_id")):
             raise ValueError("Incomplete resolved request.")
@@ -142,6 +149,10 @@ def _duplicate_result(admitted, prepared):
                 }.items())
         if not valid:
             raise ValueError("Inconsistent resolved result.")
+        identifiers["launch_outcome"] = observation["outcome"]
+        identifiers["recording_outcome"] = "OBSERVED"
+        if status == "TASK_STOPPED":
+            identifiers["task_diagnostics"] = terminal_diagnostics(terminal)
     except (ValueError, TypeError, KeyError, AttributeError):
         return DeliveryResult(Disposition.RETRY, "DUPLICATE_INVALID_RECORD",
                               request_pk=prepared.request_pk)
@@ -193,8 +204,13 @@ def process_delivery(
             f"COMPLETION_{completed.outcome.value}:{completed.reason}",
             completed.request_pk, completed.attempt_id, completed.dispatch_id,
             # Do not echo unbound event contents into log-safe diagnostics.
-            completed.task_arn if completed.request_pk is not None else None,
+            completed.task_arn if completed.task_diagnostics is not None else None,
             completed.recording.error_code or completed.read_error_code,
+            job_key=completed.job_key,
+            recording_outcome=("OBSERVED" if completed.outcome is CompletionOutcome.ALREADY_RECORDED
+                               else completed.recording.outcome.value),
+            recovery_attention=completed.recording.outcome in (WriteOutcome.UNKNOWN, WriteOutcome.REJECTED),
+            task_diagnostics=completed.task_diagnostics,
         )
 
     try:
@@ -223,13 +239,25 @@ def process_delivery(
         return DeliveryResult(
             Disposition.RETRY, f"ADMISSION_{admitted.outcome.value}:{admitted.reason.value}",
             prepared.request_pk, prepared.attempt_id, error_code=admitted.error_code,
+            job_key=json.loads(prepared.intent_json)["job_key"],
+            recording_outcome=admitted.outcome.value if admitted.outcome in (AdmissionOutcome.UNKNOWN, AdmissionOutcome.REJECTED) else None,
+            recovery_attention=admitted.outcome is AdmissionOutcome.UNKNOWN,
         )
 
-    dispatched = dispatch_admitted(
-        prepared, admission_result=admitted, owner_invocation_id=owner_invocation_id,
-        ledger_client=ledger_client, launcher_client_factory=launcher_client_factory,
-        check_budget=check_budget,
-    )
+    try:
+        dispatched = dispatch_admitted(
+            prepared, admission_result=admitted, owner_invocation_id=owner_invocation_id,
+            ledger_client=ledger_client, launcher_client_factory=launcher_client_factory,
+            check_budget=check_budget,
+        )
+    except Exception as error:
+        # Admission is confirmed, but no final dispatch result is available.
+        # Retain correlation without inferring whether an ECS call occurred.
+        return DeliveryResult(
+            Disposition.RETRY, "BUDGET_EXHAUSTED" if isinstance(error, BudgetExceeded) else "PROCESSING_ERROR",
+            prepared.request_pk, prepared.attempt_id, error_code=type(error).__name__,
+            job_key=json.loads(prepared.intent_json)["job_key"], recovery_attention=True,
+        )
     acknowledge = (
         dispatched.recording.outcome is WriteOutcome.CONFIRMED
         and dispatched.launch.outcome in (LaunchOutcome.ACCEPTED, LaunchOutcome.REJECTED)
@@ -242,6 +270,9 @@ def process_delivery(
         prepared.request_pk, prepared.attempt_id, dispatched.dispatch_id,
         dispatched.launch.task_arns[0] if len(dispatched.launch.task_arns) == 1 else None,
         dispatched.recording.error_code or dispatched.launch.error_code or dispatched.claim.error_code,
+        job_key=json.loads(prepared.intent_json)["job_key"],
+        launch_outcome=dispatched.launch.outcome.value, recording_outcome=dispatched.recording.outcome.value,
+        recovery_attention=not acknowledge,
     )
 
 
@@ -261,7 +292,12 @@ def handle_sqs_event(event, context, *, authenticate_delivery, **runtime) -> dic
     write occurs here. Unknown exceptions fail the invocation without exposing
     their message, event payload, catalog, or internal ledger snapshots.
     """
-    record = _single_record(event)
+    delivery = None
+    try:
+        record = _single_record(event)
+    except RetryDelivery as error:
+        emit_result(error.result, context, application_id=runtime.get("application_id"), environment=runtime.get("environment"))
+        raise
     try:
         delivery = authenticate_delivery(record)
     except Exception as error:
@@ -275,6 +311,8 @@ def handle_sqs_event(event, context, *, authenticate_delivery, **runtime) -> dic
         except Exception as error:
             result = DeliveryResult(Disposition.RETRY, "PROCESSING_ERROR",
                                     error_code=type(error).__name__)
+    emit_result(result, context, application_id=runtime.get("application_id"), environment=runtime.get("environment"),
+                delivery_kind=delivery.kind.value if isinstance(delivery, AuthenticatedDelivery) and isinstance(delivery.kind, DeliveryKind) else None)
     if result.disposition is Disposition.RETRY:
         raise RetryDelivery(result) from None
     return asdict(result) | {"disposition": result.disposition.value}
@@ -424,17 +462,21 @@ def lambda_handler(event, context):
         if type(remaining) is not int or remaining < minimum_ms:
             raise BudgetExceeded("Insufficient invocation time.")
 
+    config = delivery = None
     try:
         record = _single_record(event)
         check_budget(15000)
         config, function = _bootstrap_config(context)
         delivery = _protected_delivery(record, config, function[3])
         runtime = _bootstrap_runtime(config, function, delivery, context, check_budget)
-    except RetryDelivery:
-        raise
-    except BudgetExceeded:
-        raise RetryDelivery(DeliveryResult(Disposition.RETRY, "BUDGET_EXHAUSTED")) from None
     except Exception as error:
-        raise RetryDelivery(DeliveryResult(Disposition.RETRY, "BOOTSTRAP_FAILED",
-                                          error_code=type(error).__name__)) from None
+        if isinstance(error, RetryDelivery):
+            result = error.result
+        else:
+            result = DeliveryResult(Disposition.RETRY, "BUDGET_EXHAUSTED" if isinstance(error, BudgetExceeded) else "BOOTSTRAP_FAILED",
+                                    error_code=type(error).__name__)
+        emit_result(result, context, application_id=config.get("application_id") if config else None,
+                    environment=config.get("environment") if config else None,
+                    delivery_kind=delivery.kind.value if delivery else None)
+        raise RetryDelivery(result) from None
     return handle_sqs_event(event, context, authenticate_delivery=lambda _: delivery, **runtime)
