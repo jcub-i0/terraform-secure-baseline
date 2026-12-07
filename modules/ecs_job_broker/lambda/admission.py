@@ -97,7 +97,7 @@ def prepare_admission(
         },
     })
     # Generated tokens and provenance do not change duplicate execution intent.
-    run_task = run_task | {"clientToken": attempt_id}
+    run_task = run_task | {"clientToken": attempt_id, "startedBy": attempt_id}
     request_strings = {
         "pk": resolved.ledger_key,
         "record_type": "REQUEST",
@@ -229,3 +229,15 @@ def classify_existing_request(
     if item["intent_json"]["S"] == prepared.intent_json:
         return ExistingRequestDisposition.DUPLICATE
     return ExistingRequestDisposition.CONFLICT
+
+
+def launch_matches(intent, launch, attempt_id):
+    """Check persisted launch identity, including legacy requests without startedBy.
+
+    Generated correlation fields never change duplicate execution intent. Never
+    add fields to an already-persisted ECS request during replay or recovery.
+    """
+    return (launch.get("clientToken") == attempt_id
+            and ("startedBy" not in launch or launch["startedBy"] == attempt_id)
+            and intent["run_task"] == {key: value for key, value in launch.items()
+                                      if key not in ("clientToken", "startedBy")})
