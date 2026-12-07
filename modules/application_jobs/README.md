@@ -26,6 +26,7 @@ before selecting a package; live qualification is required before activation.
 | `broker_lambda_package` | Optional approved S3 `{bucket, key, version_id}`; defaults to null and never enables delivery |
 | `admission_generation` | Protected catalog generation; required when schedules are configured |
 | `on_demand_producer_role_arns` | Additional exact queue producer identities; defaults to `[]` |
+| `queue_age_alarm_threshold_seconds` | Optional independent request/completion thresholds; both default to 900 seconds |
 | `retained_completion_job_keys` | Previous job families whose completion events still need coverage; defaults to `[]` |
 
 The expected parameter path is `/<cloud_name>/<environment>/contracts/foundation/v1`.
@@ -57,6 +58,11 @@ The application request key encrypts the request queue, processing DLQ, and
 Scheduler DLQs; separate completion, ledger, and log keys protect those resources.
 Foundation configuration must approve each Scheduler DLQ in its key policy.
 
+Broker signals, Lambda health, and queue-age alarms use the foundation alarm
+topic. See [broker observability](../ecs_job_broker/README.md#job-observability)
+for thresholds and interpretation; alarms do not establish application success
+or authorize recovery.
+
 ## Outputs
 
 | Output | Contents |
@@ -65,7 +71,7 @@ Foundation configuration must approve each Scheduler DLQ in its key policy.
 | `foundation_publication` | Observed publication identity, including `terraform_value_sha256` |
 | `foundation`, `job_infrastructure` | Reviewed shared references, selected gate, and four job keys |
 | `jobs` | Per-job task definition, execution/task/launcher roles, and log group |
-| `broker` | Optional Lambda identity, execution role, request queue, processing DLQ, ledger, logs, and completion transport |
+| `broker` | Optional Lambda identity, execution role, request queue, processing DLQ, ledger, logs, completion transport, and `observability` namespace/alarm references |
 | `scheduler` | Group, disabled schedules, and execution roles with IAM unique IDs |
 
 These outputs support release preparation; they are not catalog approval or proof
