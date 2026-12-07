@@ -441,7 +441,8 @@ class BrokerTests(unittest.TestCase):
             self.assertNotIn("original_request_json", result)
             self.assertNotIn("run_task_request_json", result)
             self.assertEqual(set(result), {"disposition", "reason", "request_pk", "attempt_id",
-                                           "dispatch_id", "task_arn", "error_code"})
+                                           "dispatch_id", "task_arn", "error_code", "job_key", "launch_outcome",
+                                           "recording_outcome", "recovery_attention", "task_diagnostics"})
         self.assertNotIn("private-request-key", repr(AuthenticatedDelivery(DeliveryKind.REQUEST, json.dumps(self.body))))
 
 
