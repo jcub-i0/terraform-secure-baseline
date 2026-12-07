@@ -78,6 +78,7 @@ module "release_coordination" {
     }
   }
 
+  job_recovery                       = var.release_coordination.job_recovery
   job_admission_controllers          = var.release_coordination.job_admission_controllers
   operator_github                    = var.release_coordination.operator_github
   github                             = var.release_coordination.github
