@@ -318,3 +318,9 @@ bootstrap must also register the publisher and promote the matching exact object
 version in that bucket's reader policy. The deployment grant alone cannot override
 the bucket restrictions. Publishing and promotion are separate authorities; see
 [the broker artifact guide](../../.github/broker-artifacts/README.md).
+
+Optional `evidence_capture` adds capture-only S3 writes and service-scoped KMS use to
+the broker execution role's account-owned ceiling. Launcher, task and Scheduler
+ceilings gain no capture access, and application deployment roles gain no evidence
+publication authority. Match the destination exported by account bootstrap with the
+application's broker configuration; `null` preserves existing ceilings.
