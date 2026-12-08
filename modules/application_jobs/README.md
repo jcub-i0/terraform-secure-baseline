@@ -89,3 +89,9 @@ Native plan-only tests cover composition, disabled delivery, first plans with
 unknown resource identities, and security-relevant input relationships. AWS reads
 are overridden; tests do not create AWS resources. Effective IAM/KMS permissions,
 delivery, lifecycle coordination, and application behavior require live qualification.
+
+Optional `evidence_capture` forwards the account-bootstrap capture destination to
+the broker and exposes it in the `broker` and standalone `evidence_capture` outputs. Its prefix must belong to this
+application and its key must match this account and Region. Supply the same values
+when preparing the protected broker package; the saved-plan check rejects a different
+destination. This input does not enable delivery.
