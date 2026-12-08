@@ -163,7 +163,7 @@ def process_delivery(
     delivery: AuthenticatedDelivery, *, application_id: str, environment: str,
     owner_invocation_id: str, ledger_table_arn: str, ledger_client,
     catalog_json=None, catalog_approvals=None, gate_table_arn=None,
-    launcher_client_factory=None, check_budget=None,
+    launcher_client_factory=None, check_budget=None, evidence_capture=None,
 ) -> DeliveryResult:
     """Connect existing helpers for one authenticated delivery, without loops.
 
@@ -248,7 +248,7 @@ def process_delivery(
         dispatched = dispatch_admitted(
             prepared, admission_result=admitted, owner_invocation_id=owner_invocation_id,
             ledger_client=ledger_client, launcher_client_factory=launcher_client_factory,
-            check_budget=check_budget,
+            check_budget=check_budget, evidence_capture=evidence_capture,
         )
     except Exception as error:
         # Admission is confirmed, but no final dispatch result is available.
@@ -272,7 +272,7 @@ def process_delivery(
         dispatched.recording.error_code or dispatched.launch.error_code or dispatched.claim.error_code,
         job_key=json.loads(prepared.intent_json)["job_key"],
         launch_outcome=dispatched.launch.outcome.value, recording_outcome=dispatched.recording.outcome.value,
-        recovery_attention=not acknowledge,
+        recovery_attention=not acknowledge or dispatched.evidence_capture_failed,
     )
 
 
@@ -350,6 +350,9 @@ def _bootstrap_config(context):
         _scoped_resource(completion, function, "sqs", "")
         if completion == config["request_queue_arn"]:
             raise ValueError("Request and completion queues must be distinct.")
+    if config.get("evidence_capture") is not None:
+        from evidence import validate_config
+        validate_config(config["evidence_capture"], config["application_id"], function[4], function[3])
     return config, function
 
 
@@ -415,6 +418,17 @@ def _bootstrap_runtime(config, function, delivery, context, check_budget):
         "dynamodb", region_name=region,
         config=Config(**admission_client_config(), ignore_configured_endpoint_urls=True),
     )
+
+    if config.get("evidence_capture") is not None:
+        from evidence import capture
+        storage = config["evidence_capture"]
+        evidence_client = session.client("s3", region_name=region, config=Config(
+            connect_timeout=1, read_timeout=1, retries={"mode": "standard", "total_max_attempts": 1},
+            ignore_configured_endpoint_urls=True,
+        ))
+        scope = {"application_id": config["application_id"], "environment": config["environment"],
+                 "account_id": function[4], "region": region}
+        runtime["evidence_capture"] = lambda binding, kind, payload: capture(evidence_client, storage, scope, binding, kind, payload)
 
     def launcher(role_arn):
         # Only dispatch of a confirmed admission calls this factory, using its
