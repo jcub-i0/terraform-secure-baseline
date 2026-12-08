@@ -41,6 +41,7 @@ output "broker" {
     execution_ledger    = module.ecs_job_broker.execution_ledger
     log_group           = module.ecs_job_broker.broker_log_group
     completion_delivery = module.ecs_job_broker.broker_completion_delivery
+    evidence_capture    = module.ecs_job_broker.evidence_capture
     observability       = module.ecs_job_broker.broker_observability
   }
 }
@@ -52,4 +53,9 @@ output "scheduler" {
     schedules       = module.ecs_job_scheduler.schedules
     execution_roles = module.ecs_job_scheduler.execution_roles
   }
+}
+
+output "evidence_capture" {
+  description = "Known capture destination for saved-plan verification, independent of newly created Lambda attributes."
+  value       = module.ecs_job_broker.evidence_capture
 }
