@@ -43,8 +43,8 @@ locals {
     }
   }
   artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles)
-  artifact_writers    = sort(concat(local.operator_role_arns, local.job_controller_arns, local.broker_publisher_arns, [for role in values(local.job_recovery_roles) : role.arn if role.mode == "mutate"], [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
-  artifact_readers    = sort(concat(local.controller_role_arns, local.job_controller_arns, local.broker_publisher_arns, local.job_recovery_arns, keys(local.broker_package_readers), [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
+  artifact_writers    = sort(concat([for mode, role in local.fencing_roles : role.arn if mode != "inspect"], local.evidence_capture_arns, local.operator_role_arns, local.job_controller_arns, local.broker_publisher_arns, [for role in values(local.job_recovery_roles) : role.arn if role.mode == "mutate"], [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
+  artifact_readers    = sort(concat(local.fencing_role_arns, local.controller_role_arns, local.job_controller_arns, local.broker_publisher_arns, local.job_recovery_arns, keys(local.broker_package_readers), [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
   artifact_principals = sort(distinct(concat(local.administrators, local.artifact_writers, local.artifact_readers)))
   broker_publishers = {
     for application, artifact in var.broker_artifacts : application => {
@@ -110,7 +110,41 @@ locals {
   job_recovery_arns = [for role in values(local.job_recovery_roles) : role.arn]
 
   job_controller_arns  = [for controller in values(local.job_controllers) : controller.arn]
-  coordination_readers = concat(local.controller_role_arns, local.job_controller_arns, local.job_recovery_arns)
+  coordination_readers = concat(local.fencing_role_arns, local.controller_role_arns, local.job_controller_arns, local.job_recovery_arns)
+
+  # Bootstrap owns these authorities; operational fence attachments are not
+  # Terraform resources and must never be automatically removed during an Apply.
+  fencing_roles = var.job_fencing == null ? {} : {
+    for mode, environment in {
+      inspect = var.job_fencing.github.inspection_environment
+      fence   = var.job_fencing.github.fencing_environment
+      publish = var.job_fencing.github.publication_environment
+      } : mode => {
+      name        = "${var.name_prefix}-job-fencing-${mode}"
+      arn         = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/job-fencing/${var.name_prefix}-job-fencing-${mode}"
+      environment = environment
+      subject     = "repo:${var.job_fencing.github.repository}:environment:${replace(environment, ":", "%3A")}"
+    }
+  }
+  fencing_role_arns = [for role in values(local.fencing_roles) : role.arn]
+  fencing_prefix    = "${local.artifact_bucket_arn}/job-fencing-evidence/${var.environment}/*"
+  evidence_captures = var.job_fencing == null ? {} : {
+    for application in var.job_fencing.capture_applications : application => {
+      arn        = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-${application}-job-broker-execution"
+      prefix_arn = "${local.artifact_bucket_arn}/job-recovery-evidence/${application}/captures/*"
+    }
+  }
+  evidence_capture_arns = [for capture in values(local.evidence_captures) : capture.arn]
+  fencing_evidence_access = merge(
+    { for mode, role in local.fencing_roles : role.arn => concat(
+      [local.fencing_prefix],
+      mode == "fence" ? [] : flatten([for application in keys(local.evidence_captures) : [
+        "${local.artifact_bucket_arn}/job-recovery-evidence/${application}/captures/*",
+        "${local.artifact_bucket_arn}/job-recovery-evidence/${application}/sources/*"
+      ]])
+    ) },
+    { for capture in values(local.evidence_captures) : capture.arn => [capture.prefix_arn] }
+  )
 
   tags = {
     Name        = local.table_name
