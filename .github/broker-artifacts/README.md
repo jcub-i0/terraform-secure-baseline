@@ -110,3 +110,13 @@ The source deployment must now carry schema-v2 DRAINED job evidence, and the
 catalog generation must match that closure. A first-install deployment cannot
 approve a package. Follow the [staged installation sequence](../job-release/README.md)
 before publication; promotion and runtime qualification remain separate decisions.
+
+### Optional evidence capture
+
+A protected recipe may include `runtime.evidence_capture` with `bucket`,
+`kms_key_id` and `prefix`. The destination must match the registered artifact bucket
+and key, use `job-recovery-evidence/<application>/captures/`, and match the
+application root's planned `evidence_capture` output. Omission preserves
+existing packages. Enabling capture requires matching bootstrap storage permissions
+and the broker's independently approved runtime ceiling; publication alone does not
+activate the function or its mappings.
