@@ -6,6 +6,7 @@ roles, construct SDK clients, enforce an invocation deadline, or perform recover
 
 from dataclasses import dataclass
 from enum import Enum
+import hashlib
 import json
 from uuid import uuid4
 
@@ -65,6 +66,7 @@ class DispatchResult:
     claim: WriteEvidence
     launch: LaunchObservation
     recording: WriteEvidence
+    evidence_capture_failed: bool = False
 
 
 _DDB_REJECTIONS = frozenset({
@@ -305,11 +307,13 @@ def _response_observation(response, run_task) -> LaunchObservation:
     return LaunchObservation(LaunchOutcome.UNKNOWN, "AMBIGUOUS_RESPONSE", **evidence)
 
 
-def _launch(client, run_task) -> LaunchObservation:
+def _launch(client, run_task, retain=None) -> LaunchObservation:
     try:
         response = client.run_task(**run_task)
     except Exception as error:
         response = _mapping(getattr(error, "response", None))
+        if retain is not None and response:
+            retain("RUN_TASK_REJECTION", {"response": response})
         resource_ids = response.get("resourceIds")
         task_arns = tuple(value for value in resource_ids if _text(value)) if (
             isinstance(resource_ids, list)
@@ -325,13 +329,15 @@ def _launch(client, run_task) -> LaunchObservation:
             "REQUEST_REJECTED" if rejected else "CLIENT_FAILURE",
             _request_id(response), _retries(response), code, task_arns,
         )
+    if retain is not None:
+        retain("RUN_TASK_RESPONSE", {"response": response})
     return _response_observation(response, run_task)
 
 
 def dispatch_admitted(
     prepared: PreparedAdmission, *, admission_result: AdmissionResult,
     owner_invocation_id: str, ledger_client, launcher_client_factory,
-    check_budget=None,
+    check_budget=None, evidence_capture=None,
 ) -> DispatchResult:
     """Execute the approved dispatch protocol with trusted injected clients.
 
@@ -389,19 +395,40 @@ def dispatch_admitted(
     if check_budget is not None:
         check_budget(32000)
     dispatch_id = uuid4().hex
+    capture_failed = False
+
+    def retain(kind, payload):
+        nonlocal capture_failed
+        if evidence_capture is not None:
+            binding = {"request_pk": prepared.request_pk, "attempt_id": prepared.attempt_id,
+                       "owner_invocation_id": owner_invocation_id, "dispatch_id": dispatch_id,
+                       "launcher_role_arn": intent["launcher_role_arn"],
+                       "launch_sha256": hashlib.sha256(json.dumps(run_task, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+            try:
+                evidence_capture(binding, kind, payload)
+            except Exception:
+                # Storage uncertainty never retries ECS or changes the observed
+                # launch outcome. Recovery retains any unresolved obligation.
+                capture_failed = True
+
     claim = _submit(ledger_client, _transaction(request, slot, accounting, dispatch_id))
     if claim.outcome is not WriteOutcome.CONFIRMED:
+        retain("NOT_DISPATCHED", {"launch_outcome": "NOT_ATTEMPTED", "reason": "CLAIM_NOT_CONFIRMED"})
         return DispatchResult(
             prepared.request_pk, prepared.attempt_id, dispatch_id, claim,
-            LaunchObservation(LaunchOutcome.NOT_ATTEMPTED, "CLAIM_NOT_CONFIRMED"), not_written,
+            LaunchObservation(LaunchOutcome.NOT_ATTEMPTED, "CLAIM_NOT_CONFIRMED"), not_written, capture_failed,
         )
     if check_budget is not None:
-        check_budget(20000)
-    launch = _launch(client, run_task)
+        try:
+            check_budget(23000 if evidence_capture is not None else 20000)
+        except Exception:
+            retain("NOT_DISPATCHED", {"launch_outcome": "NOT_ATTEMPTED", "reason": "INVOCATION_ENDED_BEFORE_LAUNCH"})
+            raise
+    launch = _launch(client, run_task, retain)
     if check_budget is not None:
         check_budget(15000)
     recording = _submit(ledger_client, _transaction(
         request, slot, accounting, dispatch_id, observation=launch,
     ))
     return DispatchResult(prepared.request_pk, prepared.attempt_id, dispatch_id,
-                          claim, launch, recording)
+                          claim, launch, recording, capture_failed)
