@@ -6,6 +6,44 @@ data "aws_iam_policy_document" "runtime_boundary" {
 
   source_policy_documents = [each.value.boundary_policy_json]
 
+  dynamic "statement" {
+    for_each = var.evidence_capture == null || each.key != "${var.name_prefix}-job-broker-execution" ? [] : [var.evidence_capture]
+
+    content {
+      effect    = "Allow"
+      actions   = ["s3:PutObject"]
+      resources = ["arn:${data.aws_partition.current.partition}:s3:::${statement.value.bucket}/${statement.value.prefix}*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.evidence_capture == null || each.key != "${var.name_prefix}-job-broker-execution" ? [] : [var.evidence_capture]
+
+    content {
+      effect    = "Allow"
+      actions   = ["kms:Encrypt", "kms:GenerateDataKey", "kms:Decrypt"]
+      resources = [statement.value.kms_key_id]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["s3.${split(":", statement.value.kms_key_id)[3]}.${data.aws_partition.current.dns_suffix}"]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:CallerAccount"
+        values   = [split(":", statement.value.kms_key_id)[4]]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:EncryptionContext:aws:s3:arn"
+        values   = ["arn:${data.aws_partition.current.partition}:s3:::${statement.value.bucket}"]
+      }
+    }
+  }
+
   # Omit Sids so these mandatory restrictions cannot replace or be replaced by
   # caller-supplied statements with matching IDs during document composition.
   statement {
