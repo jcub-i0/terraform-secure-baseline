@@ -138,3 +138,9 @@ variable "queue_age_alarm_threshold_seconds" {
   default  = {}
   nullable = false
 }
+
+variable "evidence_capture" {
+  description = "Account-bootstrap capture destination; null preserves the disabled reference configuration."
+  type        = object({ bucket = string, kms_key_id = string, prefix = string })
+  default     = null
+}

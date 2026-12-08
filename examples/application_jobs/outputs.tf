@@ -32,3 +32,8 @@ output "scheduler" {
   description = "Disabled schedules and their producer identities; these outputs do not approve catalog entries."
   value       = module.application_jobs.scheduler
 }
+
+output "evidence_capture" {
+  description = "Known capture destination for saved-plan verification, independent of newly created Lambda attributes."
+  value       = module.application_jobs.evidence_capture
+}

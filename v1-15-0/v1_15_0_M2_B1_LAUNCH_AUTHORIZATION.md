@@ -2623,6 +2623,53 @@ Independent fencing, operational evidence production/retention, coordinated
 lifecycle/retirement and focused live qualification retain their planned M2
 scope. This checkpoint does not activate runtime or complete the milestone.
 
+#### Writer fencing and retained source evidence
+
+**Checkpoint:** `feat/job-fencing-evidence`; owner-approved contract. Production
+reference implementation is prepared and locally validated, awaiting owner application
+and review. AWS workflow jobs and runtime delivery remain disabled.
+
+Account bootstrap owns three protected roles for read-only inspection, installation
+of AWS `AWSDenyAll` on exact registered writers, and separate source publication.
+The fencer can neither remove a fence nor edit policy contents/trust. The publisher
+has no IAM mutation, job-record repair or task-operation authority. Role IDs bind
+incarnations; retained bootstrap/recovery identities remain explicit trusted actors.
+Foundation Apply's administrative authority is included in the inventory rather
+than left active under an application-only fencing claim. IAM scope may extend
+across Regions sharing a role; regional coordination does not narrow that effect.
+
+`inspect`, `fence`, and `publish-source` use protected configuration, fresh dispatch,
+exact role sessions, reviewed snapshots and the existing configurable independent
+approval model. Intent is retained before mutation. Partial failures keep installed
+fences; uncertain replies/results require inspection. Installation observations
+always report `effective_quiescence_established: false`; IAM propagation, accepted
+operations and safe credential handoff still require live qualification. Reviewed
+missing tables allow creator fencing, without proving first use or intact history.
+
+Opt-in broker capture preserves original SDK launch/error responses and positive
+non-dispatch observations under the application's capture prefix. Capture failure
+never retries ECS or reclassifies the outcome. Exact scope, invocation/dispatch,
+request and launch digests bind publication; authenticated known-task observations
+support retained STOPPED sources. Existing recovery remains the conditional record
+mutation authority and cannot manufacture source objects. A missing task/log, timeout
+or expired credential is not non-launch evidence.
+
+The existing encrypted, versioned bootstrap artifact bucket/key retain captures,
+sources, decisions and receipts. No additional state bucket, automatic expiration,
+ordinary-role version deletion or runtime activation is introduced. Versioning is
+not administrator-proof immutability; final bootstrap retirement needs approved
+export/retention with usable keys. The promoted runtime capture destination must
+match protected registration and the saved application's planned broker output.
+
+**Local verification:** the combined production reference and tests pass 235 broker
+Python cases, 351 release/controller cases and 267 distinct native Terraform cases
+across release coordination, application IAM, broker, composition, reference root
+and the three account roots. Formatting, workflow parsing and patch whitespace
+checks pass. Offline results do not prove live IAM, KMS, original-evidence
+provenance, eventual consistency or quiescence. Coordinated
+lifecycle/retirement and focused live qualification retain their existing M2 scope;
+fence removal remains a separately reviewed bootstrap action. No M3–M5 scope change.
+
 #### Focused acceptance cases
 
 | Case | Required outcome |

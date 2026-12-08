@@ -19,7 +19,7 @@ data "aws_iam_policy_document" "artifact_key" {
 
   dynamic "statement" {
     for_each = merge(
-      { read = { principals = local.artifact_readers, actions = ["kms:Decrypt"] } },
+      { read = { principals = concat(local.artifact_readers, local.evidence_capture_arns), actions = ["kms:Decrypt"] } },
       length(local.artifact_writers) == 0 ? {} : { write = { principals = local.artifact_writers, actions = ["kms:Encrypt", "kms:GenerateDataKey"] } }
     )
 
@@ -239,14 +239,17 @@ data "aws_iam_policy_document" "artifact_bucket" {
 
   dynamic "statement" {
     for_each = local.broker_package_readers
+
     content {
       effect        = "Deny"
       actions       = ["s3:GetObjectVersion"]
       not_resources = [statement.value.object_arn]
+
       principals {
         type        = "*"
         identifiers = ["*"]
       }
+
       condition {
         test     = "ArnEquals"
         variable = "aws:PrincipalArn"
@@ -257,19 +260,23 @@ data "aws_iam_policy_document" "artifact_bucket" {
 
   dynamic "statement" {
     for_each = local.broker_package_readers
+
     content {
       effect    = "Deny"
       actions   = ["s3:GetObjectVersion"]
       resources = [statement.value.object_arn]
+
       principals {
         type        = "*"
         identifiers = ["*"]
       }
+
       condition {
         test     = "ArnEquals"
         variable = "aws:PrincipalArn"
         values   = [statement.key]
       }
+
       condition {
         test     = "StringNotEquals"
         variable = "s3:VersionId"
@@ -301,14 +308,17 @@ data "aws_iam_policy_document" "artifact_bucket" {
 
   dynamic "statement" {
     for_each = local.job_recovery_roles
+
     content {
       effect        = "Deny"
       actions       = ["s3:PutObject", "s3:GetObjectVersion"]
       not_resources = ["${statement.value.evidence_arn}/*"]
+
       principals {
         type        = "*"
         identifiers = ["*"]
       }
+
       condition {
         test     = "ArnEquals"
         variable = "aws:PrincipalArn"
@@ -317,22 +327,70 @@ data "aws_iam_policy_document" "artifact_bucket" {
     }
   }
 
-  # Recovery reviewers consume evidence produced through protected platform
-  # administration; neither recovery identity can manufacture source objects.
+  # Sources come from protected administration or the separate source publisher.
+  # Runtime capture and recovery mutation cannot manufacture source objects.
   dynamic "statement" {
     for_each = var.job_recovery
+
     content {
       effect    = "Deny"
       actions   = ["s3:PutObject"]
       resources = ["${local.artifact_bucket_arn}/job-recovery-evidence/${statement.key}/sources/*"]
+
       principals {
         type        = "*"
         identifiers = ["*"]
       }
+
       condition {
         test     = "ArnNotEqualsIfExists"
         variable = "aws:PrincipalArn"
-        values   = local.administrators
+        values   = concat(local.administrators, contains(keys(local.evidence_captures), statement.key) ? [local.fencing_roles["publish"].arn] : [])
+      }
+    }
+  }
+
+  # Constrain source/fence writers and runtime capture even if an identity
+  # receives an unrelated identity policy later. No ordinary role can delete
+  # versions or change bucket retention, encryption or lifecycle configuration.
+  dynamic "statement" {
+    for_each = local.fencing_evidence_access
+
+    content {
+      effect        = "Deny"
+      actions       = ["s3:PutObject", "s3:GetObjectVersion"]
+      not_resources = statement.value
+
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = [statement.key]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.evidence_captures
+
+    content {
+      effect    = "Deny"
+      actions   = ["s3:PutObject"]
+      resources = [statement.value.prefix_arn]
+
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+
+      condition {
+        test     = "ArnNotEqualsIfExists"
+        variable = "aws:PrincipalArn"
+        values   = concat(local.administrators, [statement.value.arn])
       }
     }
   }

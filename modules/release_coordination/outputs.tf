@@ -84,3 +84,19 @@ output "job_recovery" {
     } if contains(keys(local.job_controllers), application)
   }
 }
+
+output "job_fencing" {
+  description = "Protected fencing identities, registered scope and evidence storage. These references establish no effective fence."
+  value = var.job_fencing == null ? null : {
+    roles                        = { for mode, role in aws_iam_role.job_fencing : mode => role.arn }
+    github                       = var.job_fencing.github
+    writer_role_arns             = var.job_fencing.writer_role_arns
+    retained_authority_role_arns = var.job_fencing.retained_authority_role_arns
+    evidence_key_prefix          = "job-fencing-evidence/${var.environment}/"
+    capture = { for application in keys(local.evidence_captures) : application => {
+      bucket     = aws_s3_bucket.artifacts.bucket
+      kms_key_id = aws_kms_key.artifacts.arn
+      prefix     = "job-recovery-evidence/${application}/captures/"
+    } }
+  }
+}

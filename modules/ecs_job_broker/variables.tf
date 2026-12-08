@@ -299,3 +299,18 @@ variable "queue_age_alarm_threshold_seconds" {
   default  = {}
   nullable = false
 }
+
+variable "evidence_capture" {
+  description = "Optional protected broker evidence destination. The account-owned artifact key and bucket must grant this broker capture-only access."
+  type        = object({ bucket = string, kms_key_id = string, prefix = string })
+  default     = null
+
+  validation {
+    condition = var.evidence_capture == null ? true : (
+      can(regex("^job-recovery-evidence/[A-Za-z0-9_-]+/captures/$", var.evidence_capture.prefix)) &&
+      length(regexall("[*?/$:]", var.evidence_capture.bucket)) == 0 &&
+      can(regex("^arn:[^:]+:kms:[^:]+:[0-9]{12}:key/[^*?$]+$", var.evidence_capture.kms_key_id))
+    )
+    error_message = "Evidence capture requires a concrete bucket, KMS key ARN and application-specific captures prefix."
+  }
+}

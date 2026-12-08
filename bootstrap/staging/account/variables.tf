@@ -167,6 +167,17 @@ variable "release_coordination" {
     artifact_bucket_name         = optional(string)
     foundation_artifacts_enabled = optional(bool, false)
     broker_artifact_publishers   = optional(map(object({ repository = string, environment = string })), {})
+    job_fencing = optional(object({
+      github = object({
+        repository              = string
+        inspection_environment  = string
+        fencing_environment     = string
+        publication_environment = string
+      })
+      writer_role_arns             = set(string)
+      retained_authority_role_arns = set(string)
+      capture_applications         = set(string)
+    }))
     job_recovery = optional(map(object({
       github = object({
         repository             = string
@@ -186,6 +197,15 @@ variable "release_coordination" {
     }))
   })
   default = null
+
+  validation {
+    condition = try(var.release_coordination.job_fencing, null) == null ? true : alltrue([
+      for environment in [var.release_coordination.job_fencing.github.inspection_environment, var.release_coordination.job_fencing.github.fencing_environment, var.release_coordination.job_fencing.github.publication_environment] :
+      lower(var.release_coordination.job_fencing.github.repository) != lower("${coalesce(var.owner_github, "unset")}/${coalesce(var.repo_github, "unset")}") ||
+      !contains(compact([lower("${var.environment}-plan"), var.environment_apply_github == null ? null : lower(replace(var.environment_apply_github, ":", "%3A"))]), lower(replace(environment, ":", "%3A")))
+    ])
+    error_message = "Fencing and publication trust must remain separate from foundation execution, including when artifact transport is absent."
+  }
 
   validation {
     condition = var.release_coordination == null ? true : alltrue(flatten([

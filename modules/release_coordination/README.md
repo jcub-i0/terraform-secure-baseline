@@ -68,6 +68,27 @@ prefix. The account roots pass this through `release_coordination.job_recovery`;
 the default empty map creates no recovery identities.
 
 Recovery reuses the gate, execution ledger, coordination table and encrypted
-artifact storage. Protected platform administrators supply versioned source
-evidence; recovery can write only its own decision/result receipts. All AWS jobs
+artifact storage. Protected platform administrators or the separate evidence
+publisher supply versioned sources; recovery writes only its own decision/result
+receipts. All AWS jobs
 remain disabled pending qualification. See the [commands and evidence contract](../../.github/job-recovery/README.md).
+
+## Writer fencing and evidence
+
+Optional `job_fencing` registration creates separate inspection, fence-installation
+and source-publication roles. The fencer can attach only AWS `AWSDenyAll` to the
+exact registered writer roles; it cannot remove fences, deploy resources or repair
+job records. Register retained recovery authorities separately. All three GitHub
+Environments must be distinct from deployment and other operator identities.
+
+`capture_applications` grants each registered broker write-only access to its
+`job-recovery-evidence/<application>/captures/` prefix. The source publisher reads
+explicit capture versions and writes separately reviewed recovery sources. Recovery
+roles retain no source-write permission. The existing encrypted, versioned artifact
+bucket and key retain evidence across workload retirement; they have no automatic
+expiration. Versioning does not protect against the trusted bootstrap administrator.
+
+Use the [fencing and evidence procedure](../../.github/job-fencing/README.md).
+Terraform creates the authorities, not operational fence attachments. Workflow
+AWS jobs remain disabled, and installation observations do not establish effective
+quiescence or authorize admission reopening.

@@ -58,3 +58,8 @@ output "job_recovery" {
   description = "Optional protected job recovery identities and evidence prefixes."
   value       = length(module.release_coordination) == 0 ? {} : module.release_coordination[0].job_recovery
 }
+
+output "job_fencing" {
+  description = "Protected fencing and evidence references; no runtime activation or fence installation."
+  value       = try(module.release_coordination[0].job_fencing, null)
+}

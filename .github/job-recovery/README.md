@@ -90,7 +90,9 @@ prevents the unclaimed attempt from dispatching. Other commands require a source
 reference `{bucket, key, version_id, sha256}` in the existing encrypted artifact
 bucket under `job-recovery-evidence/<application>/sources/`. Protected platform
 administrators retain and verify these sources under the qualified procedure.
-The recovery roles cannot write source objects. The adapter retrieves the exact
+The [protected fencing/evidence publisher](../job-fencing/README.md) can retain
+original broker captures and authenticated task observations as version-pinned
+sources. Recovery roles cannot write sources. The adapter retrieves the exact
 version, verifies encryption and its digest, and limits the document to 1 MiB.
 
 Each source contains `schema_version: 1`, `scope`, `request_pk`, `attempt_id`,

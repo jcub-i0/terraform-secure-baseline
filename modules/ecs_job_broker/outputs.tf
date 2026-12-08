@@ -120,3 +120,8 @@ output "broker_observability" {
     )
   } : null
 }
+
+output "evidence_capture" {
+  description = "Configured write-only capture destination for the protected runtime package. Null preserves legacy operation."
+  value       = var.evidence_capture
+}

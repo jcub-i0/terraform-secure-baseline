@@ -42,6 +42,7 @@ module "application_github_iam" {
   github                             = each.value.github
   backend                            = each.value.backend
   broker_infrastructure              = each.value.broker_infrastructure
+  evidence_capture                   = try(module.release_coordination[0].job_fencing.capture[each.key], null)
   runtime_roles                      = each.value.runtime_roles
   broker_lambda                      = each.value.broker_lambda
   broker_completion_delivery         = each.value.broker_completion_delivery
@@ -78,6 +79,7 @@ module "release_coordination" {
     }
   }
 
+  job_fencing                        = var.release_coordination.job_fencing
   job_recovery                       = var.release_coordination.job_recovery
   job_admission_controllers          = var.release_coordination.job_admission_controllers
   operator_github                    = var.release_coordination.operator_github

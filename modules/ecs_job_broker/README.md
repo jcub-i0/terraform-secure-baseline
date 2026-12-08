@@ -645,3 +645,18 @@ Fixed expected hashes in the request-identity, catalog, admission, and dispatch 
 The [Terraform Module Tests workflow](../../.github/workflows/terraform-module-tests.yml) installs the same pinned dependencies and runs the suite with Python 3.12.
 
 These tests verify offline contracts and configuration behavior. They do not establish live AWS readiness. Authenticated delivery, artifact provenance, transactional admission, lifecycle fencing, and execution behavior require separate AWS qualification before activation. Lambda reserved concurrency remains zero; both SQS mappings and the completion-event rule remain disabled until the runtime controls are implemented and approved.
+
+## Retained launch evidence
+
+Optional `evidence_capture` grants the broker write-only access to an application
+capture prefix in account-bootstrap's encrypted, versioned artifact bucket. Use the
+same destination in the independently approved runtime boundary and the promoted
+package's `runtime.json`. Application composition exposes the destination for
+saved-plan verification.
+
+The broker captures original launch responses, service-error responses and positive
+non-dispatch observations. A capture failure never retries ECS or changes the launch
+outcome; returned dispatch results flag the failure for recovery attention. These
+sensitive captures are not emitted to application logs. They are inputs to the
+[protected evidence publisher](../../.github/job-fencing/README.md), not authority
+to release a slot. Capture remains opt-in and does not enable runtime delivery.

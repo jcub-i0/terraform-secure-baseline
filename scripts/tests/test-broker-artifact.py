@@ -121,6 +121,35 @@ class BrokerArtifactTests(unittest.TestCase):
                    {'type':'aws_dynamodb_table','values':{'arn':runtime['ledger_table_arn']}}]
         return {'outputs':{k:{'value':v} for k,v in outputs.items()},'root_module':{'resources':resources}},{'inputs':inputs}
 
+    def capture_destination(self):
+        target = self.selected['application']
+        return {'bucket': target['artifacts']['bucket'], 'kms_key_id': target['artifacts']['kms_key_id'],
+                'prefix': f"job-recovery-evidence/{target['application_id']}/captures/"}
+
+    def test_capture_recipe_matches_registered_storage(self):
+        value = deepcopy(self.value)
+        value['runtime']['evidence_capture'] = self.capture_destination()
+        self.assertEqual(ba.recipe(self.selected, rc.canonical(value))['runtime']['evidence_capture'], self.capture_destination())
+
+    def test_capture_recipe_cannot_redirect_bucket_key_or_application(self):
+        for field, replacement in [('bucket', 'unapproved-bucket'), ('kms_key_id', 'arn:aws:kms:us-east-1:123456789012:key/other'),
+                                   ('prefix', 'job-recovery-evidence/other/captures/')]:
+            value = deepcopy(self.value)
+            value['runtime']['evidence_capture'] = dict(self.capture_destination(), **{field: replacement})
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                ba.recipe(self.selected, rc.canonical(value))
+
+    def test_planned_capture_must_match_promoted_package(self):
+        target = self.promote()
+        values, prepared = self.deployed(target)
+        value = deepcopy(self.value)
+        value['runtime']['evidence_capture'] = self.capture_destination()
+        with self.assertRaises(ValueError):
+            ba.check_deployment(values, prepared, value)
+        values['outputs']['evidence_capture'] = {'value': self.capture_destination()}
+        prepared['inputs']['evidence_capture'] = self.capture_destination()
+        ba.check_deployment(values, prepared, value)
+
     def test_valid_recipe_keeps_independent_approvals(self):
         self.assertEqual(self.value['runtime']['requests']['catalog_approvals']['approved_cluster_arn'],self.value['catalog']['cluster_arn'])
         self.assertEqual(self.candidate['inventory'],self.value['inventory'])

@@ -262,3 +262,46 @@ variable "job_recovery" {
     error_message = "Recovery requires a registered admission scope, an exact same-account/Region cluster, and distinct inspection/mutation trust separate from every other execution identity."
   }
 }
+
+variable "job_fencing" {
+  description = "Optional protected writer quarantine and source publication. Writer inventory and approval evidence are registered separately; no fence is installed by Terraform."
+  type = object({
+    github = object({
+      repository              = string
+      inspection_environment  = string
+      fencing_environment     = string
+      publication_environment = string
+    })
+    writer_role_arns             = set(string)
+    retained_authority_role_arns = set(string)
+    capture_applications         = set(string)
+  })
+  default = null
+
+  validation {
+    condition = var.job_fencing == null ? true : (
+      can(regex("^[^/:*?\\s]+/[^/:*?\\s]+$", var.job_fencing.github.repository)) &&
+      length(var.job_fencing.writer_role_arns) > 0 &&
+      length(setintersection(var.administrator_role_arns, toset(concat([for mode in ["inspect", "fence", "publish"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/job-fencing/${var.name_prefix}-job-fencing-${mode}"], [for application in var.job_fencing.capture_applications : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-${application}-job-broker-execution"])))) == 0 &&
+      length(var.job_fencing.retained_authority_role_arns) > 0 &&
+      length(setintersection(var.job_fencing.writer_role_arns, setunion(var.administrator_role_arns, var.job_fencing.retained_authority_role_arns, toset([for mode in ["inspect", "fence", "publish"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/job-fencing/${var.name_prefix}-job-fencing-${mode}"])))) == 0 &&
+      alltrue([for arn in setunion(var.job_fencing.writer_role_arns, var.job_fencing.retained_authority_role_arns) :
+        can(regex("^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$", arn))
+      ]) &&
+      alltrue([for application in var.job_fencing.capture_applications : contains(keys(var.job_recovery), application)]) &&
+      length(distinct([for environment in [var.job_fencing.github.inspection_environment, var.job_fencing.github.fencing_environment, var.job_fencing.github.publication_environment] : lower(replace(environment, ":", "%3A"))])) == 3 &&
+      alltrue([for environment in [var.job_fencing.github.inspection_environment, var.job_fencing.github.fencing_environment, var.job_fencing.github.publication_environment] :
+        length(trimspace(environment)) > 0 && length(regexall("[*?$]", environment)) == 0 &&
+        !contains(concat(
+          [lower("repo:${var.github.repository}:environment:${replace(var.github.environment, ":", "%3A")}")],
+          [for v in values(local.artifact_roles) : lower(v.subject)],
+          [for v in values(local.broker_publishers) : lower(v.subject)],
+          [for v in values(local.job_controllers) : lower(v.subject)],
+          [for v in values(local.job_recovery_roles) : lower(v.subject)],
+          var.operator_github == null ? [] : [lower("repo:${var.operator_github.repository}:environment:${replace(var.operator_github.environment, ":", "%3A")}")]
+        ), lower("repo:${var.job_fencing.github.repository}:environment:${replace(environment, ":", "%3A")}"))
+      ])
+    )
+    error_message = "Fencing requires exact same-account writers, separate retained authorities, registered capture applications and three distinct protected OIDC subjects."
+  }
+}

@@ -120,6 +120,7 @@ module "ecs_job_broker" {
   ]))
 
   # A protected package may create the function; all runtime delivery stays disabled.
+  evidence_capture      = var.evidence_capture
   broker_lambda_package = var.broker_lambda_package
   broker_lambda_cmk_arn = var.broker_lambda_package == null ? null : module.application_foundation_contract.foundation.security.lambda_kms_key_arn
 }
