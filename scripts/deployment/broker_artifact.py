@@ -97,7 +97,14 @@ def recipe(selected, raw):
     rm.require(binding['schema_version'] == 2 and len(proofs) == 1 and proofs[0]['mode'] == 'DRAINED'
                and catalog['admission_generation'] == generation(proofs[0]['scope'], proofs[0]['initialization_id'], proofs[0]['closure_id']),
                'SOURCE_RELEASE_CLOSURE_CHANGED')
-    rm.fields(runtime, 'schema_version application_id environment function_arn ledger_table_arn request_queue_arn completion_queue_arn requests', 'INVALID_RUNTIME')
+    fields = 'schema_version application_id environment function_arn ledger_table_arn request_queue_arn completion_queue_arn requests'
+    rm.fields(runtime, fields + (' evidence_capture' if 'evidence_capture' in runtime else ''), 'INVALID_RUNTIME')
+    if runtime.get('evidence_capture') is not None:
+        from evidence import validate_config
+        validate_config(runtime['evidence_capture'], target['application_id'], target['account_id'], target['region'])
+        rm.require(runtime['evidence_capture'] == {
+            'bucket': target['artifacts']['bucket'], 'kms_key_id': target['artifacts']['kms_key_id'],
+            'prefix': f"job-recovery-evidence/{target['application_id']}/captures/"}, 'CAPTURE_DESTINATION_CHANGED')
     rm.fields(runtime['requests'], 'gate_table_arn catalog_approvals', 'INVALID_RUNTIME')
     scope = f"arn:{target['coordination']['table_arn'].split(':')[1]}"
     regional = f"{target['region']}:{target['account_id']}"
@@ -305,6 +312,9 @@ def check_deployment(values, prepared, value):
     rm.require(all(producers.get(role['arn']) == role['unique_id'] for role in roles.values())
                and set(producers) == {r['arn'] for r in roles.values()} | set(prepared['inputs'].get('on_demand_producer_role_arns', [])), 'PLANNED_PRODUCERS_CHANGED')
     runtime = value['runtime']
+    # Keep this independently known when the aggregate broker output contains a new Lambda ARN.
+    capture = values['outputs'].get('evidence_capture', {}).get('value')
+    rm.require(runtime.get('evidence_capture') == capture == prepared['inputs'].get('evidence_capture'), 'PLANNED_CAPTURE_CHANGED')
     network = runtime['requests']['catalog_approvals']
     rm.require(network['approved_cluster_arn'] == outputs['foundation']['ecs']['cluster_arn']
                and set(network['approved_private_subnet_ids']) <= set(outputs['foundation']['network']['compute_private_subnet_ids_by_az'].values()),
