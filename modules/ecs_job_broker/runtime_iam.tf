@@ -1,7 +1,46 @@
 data "aws_region" "current" {}
+data "aws_partition" "current" {}
 
 data "aws_iam_policy_document" "broker_runtime" {
   count = length(var.jobs) > 0 ? 1 : 0
+
+  dynamic "statement" {
+    for_each = var.evidence_capture == null ? [] : [var.evidence_capture]
+
+    content {
+      effect    = "Allow"
+      actions   = ["s3:PutObject"]
+      resources = ["arn:${data.aws_partition.current.partition}:s3:::${statement.value.bucket}/${statement.value.prefix}*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.evidence_capture == null ? [] : [var.evidence_capture]
+
+    content {
+      effect    = "Allow"
+      actions   = ["kms:Encrypt", "kms:GenerateDataKey", "kms:Decrypt"]
+      resources = [statement.value.kms_key_id]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["s3.${split(":", statement.value.kms_key_id)[3]}.${data.aws_partition.current.dns_suffix}"]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:CallerAccount"
+        values   = [split(":", statement.value.kms_key_id)[4]]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:EncryptionContext:aws:s3:arn"
+        values   = ["arn:${data.aws_partition.current.partition}:s3:::${statement.value.bucket}"]
+      }
+    }
+  }
 
   statement {
     sid    = "ConsumeBrokerRequests"
