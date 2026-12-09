@@ -18,6 +18,7 @@ variable "access" {
     plan_role_arn           = string
     apply_role_arn          = string
     administrator_role_arns = set(string)
+    retirement_role_arn     = optional(string)
   })
   nullable = false
 
@@ -25,6 +26,7 @@ variable "access" {
     condition = alltrue([
       for arn in concat(
         [var.access.plan_role_arn, var.access.apply_role_arn],
+        var.access.retirement_role_arn == null ? [] : [var.access.retirement_role_arn],
         tolist(var.access.administrator_role_arns)
         ) : can(regex(
           "^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$",
@@ -37,12 +39,12 @@ variable "access" {
   validation {
     condition = (
       length(var.access.administrator_role_arns) > 0 &&
-      var.access.plan_role_arn != var.access.apply_role_arn &&
+      length(distinct(compact([var.access.plan_role_arn, var.access.apply_role_arn, var.access.retirement_role_arn]))) == length(compact([var.access.plan_role_arn, var.access.apply_role_arn, var.access.retirement_role_arn])) &&
       length(setintersection(
         var.access.administrator_role_arns,
-        toset([var.access.plan_role_arn, var.access.apply_role_arn])
+        toset(compact([var.access.plan_role_arn, var.access.apply_role_arn, var.access.retirement_role_arn]))
       )) == 0
     )
-    error_message = "Plan and Apply must be distinct roles, with at least one separate platform administrator."
+    error_message = "Plan, Apply and optional retirement must be distinct roles, with at least one separate platform administrator."
   }
 }
