@@ -353,3 +353,11 @@ application backend. When job fencing is configured, include it in retained
 authorities and keep its protected Environment separate from other registered
 execution and operational identities. This configures authority; lifecycle
 approval and execution remain separate.
+
+## Foundation retirement authority
+
+Optional `foundation_retirement` configures the separate foundation executor and isolated
+plan transports; the same-named output exports both. Register all three identities as
+retained fencing authorities. Bootstrap protects its storage, keys and operational identities;
+additional retained assets require explicit scope. This does not enable retirement or job
+delivery. See the [configuration guide](../../../docs/foundation-retirement-authority.md).
