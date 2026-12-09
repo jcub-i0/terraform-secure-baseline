@@ -19,3 +19,8 @@ output "iam_resources" {
     cmk_arn          = aws_kms_key.state.arn
   }
 }
+
+output "retirement_role_arn" {
+  description = "Optional exact retirement writer admitted by this backend configuration."
+  value       = var.access.retirement_role_arn
+}

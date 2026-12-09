@@ -63,3 +63,13 @@ output "job_fencing" {
   description = "Protected fencing and evidence references; no runtime activation or fence installation."
   value       = try(module.release_coordination[0].job_fencing, null)
 }
+
+output "application_retirement_roles" {
+  description = "Optional application retirement executors and their ceilings; lifecycle execution still requires protected coordination."
+  value = {
+    for application, deployment in module.application_github_iam : application => {
+      role_arn                 = deployment.retirement_role_arn
+      permissions_boundary_arn = deployment.retirement_permissions_boundary_arn
+    } if var.application_deployments[application].retirement_environment != null
+  }
+}

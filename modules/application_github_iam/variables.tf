@@ -240,3 +240,18 @@ variable "evidence_capture" {
     error_message = "Evidence capture requires a concrete bucket, KMS key ARN and application-specific captures prefix."
   }
 }
+
+variable "retirement_environment" {
+  description = "Optional distinct protected GitHub Environment for application retirement execution. Null creates no retirement identity."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.retirement_environment == null ? true : (
+      length(trimspace(var.retirement_environment)) > 0 &&
+      length(regexall("[*?$]", var.retirement_environment)) == 0 &&
+      !contains([for environment in [var.github.plan_environment, var.github.apply_environment] : lower(replace(environment, ":", "%3A"))], lower(replace(var.retirement_environment, ":", "%3A")))
+    )
+    error_message = "Retirement requires an exact protected Environment separate from Plan and Apply."
+  }
+}

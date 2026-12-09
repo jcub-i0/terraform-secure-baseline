@@ -15,3 +15,13 @@ output "runtime_permissions_boundary_arns" {
   description = "Account-owned runtime ceilings, keyed by the exact role name used by application modules."
   value       = { for name, policy in aws_iam_policy.runtime_boundary : name => policy.arn }
 }
+
+output "retirement_role_arn" {
+  description = "Optional separate application retirement executor. Configure matching backend access before use; this output authorizes no lifecycle operation."
+  value       = try(aws_iam_role.retirement[0].arn, null)
+}
+
+output "retirement_permissions_boundary_arn" {
+  description = "Existing account-owned Apply ceiling reused by the retirement executor."
+  value       = try(aws_iam_role.retirement[0].permissions_boundary, null)
+}

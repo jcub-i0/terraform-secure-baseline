@@ -528,3 +528,11 @@ This page describes the checked-in implementation, not a new live qualification 
 - [State module](../../../modules/state/README.md)
 - [Migration and reconciliation tooling](../../../scripts/bootstrap/README.md)
 - [Workload bootstrap validator](../../../scripts/validation/validate-bootstrap.sh)
+
+## Optional application retirement writer
+
+`application_state_backends.<application>.access.retirement_role_arn` may admit
+one separate account-owned retirement executor. It can use the same state object
+and lock as Apply, subject to its own identity grants. It receives no backend
+administration or state-history deletion exception. The field defaults to `null`;
+use the exact ARN from account bootstrap's `application_retirement_roles` output.

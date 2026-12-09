@@ -343,3 +343,13 @@ The `account` substack represents the Terraform execution plane for GitHub Actio
 It must remain **stable, isolated, and separate** from the infrastructure it manages.
 
 This state boundary keeps normal workload resource graphs separate from their CI/CD identities. Safe operation still depends on reviewed IAM authority, correct backend/account selection, configured GitHub protections, and the lifecycle of each dependent stack.
+
+## Application retirement identity
+
+An application entry may set `application_deployments.<application>.retirement_environment`
+to create its separate, scoped retirement executor. It defaults to absent. Use the
+`application_retirement_roles` output to register the exact role in the dedicated
+application backend. When job fencing is configured, include it in retained
+authorities and keep its protected Environment separate from other registered
+execution and operational identities. This configures authority; lifecycle
+approval and execution remain separate.

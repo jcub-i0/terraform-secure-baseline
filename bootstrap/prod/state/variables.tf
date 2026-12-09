@@ -33,6 +33,7 @@ variable "application_state_backends" {
       plan_role_arn           = string
       apply_role_arn          = string
       administrator_role_arns = set(string)
+      retirement_role_arn     = optional(string)
     })
   }))
   default  = {}

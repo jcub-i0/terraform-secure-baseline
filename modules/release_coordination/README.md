@@ -92,3 +92,12 @@ Use the [fencing and evidence procedure](../../.github/job-fencing/README.md).
 Terraform creates the authorities, not operational fence attachments. Workflow
 AWS jobs remain disabled, and installation observations do not establish effective
 quiescence or authorize admission reopening.
+
+## Optional retirement package reader
+
+The promoted-package reader list may also include the exact optional application
+retirement role (`<name_prefix>-<application>-retire` under
+`/application-deployment/`). Plan and Apply remain required readers. The retirement
+identity receives the same exact object/version read scope, with no artifact
+publication or evidence-writing grant. Account bootstrap explicitly registers it
+as a retained authority when writer fencing is configured.

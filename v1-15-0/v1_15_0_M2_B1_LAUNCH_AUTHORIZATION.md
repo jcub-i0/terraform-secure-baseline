@@ -2625,9 +2625,9 @@ scope. This checkpoint does not activate runtime or complete the milestone.
 
 #### Writer fencing and retained source evidence
 
-**Checkpoint:** `feat/job-fencing-evidence`; owner-approved contract. Production
-reference implementation is prepared and locally validated, awaiting owner application
-and review. AWS workflow jobs and runtime delivery remain disabled.
+**Merged through PR #1036 (owner confirmed 2026-12-08):** writer fencing and
+retained source evidence are implemented. AWS workflow jobs and runtime delivery
+remain disabled.
 
 Account bootstrap owns three protected roles for read-only inspection, installation
 of AWS `AWSDenyAll` on exact registered writers, and separate source publication.
@@ -2669,6 +2669,58 @@ checks pass. Offline results do not prove live IAM, KMS, original-evidence
 provenance, eventual consistency or quiescence. Coordinated
 lifecycle/retirement and focused live qualification retain their existing M2 scope;
 fence removal remains a separately reviewed bootstrap action. No M3–M5 scope change.
+
+#### Lifecycle coordination — application retirement authority
+
+**Implemented locally; wildcard-trust correction reviewed.** On
+2026-12-08 the owner approved separate bootstrap-owned retirement execution roles,
+with ordinary deployment/runtime writers fenced and fence removal remaining a
+separate bootstrap action. This segment implements the application identity and
+its supporting resource access. It does not complete coordinated retirement.
+
+`application_github_iam.retirement_environment` optionally creates one separate OIDC
+executor per application. It attaches the existing exact Apply grant policies and
+reuses the existing Apply permissions boundary, preserving role/resource addresses
+and policy-size headroom. A role-local explicit Deny blocks detachment of AWS
+`AWSDenyAll`. No additional task-launch, invocation, coordinator mutation, policy
+administration or fence-removal authority is introduced.
+
+The application state backend accepts an optional exact retirement role as a state
+writer and lock user, with S3-bound KMS delegation. Administration and state/history
+deletion remain restricted to the existing administrator set. Account roots enforce
+retirement subject separation and explicit retained-authority registration when
+fencing is configured. Promoted broker package access admits only the exact optional
+retirement role, retaining the existing object/version restrictions and required
+Plan/Apply readers. Default configuration creates no retirement identity.
+
+Pre-commit review found that literal subject comparisons did not reject overlap
+with foundation Apply's `StringLike` trust. The correction makes retirement opt-in
+require wildcard-free foundation owner, repository and Environment identifiers,
+including the Apply Environment when that role is enabled. Existing exact-subject
+separation remains in force. Branch-based Apply trust and legacy configurations
+without retirement retain their behavior; no general IAM pattern matcher is added.
+
+Focused native tests cover opt-in/default behavior, trust isolation, inherited
+policy attachments/ceilings, quarantine preservation, backend privilege separation,
+package version scope and all six account/state root integrations. The initial
+local implementation passed 267 native Terraform runs across nine affected roots.
+The wildcard-overlap regression reproduces the review finding before the fix; the
+corrected implementation passes 123 account-root tests (41 per environment), including
+21 additional cases for wildcard rejection and compatible trust configurations.
+The other six roots are unchanged by this correction. The owner implemented the
+validated correction in all three account roots and reported all 123 tests passing;
+pre-commit review confirmed the logic matches the validated reference. Formatting
+and whitespace checks pass. Offline tests do not establish effective AWS behavior.
+No Python or workflow activation changes are part of this segment.
+
+Foundation retirement authority and the persistent lifecycle operation/result
+contract follow within this checkpoint. That integration must handle missing ledgers
+after completed application teardown, retain evidence with usable keys, preserve
+application-first ordering, and keep uncertain outcomes blocked. Existing deletion
+protection, legacy mutation guards, workflow disablement and runtime disablement
+remain in force; this segment grants no assertion of effective AWS quiescence.
+Quarantined runtime roles also cannot be deleted until a separate protected cleanup
+removes their attachments; the retirement executor cannot perform that unfencing.
 
 #### Focused acceptance cases
 

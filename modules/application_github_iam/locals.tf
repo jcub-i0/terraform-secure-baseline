@@ -4,6 +4,17 @@ locals {
     apply = var.github.apply_environment
   }
 
+  # Keys remain known during planning even when policy ARNs are not yet known.
+  retirement_policy_arns = var.retirement_environment == null ? {} : merge(
+    { deployment = aws_iam_policy.deployment["apply"].arn },
+    local.runtime_enabled ? { runtime_iam = aws_iam_policy.runtime_iam["apply"].arn } : {},
+    { for group in keys(local.runtime_role_groups) : "runtime_roles/${group}" => aws_iam_policy.runtime_role_management[group].arn },
+    var.broker_lambda == null ? {} : { broker_lambda = aws_iam_policy.broker_lambda["apply"].arn },
+    var.broker_completion_delivery == null ? {} : { completion = aws_iam_policy.broker_completion_delivery["apply"].arn },
+    var.scheduler_infrastructure == null ? {} : { scheduler = aws_iam_policy.scheduler_infrastructure["apply"].arn },
+    var.ecs_task_infrastructure == null ? {} : { ecs_task = aws_iam_policy.ecs_task_infrastructure["apply"].arn },
+  )
+
   tags = {
     Name        = var.name_prefix
     Environment = var.environment

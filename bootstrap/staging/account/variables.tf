@@ -106,7 +106,7 @@ variable "secrets_manager_cmk_arn" {
 }
 
 variable "application_deployments" {
-  description = "Protected platform-owned application Plan/Apply identities, keyed by application."
+  description = "Protected platform-owned application Plan/Apply and optional retirement identities, keyed by application."
   type = map(object({
     github = object({
       repository        = string
@@ -119,6 +119,7 @@ variable "application_deployments" {
       lock_object_arn  = string
       cmk_arn          = string
     })
+    retirement_environment             = optional(string)
     foundation_contract_parameter_name = optional(string)
     runtime_roles = optional(map(object({
       boundary_policy_json = string
@@ -153,6 +154,39 @@ variable "application_deployments" {
   validation {
     condition     = length(var.application_deployments) == 0 || var.enable_github_oidc
     error_message = "Application deployment identities require the account's GitHub OIDC provider."
+  }
+
+  validation {
+    condition = (
+      length(distinct([for deployment in values(var.application_deployments) :
+        lower("repo:${deployment.github.repository}:environment:${replace(deployment.retirement_environment, ":", "%3A")}") if deployment.retirement_environment != null
+      ])) == length([for deployment in values(var.application_deployments) : deployment if deployment.retirement_environment != null]) &&
+      alltrue([for deployment in values(var.application_deployments) : deployment.retirement_environment == null ? true : (
+        (lower(deployment.github.repository) != lower("${coalesce(var.owner_github, "unset")}/${coalesce(var.repo_github, "unset")}") ||
+        !contains([for environment in compact(["${var.environment}-plan", var.environment_apply_github]) : lower(replace(environment, ":", "%3A"))], lower(replace(deployment.retirement_environment, ":", "%3A")))) &&
+        alltrue([for other in values(var.application_deployments) :
+          lower(other.github.repository) != lower(deployment.github.repository) ||
+          !contains([for environment in [other.github.plan_environment, other.github.apply_environment] : lower(replace(environment, ":", "%3A"))], lower(replace(deployment.retirement_environment, ":", "%3A")))
+        ])
+      )])
+    )
+    error_message = "Each retirement Environment must be distinct from other registered application and foundation deployment subjects."
+  }
+
+  # Retirement isolation requires literal foundation Environment subjects.
+  # Branch-based Apply subjects use a different OIDC subject form.
+  validation {
+    condition = !anytrue([
+      for deployment in values(var.application_deployments) : deployment.retirement_environment != null
+      ]) || alltrue([
+      for value in compact([
+        var.owner_github,
+        var.repo_github,
+        var.environment,
+        var.enable_apply_role_github ? var.environment_apply_github : null,
+      ]) : length(regexall("[*?]", value)) == 0
+    ])
+    error_message = "Application retirement requires literal foundation OIDC repository and Environment identifiers; wildcard trust cannot establish retirement isolation."
   }
 }
 
@@ -197,6 +231,37 @@ variable "release_coordination" {
     }))
   })
   default = null
+
+  validation {
+    condition = var.release_coordination == null ? true : alltrue([
+      for deployment in values(var.application_deployments) : deployment.retirement_environment == null ? true :
+      !contains([for github in concat(
+        [var.release_coordination.github],
+        var.release_coordination.operator_github == null ? [] : [var.release_coordination.operator_github],
+        values(var.release_coordination.broker_artifact_publishers),
+        [for controller in values(var.release_coordination.job_admission_controllers) : controller.github],
+        flatten([for recovery in values(var.release_coordination.job_recovery) : [
+          for environment in [recovery.github.inspection_environment, recovery.github.mutation_environment] :
+          { repository = recovery.github.repository, environment = environment }
+        ]]),
+        var.release_coordination.job_fencing == null ? [] : [
+          for environment in [var.release_coordination.job_fencing.github.inspection_environment, var.release_coordination.job_fencing.github.fencing_environment, var.release_coordination.job_fencing.github.publication_environment] :
+          { repository = var.release_coordination.job_fencing.github.repository, environment = environment }
+        ],
+      ) : lower("repo:${github.repository}:environment:${replace(github.environment, ":", "%3A")}")], lower("repo:${deployment.github.repository}:environment:${replace(deployment.retirement_environment, ":", "%3A")}"))
+    ])
+    error_message = "Retirement trust must be separate from coordinator, operator, publisher, admission, recovery and fencing subjects."
+  }
+
+  validation {
+    condition = try(var.release_coordination.job_fencing, null) == null ? true : alltrue([
+      for application, deployment in var.application_deployments : deployment.retirement_environment == null ? true : (
+        !contains(var.release_coordination.job_fencing.writer_role_arns, "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${var.cloud_name}-${var.environment}-${application}-retire") &&
+        contains(var.release_coordination.job_fencing.retained_authority_role_arns, "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${var.cloud_name}-${var.environment}-${application}-retire")
+      )
+    ])
+    error_message = "Retirement executors must be explicitly retained authorities, separate from the quarantined writer inventory."
+  }
 
   validation {
     condition = try(var.release_coordination.job_fencing, null) == null ? true : alltrue([

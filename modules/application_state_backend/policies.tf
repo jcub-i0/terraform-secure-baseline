@@ -86,7 +86,7 @@ locals {
         Resource  = local.state_object_arn
         Condition = {
           ArnNotEqualsIfExists = {
-            "aws:PrincipalArn" = sort(concat(local.admin_roles, [var.access.apply_role_arn]))
+            "aws:PrincipalArn" = sort(concat(local.admin_roles, local.state_writer_roles))
           }
         }
       },
