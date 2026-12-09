@@ -101,3 +101,12 @@ retirement role (`<name_prefix>-<application>-retire` under
 identity receives the same exact object/version read scope, with no artifact
 publication or evidence-writing grant. Account bootstrap explicitly registers it
 as a retained authority when writer fencing is configured.
+
+## Foundation retirement transport
+
+Optional `foundation_retirement` registers an exact repository/Environment and creates
+separate upload/download roles under `foundation-retirement-plans/` in the existing bucket.
+`foundation_retirement_artifacts` exports their references. They can be retained while
+ordinary uploaders are fenced, but cannot deploy, administer storage or mutate coordination
+records. Approved versions and lifecycle decisions remain separate. See the
+[retirement authority guide](../../docs/foundation-retirement-authority.md).
