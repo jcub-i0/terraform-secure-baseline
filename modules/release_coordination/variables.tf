@@ -183,9 +183,12 @@ variable "broker_artifacts" {
         [for role in values(local.artifact_roles) : lower(role.subject)],
         var.operator_github == null ? [] : [lower("repo:${var.operator_github.repository}:environment:${replace(var.operator_github.environment, ":", "%3A")}")]
       ), lower("repo:${artifact.github.repository}:environment:${replace(artifact.github.environment, ":", "%3A")}")) &&
-      artifact.deployment_role_arns == toset([
+      length(setsubtract(toset([
         for mode in ["plan", "apply"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${var.name_prefix}-${application}-${mode}"
-      ]) &&
+      ]), artifact.deployment_role_arns)) == 0 &&
+      length(setsubtract(artifact.deployment_role_arns, toset([
+        for mode in ["plan", "apply", "retire"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${var.name_prefix}-${application}-${mode}"
+      ]))) == 0 &&
       (artifact.approved_package == null ? true : (
         startswith(artifact.approved_package.key, "broker-artifacts/${application}/") &&
         endswith(artifact.approved_package.key, "/broker.zip") &&
@@ -193,7 +196,7 @@ variable "broker_artifacts" {
         length(trimspace(artifact.approved_package.version_id)) > 0 && artifact.approved_package.version_id != "null"
       ))
     )]) && length(distinct([for artifact in values(var.broker_artifacts) : lower("repo:${artifact.github.repository}:environment:${replace(artifact.github.environment, ":", "%3A")}")])) == length(var.broker_artifacts)
-    error_message = "Broker publishers require registered applications, distinct exact trust, application-specific Plan/Apply readers, and an optional exact version under their broker prefix."
+    error_message = "Broker publishers require registered applications, distinct exact trust, application-specific Plan/Apply readers with an optional retirement reader, and an optional exact version under their broker prefix."
   }
 }
 
