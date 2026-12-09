@@ -2722,6 +2722,60 @@ remain in force; this segment grants no assertion of effective AWS quiescence.
 Quarantined runtime roles also cannot be deleted until a separate protected cleanup
 removes their attachments; the retirement executor cannot perform that unfencing.
 
+#### Lifecycle coordination — foundation retirement authority
+
+**Implemented and reviewed offline (2026-12-09):** [PR #1039](https://github.com/jcub-i0/terraform-secure-baseline/pull/1039)
+implements the owner-approved foundation retirement authority contract. Application
+retirement authority is merged through PR #1037. This completes the foundation IAM
+segment of the existing lifecycle checkpoint; coordinated lifecycle execution and
+live AWS qualification remain outstanding.
+
+Account bootstrap optionally creates one foundation retirement executor with exact
+repository/Environment trust, separate from ordinary deployment, application retirement
+and operational subjects. It has no AdministratorAccess attachment. Fixed capability
+groups grant reviewed resource operations; caller-defined IAM actions/policy JSON and
+wildcard grant resources are rejected. A compact managed boundary caps API families;
+up to nine grant policies retain exact action/resource scope. A protected inline guard
+preserves data and retained assets. The boundary denies editing/deleting this authority,
+permission expansion, role passing, direct launch/invocation, job/coordinator item
+mutation and AWSDenyAll detachment.
+
+The executor has exact foundation state/lock access and S3-bound KMS use without
+state/history deletion or backend administration. Guards enforce selected account/Region,
+constrain IAM cleanup and disposable bucket administration, and deny unapproved key deletion.
+Roots add protection for coordination/artifact storage, known aliases, application backends
+and retained authorities. Other snapshot/archive keys and assets require reviewed input.
+
+Separate retirement transports reuse bootstrap storage under `foundation-retirement-plans/`.
+They do not reuse the normal uploader, which fencing quarantines. All three identities must
+be explicitly retained and cannot be bootstrap administrators or quarantined writers.
+Artifact references are not approval; lifecycle code must bind versions/digests. Existing
+resource addresses and ordinary artifact outputs are preserved.
+
+Provider/API constraints stay explicit: WAF disassociation targets the load balancer;
+EventBridge policy removal needs a regional opt-in because it lacks resource-level
+authorization. Account-control opt-ins remain separate from organization-managed controls.
+IAM cannot constrain ECS capacity or SQS/SNS policy setters to retirement-only field
+values; protected saved-plan checks and live qualification remain required. Workload
+log-bucket principal exceptions must admit the executor before approved policy removal;
+no state-stack/coordinator administrator exception is granted.
+
+AWS jobs/runtime delivery and existing deletion protections stay disabled/protected.
+No regional task-definition deregistration, ECR image purge or Backup recovery-point
+deletion is granted. Full retirement still needs durable lifecycle integration,
+application-first ordering, retained proof, separate unfencing/task-definition cleanup
+and an approved retained-asset/state-ownership handoff.
+
+**Implementation validation:** Review of PR #1039 at `4bcd6b3c` confirmed 246 passing
+native plan-only tests: 19 platform IAM, 86 release coordination, and 47 in each of the
+dev, staging and prod account roots. Policy rendering uses the real provider locally;
+AWS reads are mocked/overridden. Coverage includes trust isolation, exact scope,
+retained-key/backend protection, explicit account-control opt-in, policy/attachment budgets,
+transport isolation and root wiring. Formatting and PR whitespace checks passed.
+These results establish offline contract coverage, not effective AWS authority,
+quiescence, zero live drift or successful teardown. Live AWS qualification remains required;
+AWS jobs and runtime delivery remain disabled. See the [authority guide](../docs/foundation-retirement-authority.md).
+
 #### Focused acceptance cases
 
 | Case | Required outcome |

@@ -308,3 +308,22 @@ variable "job_fencing" {
     error_message = "Fencing requires exact same-account writers, separate retained authorities, registered capture applications and three distinct protected OIDC subjects."
   }
 }
+
+variable "foundation_retirement" {
+  description = "Optional exact protected foundation retirement Environment. Separate transport survives quarantine of normal Plan uploaders."
+  type        = object({ repository = string, environment = string })
+  default     = null
+
+  validation {
+    condition = var.foundation_retirement == null ? true : (
+      can(regex("^[^/:*?\\s]+/[^/:*?\\s]+$", var.foundation_retirement.repository)) &&
+      length(trimspace(var.foundation_retirement.environment)) > 0 &&
+      length(regexall("[*?$]", var.foundation_retirement.environment)) == 0 &&
+      !contains(concat(
+        [lower("repo:${var.github.repository}:environment:${replace(var.github.environment, ":", "%3A")}")],
+        [for role in values(merge(local.application_artifact_roles, local.foundation_artifact_roles)) : lower(role.subject)],
+      ), lower("repo:${var.foundation_retirement.repository}:environment:${replace(var.foundation_retirement.environment, ":", "%3A")}"))
+    )
+    error_message = "Retirement transport requires exact trust separate from ordinary deployment and coordinator subjects."
+  }
+}

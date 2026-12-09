@@ -42,7 +42,17 @@ locals {
       subject     = "repo:${var.foundation.repository}:environment:${replace(mode == "upload" ? var.foundation.plan_environment : var.foundation.apply_environment, ":", "%3A")}"
     }
   }
-  artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles)
+  foundation_retirement_artifact_roles = var.foundation_retirement == null ? {} : {
+    for mode in ["upload", "download"] : "foundation-retirement/${mode}" => {
+      application = null
+      mode        = mode
+      name        = "${var.name_prefix}-foundation-retirement-${mode}"
+      arn         = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${var.name_prefix}-foundation-retirement-${mode}"
+      prefix_arn  = "${local.artifact_bucket_arn}/foundation-retirement-plans/*"
+      subject     = "repo:${var.foundation_retirement.repository}:environment:${replace(var.foundation_retirement.environment, ":", "%3A")}"
+    }
+  }
+  artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles, local.foundation_retirement_artifact_roles)
   artifact_writers    = sort(concat([for mode, role in local.fencing_roles : role.arn if mode != "inspect"], local.evidence_capture_arns, local.operator_role_arns, local.job_controller_arns, local.broker_publisher_arns, [for role in values(local.job_recovery_roles) : role.arn if role.mode == "mutate"], [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
   artifact_readers    = sort(concat(local.fencing_role_arns, local.controller_role_arns, local.job_controller_arns, local.broker_publisher_arns, local.job_recovery_arns, keys(local.broker_package_readers), [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
   artifact_principals = sort(distinct(concat(local.administrators, local.artifact_writers, local.artifact_readers)))

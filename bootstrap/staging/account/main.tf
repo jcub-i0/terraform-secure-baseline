@@ -28,6 +28,15 @@ module "platform_github_iam" {
   enable_image_publisher_role_github = var.enable_image_publisher_role_github
   branches_image_publisher_github    = var.branches_image_publisher_github
 
+  foundation_retirement = var.foundation_retirement == null ? null : merge(var.foundation_retirement, {
+    protected_resource_arns = setunion(var.foundation_retirement.protected_resource_arns, toset(local.foundation_retirement_protected))
+    retained_key_arns = setunion(var.foundation_retirement.retained_key_arns, toset(compact(concat(
+      [var.tf_state_bucket_cmk_arn],
+      [for deployment in values(var.application_deployments) : deployment.backend.cmk_arn],
+      var.release_coordination == null ? [] : [module.release_coordination[0].coordination.cmk_arn, module.release_coordination[0].artifacts.cmk_arn],
+    ))))
+  })
+
   lambda_cmk_arn          = var.lambda_cmk_arn
   secrets_manager_cmk_arn = var.secrets_manager_cmk_arn
 }
@@ -78,6 +87,11 @@ module "release_coordination" {
         version_id = var.application_deployments[application].broker_lambda.artifact.version_id
       }
     }
+  }
+
+  foundation_retirement = var.foundation_retirement == null ? null : {
+    repository  = "${var.owner_github}/${var.repo_github}"
+    environment = var.foundation_retirement.github_environment
   }
 
   job_fencing                        = var.release_coordination.job_fencing

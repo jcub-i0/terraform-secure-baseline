@@ -73,3 +73,11 @@ output "application_retirement_roles" {
     } if var.application_deployments[application].retirement_environment != null
   }
 }
+
+output "foundation_retirement" {
+  description = "Optional foundation retirement executor and isolated transport. No lifecycle operation or runtime activation is authorized by these references."
+  value = var.foundation_retirement == null || !var.enable_github_oidc ? null : {
+    executor  = module.platform_github_iam[0].foundation_retirement
+    artifacts = var.release_coordination == null ? null : module.release_coordination[0].foundation_retirement_artifacts
+  }
+}

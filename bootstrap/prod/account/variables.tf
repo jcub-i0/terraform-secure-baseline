@@ -369,3 +369,41 @@ variable "release_coordination" {
     error_message = "Foundation Terraform execution roles cannot be coordination administrators."
   }
 }
+
+variable "foundation_retirement" {
+  description = "Optional approved foundation retirement scope; bootstrap adds mandatory retained-resource guards."
+  type = object({
+    github_environment      = string
+    resources               = optional(map(set(string)), {})
+    disposable_bucket_arns  = optional(set(string), [])
+    deletable_key_arns      = optional(set(string), [])
+    retained_key_arns       = optional(set(string), [])
+    secret_decrypt_key_arns = optional(set(string), [])
+    account_controls        = optional(set(string), [])
+    protected_resource_arns = optional(set(string), [])
+  })
+  default = null
+
+  validation {
+    condition = var.foundation_retirement == null ? true : (
+      var.enable_github_oidc && var.tf_state_bucket_cmk_arn != null &&
+      try(var.release_coordination.job_fencing, null) != null
+    )
+    error_message = "Foundation retirement requires GitHub OIDC, the backend key and explicit retained-authority registration."
+  }
+
+  validation {
+    condition = var.foundation_retirement == null ? true : !contains(local.foundation_other_subjects,
+    lower("repo:${coalesce(var.owner_github, "unset")}/${coalesce(var.repo_github, "unset")}:environment:${replace(var.foundation_retirement.github_environment, ":", "%3A")}"))
+    error_message = "Foundation retirement must use a separate protected subject from application deployment/retirement and operational identities."
+  }
+
+  validation {
+    condition = var.foundation_retirement == null || try(var.release_coordination.job_fencing, null) == null ? true : (
+      length(setintersection(toset(local.foundation_retirement_authorities), var.release_coordination.job_fencing.writer_role_arns)) == 0 &&
+      length(setsubtract(toset(local.foundation_retirement_authorities), var.release_coordination.job_fencing.retained_authority_role_arns)) == 0 &&
+      length(setintersection(toset(local.foundation_retirement_authorities), var.release_coordination.administrator_role_arns)) == 0
+    )
+    error_message = "The foundation executor and both retirement transports must be explicitly retained, separate from writers and bootstrap administrators."
+  }
+}
