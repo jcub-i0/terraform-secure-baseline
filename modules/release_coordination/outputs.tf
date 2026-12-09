@@ -100,3 +100,15 @@ output "job_fencing" {
     } }
   }
 }
+
+output "foundation_retirement_artifacts" {
+  description = "Optional isolated retirement plan transport; callers must bind exact versions and obtain lifecycle approval separately."
+  value = var.foundation_retirement == null ? null : {
+    bucket_name       = aws_s3_bucket.artifacts.bucket
+    bucket_arn        = aws_s3_bucket.artifacts.arn
+    cmk_arn           = aws_kms_key.artifacts.arn
+    key_prefix        = "foundation-retirement-plans/"
+    upload_role_arn   = aws_iam_role.artifact_transport["foundation-retirement/upload"].arn
+    download_role_arn = aws_iam_role.artifact_transport["foundation-retirement/download"].arn
+  }
+}
