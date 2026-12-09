@@ -24,6 +24,7 @@ import uuid
 COMMANDS = (
     "initialize-blocked", "status", "reserve", "claim-execution",
     "record-outcome", "cancel-before-execution", "resolve",
+    "begin-lifecycle", "cancel-lifecycle", "complete-lifecycle",
 )
 STATES = {"RESERVED", "EXECUTION_CLAIMED", "RECOVERY_REQUIRED", "COMPLETED"}
 ENVIRONMENT_FIELDS = {
@@ -80,12 +81,16 @@ def read_json(value):
 def operation_id(binding):
     """Plan changes collide intentionally; a plan digest is not a new operation."""
     executor = binding["executor"]
-    return digest({
+    identity = {
         "schema_version": 1, "scope": binding["scope"],
         "target_id": binding["target_id"], "kind": binding["kind"],
         "mode": binding["mode"], "repository": executor["repository"],
         "run_id": executor["run_id"], "run_attempt": executor["run_attempt"],
-    })
+    }
+    if binding["schema_version"] == 3:
+        identity["lifecycle_id"] = binding["lifecycle"]["id"]
+        identity["action"] = binding["lifecycle"]["action"]
+    return digest(identity)
 
 
 @dataclass(frozen=True)
@@ -103,6 +108,7 @@ class TrustedContext:
     binding: dict | None = None
     evidence: dict | None = None
     expected_snapshot_sha256: str | None = None
+    lifecycle_binding: dict | None = None
 
 
 class StoreRejected(Exception):
@@ -151,6 +157,16 @@ class DynamoStore:
         self.table_arn = table_arn
         self.serialize = TypeSerializer().serialize
         self.deserialize = TypeDeserializer().deserialize
+
+    def identity(self):
+        """Read the coordination table incarnation; never initialize restored history."""
+        try:
+            table = self.client.describe_table(TableName=self.table_arn)["Table"]
+            require(table["TableStatus"] == "ACTIVE", "TABLE_NOT_ACTIVE")
+            return {"table_arn": table["TableArn"], "table_id": table["TableId"],
+                    "restored": bool(table.get("RestoreSummary"))}
+        except Exception as error:
+            raise StoreReadError("TABLE_IDENTITY_UNAVAILABLE") from error
 
     def read(self, keys):
         try:
@@ -248,9 +264,11 @@ class MemoryStore:
 
 
 class Coordinator:
-    def __init__(self, store, context, publication_reader, *, clock=None, job_reader=None):
+    def __init__(self, store, context, publication_reader, *, clock=None, job_reader=None,
+                 table_identity_reader=None):
         self.store = store
         self.job_reader = job_reader
+        self.table_identity_reader = table_identity_reader or getattr(store, "identity", None)
         self.context = deepcopy(context)
         self.scope = self.context.scope
         self.publication_reader = publication_reader
@@ -320,15 +338,15 @@ class Coordinator:
             self._publication(value["publication"])
 
     def _binding(self, binding):
-        require(isinstance(binding, dict) and set(binding) - {"jobs"} == {
+        require(isinstance(binding, dict) and set(binding) - ({"jobs", "lifecycle"} if binding.get("schema_version") == 3 else {"jobs"}) == {
             "schema_version", "scope", "kind", "mode", "target_id", "backend",
             "executor", "source_revision", "approval", "artifact", "foundation",
         }, "INVALID_BINDING")
-        require(type(binding["schema_version"]) is int and binding["schema_version"] in {1, 2}
+        require(type(binding["schema_version"]) is int and binding["schema_version"] in {1, 2, 3}
                 and binding["scope"] == self.scope and binding["kind"] in {"application", "foundation"}
                 and binding["mode"] in {"apply", "destroy"} and text(binding["target_id"])
                 and is_digest(binding["source_revision"], 40), "INVALID_BINDING")
-        if binding["schema_version"] == 2:
+        if binding["schema_version"] in {2, 3}:
             from job_release import validate
             validate(binding["jobs"], self.scope)
         else:
@@ -350,7 +368,7 @@ class Coordinator:
         } and all(text(artifact[key]) for key in ("bucket", "key", "version_id"))
                 and artifact["version_id"] != "null" and is_digest(artifact["bundle_sha256"])
                 and is_digest(artifact["plan_sha256"]), "INVALID_ARTIFACT_BINDING")
-        if binding["kind"] == "application":
+        if binding["kind"] == "application" and binding["schema_version"] != 3:
             require(isinstance(binding["foundation"], dict)
                     and set(binding["foundation"]) == {"eligibility_epoch", "publication"}
                     and integer(binding["foundation"]["eligibility_epoch"], 1), "INVALID_FOUNDATION_BINDING")
@@ -359,12 +377,17 @@ class Coordinator:
             require(binding["foundation"] is None, "INVALID_FOUNDATION_BINDING")
 
     def _environment(self, record):
-        require(set(record) == ENVIRONMENT_FIELDS and record["pk"] == "ENVIRONMENT"
-                and type(record["schema_version"]) is int and record["schema_version"] == 1
+        require(set(record) == ENVIRONMENT_FIELDS | ({"active_lifecycle_id"} if record.get("schema_version") == 2 else set())
+                and record["pk"] == "ENVIRONMENT"
+                and type(record["schema_version"]) is int and record["schema_version"] in {1, 2}
                 and record["scope"] == self.scope and integer(record["revision"])
                 and integer(record["eligibility_epoch"]) and text(record["updated_at"])
                 and (record["active_operation_id"] is None or is_digest(record["active_operation_id"])),
                 "INVALID_ENVIRONMENT_RECORD")
+        if record["schema_version"] == 2:
+            owner = record["active_lifecycle_id"]
+            require(owner is None or (is_digest(owner) and record["eligibility"] == "BLOCKED"),
+                    "INVALID_LIFECYCLE_OWNERSHIP")
         require(record["eligibility"] in {"BLOCKED", "ELIGIBLE"}, "INVALID_ENVIRONMENT_RECORD")
         if record["eligibility"] == "ELIGIBLE":
             require(record["eligibility_epoch"] > 0, "INVALID_ENVIRONMENT_RECORD")
@@ -373,6 +396,8 @@ class Coordinator:
             require(record["publication"] is None, "INVALID_ENVIRONMENT_RECORD")
 
     def _operation(self, record, identifier):
+        # Lifecycle operations use their own validator and cannot be mutated by legacy paths.
+        require(record.get("schema_version") == 1, "LIFECYCLE_OPERATION_REQUIRES_LIFECYCLE_CONTEXT")
         require(set(record) == OPERATION_FIELDS and type(record["schema_version"]) is int
                 and record["schema_version"] == 1 and record["operation_id"] == identifier
                 and record["pk"] == f"OPERATION#{identifier}", "INVALID_OPERATION_RECORD")
@@ -448,6 +473,12 @@ class Coordinator:
         return result
 
     def execute(self, command, *, binding=None, evidence=None, execution_claim_id=None, identifier=None):
+        if (command in {"begin-lifecycle", "cancel-lifecycle", "complete-lifecycle"}
+                or self.context.lifecycle_binding is not None
+                or (isinstance(binding, dict) and binding.get("schema_version") == 3)):
+            from lifecycle_records import LifecycleCoordinator
+            return LifecycleCoordinator(self).execute(command, binding=binding, evidence=evidence,
+                                                      execution_claim_id=execution_claim_id, identifier=identifier)
         try:
             require(command in COMMANDS, "UNKNOWN_COMMAND")
             if command not in self.context.permitted_commands:
@@ -467,6 +498,11 @@ class Coordinator:
                 self._evidence(evidence)
             environment, operation = self._snapshot(identifier)
             result = lambda status, reason: self._result(command, status, reason, identifier, operation, environment)
+            if environment is not None and environment.get("active_lifecycle_id") is not None:
+                if command == "status":
+                    from lifecycle_records import LifecycleCoordinator
+                    return LifecycleCoordinator(self).execute(command, identifier=identifier)
+                return result("REJECTED", "LIFECYCLE_OWNS_ENVIRONMENT")
             if command == "status":
                 observed = result("OBSERVED", "UNINITIALIZED" if environment is None else "SNAPSHOT")
                 if environment is not None:
@@ -650,9 +686,11 @@ def main(argv=None):
         trusted = fixture["trusted"]
         context = TrustedContext(trusted["scope"], trusted["parameter_name"],
                                  frozenset(trusted["permitted_commands"]), trusted.get("binding"),
-                                 trusted.get("evidence"))
+                                 trusted.get("evidence"), trusted.get("expected_snapshot_sha256"),
+                                 trusted.get("lifecycle_binding"))
         store = MemoryStore(fixture.get("records", []))
-        coordinator = Coordinator(store, context, lambda _: fixture["publication"])
+        coordinator = Coordinator(store, context, lambda _: fixture["publication"],
+                                  table_identity_reader=lambda: fixture["table_identity"])
         result = coordinator.execute(args.command, **fixture.get("request", {}))
         if args.records_output:
             with args.records_output.open("x") as output:
