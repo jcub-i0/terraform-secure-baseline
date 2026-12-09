@@ -2776,6 +2776,59 @@ These results establish offline contract coverage, not effective AWS authority,
 quiescence, zero live drift or successful teardown. Live AWS qualification remains required;
 AWS jobs and runtime delivery remain disabled. See the [authority guide](../docs/foundation-retirement-authority.md).
 
+#### Lifecycle coordination — durable operation records
+
+**Implemented and reviewed offline (2026-12-09):** The owner implemented the
+approved three-record lifecycle controller. Local review confirmed the production
+files match the validated reference and all 387 release/controller tests pass.
+PR/CI review remains pending; this is not deployment or live qualification evidence.
+Foundation retirement authority is merged through PR #1039.
+
+`ENVIRONMENT` gains an active lifecycle pointer through explicit schema upgrade.
+`LIFECYCLE#<id>` freezes scope, physical table identity, protected configuration,
+application inventory, backends, authorities and retained evidence location.
+`OPERATION#<id>` binds each preparation Apply or Destroy to one approved saved plan
+and fresh execution claim. Existing operation history remains readable. Changed
+records and live job conditions share a conditional transaction; ordinary release
+and operator recovery paths cannot release lifecycle ownership.
+
+`begin-lifecycle` acquires an idle environment without granting execution.
+Successful steps release only their child operation. Foundation eligibility remains
+blocked throughout preparation, application-first Destroy and closeout. Every
+frozen application needs an accepted retirement receipt before foundation Destroy.
+`cancel-lifecycle` is allowed only before any execution claim; `complete-lifecycle`
+requires all retirement receipts and approved closeout evidence. Both retain blocked
+eligibility, fences and history.
+
+Protected recovery distinguishes verified completion from a retry requirement.
+A fresh dispatch/new approved plan can continue a partially completed teardown by
+linking the exact reconciled predecessor and its retained pre-teardown proof.
+It need not reread an application ledger already deleted by that teardown. Missing
+history, an unreviewed missing ledger or generic recovered state does not authorize
+continuation or foundation retirement. Never-installed applications require explicit
+absence approval and an accepted no-op Destroy receipt. Lost claim acknowledgements
+never grant execution through lookup or replay.
+
+The new helper creates no AWS clients and executes no Terraform. `TrustedContext`
+remains a protected integration boundary: the future adapter must authenticate
+approvals, immutable objects/digests, effective quiescence, accepted results and
+retained-asset/state handoffs before supplying decisions. An IAM fence installation
+receipt alone is insufficient. Ordinary operator packets reject lifecycle ownership
+until that adapter exists. Approval-policy choices remain unchanged.
+
+**Implementation validation:** 387 release/controller Python tests pass: 351 existing
+plus 36 lifecycle regressions, including conditional transaction construction with
+SDK stubs. Local validation used Python 3.12.7, boto3 1.35.49 and botocore
+1.35.99; this workspace could not install the repository's pinned 1.43.118 SDKs,
+so validation with the CI dependency set remains outstanding. These tests establish
+offline transition behavior, ordering, replay and recovery contracts. Python/YAML parsing,
+Terraform formatting and whitespace checks pass. These results do not prove effective
+IAM, AWS quiescence, retained-object availability, successful teardown or zero live drift. No Terraform resources,
+permissions or AWS workflow activation change in this checkpoint. Protected workflow
+integration, cleanup/ownership handoffs and focused AWS qualification remain within
+the existing M2 scope. AWS jobs and runtime delivery remain disabled. See the
+[lifecycle record contract](../docs/lifecycle-operation-records.md).
+
 #### Focused acceptance cases
 
 | Case | Required outcome |
