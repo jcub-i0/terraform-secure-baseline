@@ -240,7 +240,7 @@ fixtures only. It does not acquire AWS credentials, run Terraform, or enable job
 delivery. The injectable DynamoDB/SSM adapters are available for later protected
 workflow integration.
 
-The controller retains two record types in the bootstrap-owned coordination table:
+Ordinary releases use two record types in the bootstrap-owned coordination table:
 
 - `ENVIRONMENT`: account/Region/environment/table scope, revision, foundation
   eligibility and epoch, approved publication identity, and the active operation ID.
@@ -285,7 +285,7 @@ committed, already-recorded, or observed results. A zero exit code from
 `record-outcome` means the outcome was recorded; inspect its state because it can
 be `RECOVERY_REQUIRED`.
 
-DynamoDB reads use a transactional snapshot and writes condition both records on
+DynamoDB reads use a transactional snapshot and writes condition the changed records on
 their prior contents. Configure the injected client with `dynamodb_client_config()`:
 SDK retries are disabled, and each submission gets a fresh transaction token.
 Timeouts, lost acknowledgements and retried success responses confer no execution
@@ -311,6 +311,7 @@ Run the offline regression suite with Python 3.12 in a virtual environment:
 python -m pip install -r scripts/deployment/requirements-coordinator.txt
 PYTHONDONTWRITEBYTECODE=1 python -m unittest \
   scripts/tests/test-release-coordinator.py \
+  scripts/tests/test-lifecycle-operation-records.py \
   scripts/tests/test-release-manifest.py \
   scripts/tests/test-application-release-plan.py \
   scripts/tests/test-application-release-apply.py \
@@ -320,6 +321,25 @@ PYTHONDONTWRITEBYTECODE=1 python -m unittest \
 Tests use atomic in-memory fixtures and SDK stubs with dummy credentials. They
 exercise ownership, replay, cancellation, recovery and uncertain outcomes; effective
 IAM, cross-service behavior and workflow fencing still require live qualification.
+
+## Lifecycle Retirement Records
+
+[`lifecycle_records.py`](lifecycle_records.py) adds a `LIFECYCLE#<id>` record so
+retirement holds the environment across preparation, application Destroy,
+foundation Destroy and protected closeout. Ordinary deployments remain blocked
+between steps. Foundation teardown requires accepted retirement results for every
+registered application; preparation Apply never restores deployment eligibility.
+
+A partially completed teardown requires protected reconciliation and a fresh
+approved dispatch linked to the original operation. Retained evidence supports
+continuation after an application ledger has been deleted. Missing resources alone
+do not prove retirement. Cancellation and completion keep eligibility blocked and
+do not remove fences or delete retained assets.
+
+These transitions are offline-only pending protected workflow integration and AWS
+qualification. The ordinary operator adapter rejects lifecycle recovery packets.
+See [the lifecycle record contract](../../docs/lifecycle-operation-records.md) for
+commands, evidence requirements and ownership boundaries.
 
 ## Protected Target and Saved-Plan Manifest Contract
 
