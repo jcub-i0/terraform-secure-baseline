@@ -101,6 +101,11 @@ def table_identity(selected, dynamodb, *, first_use=False):
 
 def snapshot(selected, store, identifier=None):
     controller = rc.Coordinator(store, context(selected, {"status"}), lambda _: None)
+    environment, _ = controller._snapshot(None)
+    # This live workflow has no lifecycle evidence verifier yet. Never let a
+    # legacy cancellation/recovery packet release a lifecycle-owned operation.
+    rm.require(environment is None or environment.get("active_lifecycle_id") is None,
+               "LIFECYCLE_REQUIRES_PROTECTED_ADAPTER")
     # When status has no explicit ID, observe the active owner in one fresh
     # transaction. The initial lookup only selects that second read's key.
     if identifier is None:
