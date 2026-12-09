@@ -2724,10 +2724,11 @@ removes their attachments; the retirement executor cannot perform that unfencing
 
 #### Lifecycle coordination — foundation retirement authority
 
-**Owner-approved contract; offline reference prepared (2026-12-09).** Application
-retirement authority is merged through PR #1037. Foundation production changes are
-provided separately for owner implementation; tests and documentation are assistant-owned.
-This is the remaining IAM segment of the existing lifecycle checkpoint.
+**Implemented and reviewed offline (2026-12-09):** [PR #1039](https://github.com/jcub-i0/terraform-secure-baseline/pull/1039)
+implements the owner-approved foundation retirement authority contract. Application
+retirement authority is merged through PR #1037. This completes the foundation IAM
+segment of the existing lifecycle checkpoint; coordinated lifecycle execution and
+live AWS qualification remain outstanding.
 
 Account bootstrap optionally creates one foundation retirement executor with exact
 repository/Environment trust, separate from ordinary deployment, application retirement
@@ -2765,13 +2766,15 @@ deletion is granted. Full retirement still needs durable lifecycle integration,
 application-first ordering, retained proof, separate unfencing/task-definition cleanup
 and an approved retained-asset/state-ownership handoff.
 
-**Reference validation:** 246 native plan-only tests across platform IAM,
-release coordination and all three account roots. Policy rendering uses the real provider
-locally; AWS reads are mocked/overridden. Coverage includes trust isolation, exact scope,
+**Implementation validation:** Review of PR #1039 at `4bcd6b3c` confirmed 246 passing
+native plan-only tests: 19 platform IAM, 86 release coordination, and 47 in each of the
+dev, staging and prod account roots. Policy rendering uses the real provider locally;
+AWS reads are mocked/overridden. Coverage includes trust isolation, exact scope,
 retained-key/backend protection, explicit account-control opt-in, policy/attachment budgets,
-transport isolation and root wiring. Formatting and patch whitespace checks pass. These
-results qualify the combined reference pending owner implementation, not effective AWS
-authority or successful teardown. See the [authority guide](../docs/foundation-retirement-authority.md).
+transport isolation and root wiring. Formatting and PR whitespace checks passed.
+These results establish offline contract coverage, not effective AWS authority,
+quiescence, zero live drift or successful teardown. Live AWS qualification remains required;
+AWS jobs and runtime delivery remain disabled. See the [authority guide](../docs/foundation-retirement-authority.md).
 
 #### Focused acceptance cases
 
