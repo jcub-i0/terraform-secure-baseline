@@ -2722,6 +2722,57 @@ remain in force; this segment grants no assertion of effective AWS quiescence.
 Quarantined runtime roles also cannot be deleted until a separate protected cleanup
 removes their attachments; the retirement executor cannot perform that unfencing.
 
+#### Lifecycle coordination — foundation retirement authority
+
+**Owner-approved contract; offline reference prepared (2026-12-09).** Application
+retirement authority is merged through PR #1037. Foundation production changes are
+provided separately for owner implementation; tests and documentation are assistant-owned.
+This is the remaining IAM segment of the existing lifecycle checkpoint.
+
+Account bootstrap optionally creates one foundation retirement executor with exact
+repository/Environment trust, separate from ordinary deployment, application retirement
+and operational subjects. It has no AdministratorAccess attachment. Fixed capability
+groups grant reviewed resource operations; caller-defined IAM actions/policy JSON and
+wildcard grant resources are rejected. A compact managed boundary caps API families;
+up to nine grant policies retain exact action/resource scope. A protected inline guard
+preserves data and retained assets. The boundary denies editing/deleting this authority,
+permission expansion, role passing, direct launch/invocation, job/coordinator item
+mutation and AWSDenyAll detachment.
+
+The executor has exact foundation state/lock access and S3-bound KMS use without
+state/history deletion or backend administration. Guards enforce selected account/Region,
+constrain IAM cleanup and disposable bucket administration, and deny unapproved key deletion.
+Roots add protection for coordination/artifact storage, known aliases, application backends
+and retained authorities. Other snapshot/archive keys and assets require reviewed input.
+
+Separate retirement transports reuse bootstrap storage under `foundation-retirement-plans/`.
+They do not reuse the normal uploader, which fencing quarantines. All three identities must
+be explicitly retained and cannot be bootstrap administrators or quarantined writers.
+Artifact references are not approval; lifecycle code must bind versions/digests. Existing
+resource addresses and ordinary artifact outputs are preserved.
+
+Provider/API constraints stay explicit: WAF disassociation targets the load balancer;
+EventBridge policy removal needs a regional opt-in because it lacks resource-level
+authorization. Account-control opt-ins remain separate from organization-managed controls.
+IAM cannot constrain ECS capacity or SQS/SNS policy setters to retirement-only field
+values; protected saved-plan checks and live qualification remain required. Workload
+log-bucket principal exceptions must admit the executor before approved policy removal;
+no state-stack/coordinator administrator exception is granted.
+
+AWS jobs/runtime delivery and existing deletion protections stay disabled/protected.
+No regional task-definition deregistration, ECR image purge or Backup recovery-point
+deletion is granted. Full retirement still needs durable lifecycle integration,
+application-first ordering, retained proof, separate unfencing/task-definition cleanup
+and an approved retained-asset/state-ownership handoff.
+
+**Reference validation:** 246 native plan-only tests across platform IAM,
+release coordination and all three account roots. Policy rendering uses the real provider
+locally; AWS reads are mocked/overridden. Coverage includes trust isolation, exact scope,
+retained-key/backend protection, explicit account-control opt-in, policy/attachment budgets,
+transport isolation and root wiring. Formatting and patch whitespace checks pass. These
+results qualify the combined reference pending owner implementation, not effective AWS
+authority or successful teardown. See the [authority guide](../docs/foundation-retirement-authority.md).
+
 #### Focused acceptance cases
 
 | Case | Required outcome |
