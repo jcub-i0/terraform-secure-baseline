@@ -40,6 +40,7 @@ module "application_github_iam" {
   environment                        = var.environment
   oidc_provider_arn                  = try(module.platform_github_iam[0].oidc_provider_arn, null)
   github                             = each.value.github
+  retirement_environment             = each.value.retirement_environment
   backend                            = each.value.backend
   broker_infrastructure              = each.value.broker_infrastructure
   evidence_capture                   = try(module.release_coordination[0].job_fencing.capture[each.key], null)
@@ -70,7 +71,7 @@ module "release_coordination" {
     for application, github in var.release_coordination.broker_artifact_publishers : application => {
       github = github
       deployment_role_arns = toset([
-        for mode in ["plan", "apply"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${local.name_prefix}-${application}-${mode}"
+        for mode in concat(["plan", "apply"], try(var.application_deployments[application].retirement_environment, null) == null ? [] : ["retire"]) : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${local.name_prefix}-${application}-${mode}"
       ])
       approved_package = try(var.application_deployments[application].broker_lambda, null) == null ? null : {
         key        = trimprefix(var.application_deployments[application].broker_lambda.artifact.object_arn, "arn:${data.aws_partition.current.partition}:s3:::${coalesce(var.release_coordination.artifact_bucket_name, "${local.name_prefix}-${data.aws_caller_identity.current.account_id}-release-plans")}/")
