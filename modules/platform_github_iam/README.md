@@ -12,6 +12,7 @@ It creates:
 - `GitHub-Plan` Role (planning plus required backend state/lock access)
 - Optional `GitHub-Apply` Role (includes AWS-managed `AdministratorAccess`)
 - Optional `GitHub-Image-Publisher` role (ECR publication/query permissions)
+- Optional foundation retirement executor with explicit scope and a bootstrap-owned boundary
 - Associated IAM policies and attachments
 
 GitHub OIDC supplies temporary AWS role credentials instead of a stored long-lived AWS access key. That authentication choice does not make the role permissions narrow or eliminate credential exposure risks within a job.
@@ -57,7 +58,7 @@ module "platform_github_iam" {
 }
 ```
 
-Keep the CI/CD identities in a separate account root, as this repository does. That removes them from the normal workload resource graph; it does not add `prevent_destroy`, an IAM permissions boundary, or a guarantee against an explicit account-root destroy. Review ownership of any existing GitHub OIDC provider before attempting a fresh creation.
+Keep the CI/CD identities in a separate account root, as this repository does. That removes them from the normal workload resource graph; it does not add `prevent_destroy` or a guarantee against an explicit account-root destroy. The optional retirement executor has its own boundary; existing Plan/Apply permissions remain unchanged. Review ownership of any existing GitHub OIDC provider before attempting a fresh creation.
 
 ---
 
@@ -89,6 +90,7 @@ All eight required inputs have type `string` and no default. See [variables.tf](
 | `branches_apply_github` | `list(string)` | `["main"]` | Used only when `environment_apply_github` is null. |
 | `environment_apply_github` | `string` | `null` | When non-null, uses the environment subject instead of all branch subjects. |
 | `enable_image_publisher_role_github` | `bool` | `false` | Creates publisher role/policy/attachment independently of Apply enablement. |
+| `foundation_retirement` | `object` | `null` | Optional protected retirement trust, capabilities and retained-resource scope; see the [configuration guide](../../docs/foundation-retirement-authority.md). |
 | `branches_image_publisher_github` | `list(string)` | `["main"]` | Requires a non-empty list with non-blank entries; uses exact branch-subject comparison. Does not check whether a branch exists. |
 
 A null CMK input omits that custom statement; it does not prove the principal has no other KMS access. In particular, the Apply role's managed administrative policy is broader. Input descriptions that refer to legacy Plan branches/PRs must not be mistaken for implemented trust controls.
@@ -102,6 +104,7 @@ A null CMK input omits that custom statement; it does not prove the principal ha
 | `plan_role_github_arn` | Plan role ARN; always present for an instantiated module. |
 | `apply_role_github_arn` | Apply role ARN when enabled; null otherwise. |
 | `image_publisher_role_github_arn` | Publisher role ARN when enabled; null otherwise. |
+| `foundation_retirement` | Optional executor/boundary, Environment and exact state/lock references. |
 
 The [account roots](../../bootstrap/dev/account/README.md) wrap these outputs with `try(..., null)` when the whole module is omitted. The administrative roots expose only Plan and Apply. See [outputs.tf](outputs.tf).
 
@@ -225,3 +228,11 @@ jobs:
 ```
 
 Do not require `AWS_PROFILE` in the GitHub OIDC job. Local examples using named profiles and CI jobs receiving temporary environment credentials have different credential setup. Review the actual [Terraform Apply workflow](../../.github/workflows/terraform-apply.yml) before changing deployment behavior.
+
+## Foundation retirement
+
+`foundation_retirement` creates a separate executor for an exact protected Environment.
+Explicit capabilities grant registered resource operations; its boundary and protected
+guard preserve state/history, retained assets and quarantine. It receives no administrative
+policy or coordinator/job-record mutation authority. Creating the role does not authorize
+Destroy or enable a workflow. See the [scope and lifecycle requirements](../../docs/foundation-retirement-authority.md).
