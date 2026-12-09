@@ -1,7 +1,7 @@
 # Application GitHub IAM Module
 
 This module creates separate GitHub OIDC Plan and Apply roles for one
-application/environment. Account-bootstrap owns these identities and their
+application/environment, with an optional retirement executor. Account-bootstrap owns these identities and their
 permission boundaries; they are separate from the application workload state.
 The module reuses the account's existing GitHub OIDC provider.
 
@@ -324,3 +324,20 @@ the broker execution role's account-owned ceiling. Launcher, task and Scheduler
 ceilings gain no capture access, and application deployment roles gain no evidence
 publication authority. Match the destination exported by account bootstrap with the
 application's broker configuration; `null` preserves existing ceilings.
+
+## Optional retirement executor
+
+Set `retirement_environment` to a distinct protected GitHub Environment to create
+`<name_prefix>-retire`; the default `null` creates no additional identity. The
+executor uses the same exact Apply grants and account-owned permissions boundary.
+An additional role policy denies detaching AWS `AWSDenyAll`, so retirement execution
+cannot remove a writer quarantine. Existing Plan/Apply addresses and grants remain
+unchanged. No new managed boundary policy is created.
+
+Register its `retirement_role_arn` in the application's state backend and, when
+fencing is configured, in the retained-authority inventory. Account roots enforce
+separate trust from their other registered execution and operational environments.
+This identity does not establish drain, approve a saved plan, disable table deletion
+protection or provide a complete retirement workflow. Coordinated execution and
+safe fence removal require their protected lifecycle procedures; AWS delivery
+remains disabled pending qualification.
