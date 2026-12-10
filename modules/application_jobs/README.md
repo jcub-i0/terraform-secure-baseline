@@ -95,3 +95,8 @@ the broker and exposes it in the `broker` and standalone `evidence_capture` outp
 application and its key must match this account and Region. Supply the same values
 when preparing the protected broker package; the saved-plan check rejects a different
 destination. This input does not enable delivery.
+
+`retirement_mode` defaults to false. Protected retirement preparation may set it to true
+to permit subsequent deletion of the application-owned job ledger; encryption and PITR remain
+configured. This does not change admission records or enable runtime delivery.
+Use it through the [coordinated lifecycle workflow](../../.github/lifecycle/README.md).
