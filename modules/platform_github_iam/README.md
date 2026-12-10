@@ -236,3 +236,11 @@ Explicit capabilities grant registered resource operations; its boundary and pro
 guard preserve state/history, retained assets and quarantine. It receives no administrative
 policy or coordinator/job-record mutation authority. Creating the role does not authorize
 Destroy or enable a workflow. See the [scope and lifecycle requirements](../../docs/foundation-retirement-authority.md).
+
+### Optional retirement planning
+
+`foundation_retirement.plan_environment` adds a separate exact OIDC subject and
+bounded read/lock role, exported as `foundation_retirement_plan`. It can refresh
+the registered retirement scope and lock the exact backend; it cannot write state
+or execute teardown. Retain it separately from fenced ordinary Plan/Apply roles.
+See the [protected lifecycle workflow](../../.github/lifecycle/README.md).

@@ -49,10 +49,10 @@ locals {
       name        = "${var.name_prefix}-foundation-retirement-${mode}"
       arn         = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${var.name_prefix}-foundation-retirement-${mode}"
       prefix_arn  = "${local.artifact_bucket_arn}/foundation-retirement-plans/*"
-      subject     = "repo:${var.foundation_retirement.repository}:environment:${replace(var.foundation_retirement.environment, ":", "%3A")}"
+      subject     = "repo:${var.foundation_retirement.repository}:environment:${replace(mode == "upload" ? coalesce(var.foundation_retirement.plan_environment, var.foundation_retirement.environment) : var.foundation_retirement.environment, ":", "%3A")}"
     }
   }
-  artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles, local.foundation_retirement_artifact_roles)
+  artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles, local.foundation_retirement_artifact_roles, local.application_retirement_artifact_roles)
   artifact_writers    = sort(concat([for mode, role in local.fencing_roles : role.arn if mode != "inspect"], local.evidence_capture_arns, local.operator_role_arns, local.job_controller_arns, local.broker_publisher_arns, [for role in values(local.job_recovery_roles) : role.arn if role.mode == "mutate"], [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
   artifact_readers    = sort(concat(local.fencing_role_arns, local.controller_role_arns, local.job_controller_arns, local.broker_publisher_arns, local.job_recovery_arns, keys(local.broker_package_readers), [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
   artifact_principals = sort(distinct(concat(local.administrators, local.artifact_writers, local.artifact_readers)))
@@ -161,4 +161,21 @@ locals {
     Environment = var.environment
     Terraform   = "true"
   }
+  application_retirement_artifact_roles = merge({}, [for application, policy in var.application_retirement : {
+    for mode in ["upload", "download"] : "application-retirement/${application}/${mode}" => {
+      application = application
+      mode        = mode
+      name        = "${var.name_prefix}-${application}-retirement-${mode}"
+      arn         = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${var.name_prefix}-${application}-retirement-${mode}"
+      prefix_arn  = "${local.artifact_bucket_arn}/application-retirement-plans/${application}/*"
+      subject     = "repo:${try(var.applications[application].repository, "invalid")}:environment:${replace(mode == "upload" ? policy.plan_environment : policy.execution_environment, ":", "%3A")}"
+    }
+  }]...)
+  retirement_transport_subjects = [for role in values(local.application_retirement_artifact_roles) : lower(role.subject)]
+  nonretirement_subjects = concat(
+    [lower("repo:${var.github.repository}:environment:${replace(var.github.environment, ":", "%3A")}")],
+    [for role in values(merge(local.application_artifact_roles, local.foundation_artifact_roles)) : lower(role.subject)],
+  )
+  lifecycle_workflow_enabled = try(var.foundation_retirement.plan_environment, null) != null || length(var.application_retirement) > 0
+
 }

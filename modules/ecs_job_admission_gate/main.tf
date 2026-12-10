@@ -17,7 +17,7 @@ resource "aws_dynamodb_table" "admission_gate" {
     kms_key_arn = var.admission_gate_cmk_arn
   }
 
-  deletion_protection_enabled = true
+  deletion_protection_enabled = !var.retirement_mode
 
   # No TTL or Terraform-managed items: the protected controller owns gate state.
   tags = {

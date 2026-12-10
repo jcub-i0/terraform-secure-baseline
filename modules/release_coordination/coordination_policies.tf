@@ -156,7 +156,12 @@ data "aws_iam_policy_document" "coordinator_permissions" {
     actions = ["s3:GetObjectVersion"]
     resources = concat(
       ["${local.artifact_bucket_arn}/plans/*"],
-      var.foundation == null ? [] : ["${local.artifact_bucket_arn}/foundation-plans/*"]
+      var.foundation == null ? [] : ["${local.artifact_bucket_arn}/foundation-plans/*"],
+      local.lifecycle_workflow_enabled ? concat(
+        ["${local.artifact_bucket_arn}/${local.operator_evidence_prefix}*", local.fencing_prefix],
+        var.foundation_retirement == null ? [] : ["${local.artifact_bucket_arn}/foundation-retirement-plans/*"],
+        [for application in keys(var.application_retirement) : "${local.artifact_bucket_arn}/application-retirement-plans/${application}/*"],
+      ) : []
     )
   }
 

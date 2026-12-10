@@ -36,3 +36,8 @@ output "foundation_retirement" {
     lock_object_arn          = local.retirement_lock_arn
   }
 }
+
+output "foundation_retirement_plan" {
+  description = "Optional foundation retirement planner with exact backend locking and no teardown permission."
+  value       = try(aws_iam_role.foundation_retirement_plan[0].arn, null)
+}

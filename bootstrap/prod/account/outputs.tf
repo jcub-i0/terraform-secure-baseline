@@ -69,6 +69,7 @@ output "application_retirement_roles" {
   value = {
     for application, deployment in module.application_github_iam : application => {
       role_arn                 = deployment.retirement_role_arn
+      plan_role_arn            = deployment.retirement_plan_role_arn
       permissions_boundary_arn = deployment.retirement_permissions_boundary_arn
     } if var.application_deployments[application].retirement_environment != null
   }
@@ -77,7 +78,27 @@ output "application_retirement_roles" {
 output "foundation_retirement" {
   description = "Optional foundation retirement executor and isolated transport. No lifecycle operation or runtime activation is authorized by these references."
   value = var.foundation_retirement == null || !var.enable_github_oidc ? null : {
-    executor  = module.platform_github_iam[0].foundation_retirement
-    artifacts = var.release_coordination == null ? null : module.release_coordination[0].foundation_retirement_artifacts
+    executor         = module.platform_github_iam[0].foundation_retirement
+    planner_role_arn = module.platform_github_iam[0].foundation_retirement_plan
+    artifacts        = var.release_coordination == null ? null : module.release_coordination[0].foundation_retirement_artifacts
+  }
+}
+
+output "application_retirement_artifacts" {
+  description = "Optional protected application retirement transport references."
+  value       = try(module.release_coordination[0].application_retirement_artifacts, {})
+
+  precondition {
+    condition     = length(distinct(local.lifecycle_plan_subjects)) == length(local.lifecycle_plan_subjects) && length(setintersection(toset(local.lifecycle_plan_subjects), toset(local.lifecycle_other_subjects))) == 0
+    error_message = "Retirement planners require distinct protected subjects, separate from deployment and operational authorities."
+  }
+
+  precondition {
+    condition = length(local.lifecycle_application_authorities) == 0 ? true : (try(var.release_coordination.job_fencing, null) == null ? false : (
+      length(setsubtract(toset(local.lifecycle_application_authorities), var.release_coordination.job_fencing.retained_authority_role_arns)) == 0 &&
+      length(setintersection(toset(local.lifecycle_application_authorities), setunion(var.release_coordination.job_fencing.writer_role_arns, var.release_coordination.administrator_role_arns))) == 0
+    ))
+
+    error_message = "Application retirement planners and transports must be retained outside fenced writers and bootstrap administrators."
   }
 }

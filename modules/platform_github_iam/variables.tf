@@ -102,6 +102,7 @@ variable "foundation_retirement" {
   description = "Optional bootstrap-approved foundation retirement scope. Empty capabilities grant no teardown access. This does not authorize a lifecycle operation."
   type = object({
     github_environment      = string
+    plan_environment        = optional(string)
     resources               = optional(map(set(string)), {})
     disposable_bucket_arns  = optional(set(string), [])
     deletable_key_arns      = optional(set(string), [])
@@ -111,6 +112,15 @@ variable "foundation_retirement" {
     protected_resource_arns = optional(set(string), [])
   })
   default = null
+
+  validation {
+    condition = try(var.foundation_retirement.plan_environment, null) == null ? true : (
+      length(trimspace(var.foundation_retirement.plan_environment)) > 0 &&
+      length(regexall("[*?$]", var.foundation_retirement.plan_environment)) == 0 &&
+      !contains([for value in compact(["${var.environment}-plan", var.environment_apply_github, var.foundation_retirement.github_environment]) : lower(replace(value, ":", "%3A"))], lower(replace(var.foundation_retirement.plan_environment, ":", "%3A")))
+    )
+    error_message = "Retirement planning requires an exact Environment separate from ordinary and retirement execution."
+  }
 
   validation {
     condition = var.foundation_retirement == null ? true : (

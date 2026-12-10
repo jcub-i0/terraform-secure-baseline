@@ -43,3 +43,12 @@ run "reject_alias_instead_of_key" {
   }
   expect_failures = [var.admission_gate_cmk_arn]
 }
+
+run "protected_retirement_prepares_gate_deletion" {
+  command = plan
+  variables { retirement_mode = true }
+  assert {
+    condition     = !aws_dynamodb_table.admission_gate.deletion_protection_enabled && one(aws_dynamodb_table.admission_gate.point_in_time_recovery).enabled
+    error_message = "Retirement preparation must preserve recoverability while permitting the later approved deletion."
+  }
+}

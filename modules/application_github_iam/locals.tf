@@ -15,6 +15,14 @@ locals {
     var.ecs_task_infrastructure == null ? {} : { ecs_task = aws_iam_policy.ecs_task_infrastructure["apply"].arn },
   )
 
+  retirement_plan_policy_arns = var.retirement_plan_environment == null ? {} : merge(
+    { deployment = aws_iam_policy.deployment["plan"].arn },
+    local.runtime_enabled ? { runtime_iam = aws_iam_policy.runtime_iam["plan"].arn } : {},
+    var.broker_lambda == null ? {} : { broker_lambda = aws_iam_policy.broker_lambda["plan"].arn },
+    var.broker_completion_delivery == null ? {} : { completion = aws_iam_policy.broker_completion_delivery["plan"].arn },
+    var.scheduler_infrastructure == null ? {} : { scheduler = aws_iam_policy.scheduler_infrastructure["plan"].arn },
+    var.ecs_task_infrastructure == null ? {} : { ecs_task = aws_iam_policy.ecs_task_infrastructure["plan"].arn },
+  )
   tags = {
     Name        = var.name_prefix
     Environment = var.environment

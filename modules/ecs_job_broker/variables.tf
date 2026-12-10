@@ -314,3 +314,10 @@ variable "evidence_capture" {
     error_message = "Evidence capture requires a concrete bucket, KMS key ARN and application-specific captures prefix."
   }
 }
+
+variable "retirement_mode" {
+  description = "Protected retirement preparation: allow later ledger deletion; does not enable delivery or remove accounting records."
+  type        = bool
+  default     = false
+  nullable    = false
+}

@@ -108,3 +108,19 @@ run "reject_blank_retirement_identity" {
   }
   expect_failures = [var.access]
 }
+
+run "retirement_planner_never_becomes_state_writer" {
+  command = plan
+  variables {
+    access = {
+      plan_role_arn            = "arn:aws:iam::123456789012:role/application/demo-plan"
+      apply_role_arn           = "arn:aws:iam::123456789012:role/application/demo-apply"
+      retirement_plan_role_arn = "arn:aws:iam::123456789012:role/application/demo-retire-plan"
+      administrator_role_arns  = ["arn:aws:iam::123456789012:role/bootstrap-admin"]
+    }
+  }
+  assert {
+    condition     = contains(local.backend_roles, var.access.retirement_plan_role_arn) && !contains(local.state_writer_roles, var.access.retirement_plan_role_arn) && !contains(one([for s in jsondecode(aws_s3_bucket_policy.state.policy).Statement : s if s.Sid == "DenyStateWritesExceptApplyAndAdministrators"]).Condition.ArnNotEqualsIfExists["aws:PrincipalArn"], var.access.retirement_plan_role_arn)
+    error_message = "Retirement planning must receive backend reads/locking without a state-write exemption."
+  }
+}

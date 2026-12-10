@@ -1055,3 +1055,10 @@ variable "job_scheduler_dlq_schedule_keys" {
   default     = {}
   nullable    = false
 }
+
+variable "job_retirement_mode" {
+  description = "Protected lifecycle preparation only; permits subsequent admission-gate deletion while leaving admission records unchanged."
+  type        = bool
+  default     = false
+  nullable    = false
+}

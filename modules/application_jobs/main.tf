@@ -101,6 +101,7 @@ module "ecs_job_broker" {
 
   broker_permissions_boundary_arn   = lookup(var.runtime_permissions_boundary_arns, "${local.name_prefix}-job-broker-execution", null)
   broker_request_queue_cmk_arn      = module.application_foundation_contract.job_infrastructure.keys.request_queue_cmk_arn
+  retirement_mode                   = var.retirement_mode
   execution_ledger_cmk_arn          = module.application_foundation_contract.job_infrastructure.keys.execution_ledger_cmk_arn
   broker_log_cmk_arn                = module.application_foundation_contract.job_infrastructure.keys.logs_cmk_arn
   cloudwatch_retention_days         = module.application_foundation_contract.foundation.logging.cloudwatch_retention_days

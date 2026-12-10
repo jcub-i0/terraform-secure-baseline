@@ -341,3 +341,11 @@ This identity does not establish drain, approve a saved plan, disable table dele
 protection or provide a complete retirement workflow. Coordinated execution and
 safe fence removal require their protected lifecycle procedures; AWS delivery
 remains disabled pending qualification.
+
+### Optional retirement planner
+
+`retirement_plan_environment` adds a separate retirement Plan identity when
+`retirement_environment` is configured. It reuses the existing Plan grants and
+boundary, with backend locking but no state-write or teardown grant. Register
+`retirement_plan_role_arn` with the application state backend and retained fencing
+authorities. See the [protected lifecycle workflow](../../.github/lifecycle/README.md).

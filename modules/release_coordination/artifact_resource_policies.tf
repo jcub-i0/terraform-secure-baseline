@@ -201,7 +201,7 @@ data "aws_iam_policy_document" "artifact_bucket" {
   statement {
     sid       = "ProtectOperatorEvidence"
     effect    = "Deny"
-    actions   = ["s3:PutObject", "s3:GetObjectVersion"]
+    actions   = ["s3:PutObject"]
     resources = ["${local.artifact_bucket_arn}/${local.operator_evidence_prefix}*"]
 
     principals {
@@ -213,6 +213,24 @@ data "aws_iam_policy_document" "artifact_bucket" {
       test     = "ArnNotEqualsIfExists"
       variable = "aws:PrincipalArn"
       values   = concat(local.administrators, local.operator_role_arns)
+    }
+  }
+
+  statement {
+    sid       = "ProtectOperatorEvidenceReads"
+    effect    = "Deny"
+    actions   = ["s3:GetObjectVersion"]
+    resources = ["${local.artifact_bucket_arn}/${local.operator_evidence_prefix}*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "ArnNotEqualsIfExists"
+      variable = "aws:PrincipalArn"
+      values   = concat(local.administrators, local.operator_role_arns, local.lifecycle_workflow_enabled ? [local.coordinator_role_arn] : [])
     }
   }
 

@@ -25,3 +25,8 @@ output "retirement_permissions_boundary_arn" {
   description = "Existing account-owned Apply ceiling reused by the retirement executor."
   value       = try(aws_iam_role.retirement[0].permissions_boundary, null)
 }
+
+output "retirement_plan_role_arn" {
+  description = "Optional retirement planner; read access plus exact backend locking, with no execution authority."
+  value       = try(aws_iam_role.retirement_plan[0].arn, null)
+}

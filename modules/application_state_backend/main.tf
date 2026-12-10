@@ -10,7 +10,7 @@ locals {
   lock_object_arn  = "${local.state_object_arn}.tflock"
 
   state_writer_roles = sort(compact([var.access.apply_role_arn, var.access.retirement_role_arn]))
-  backend_roles      = sort(concat([var.access.plan_role_arn], local.state_writer_roles))
+  backend_roles      = sort(concat(compact([var.access.plan_role_arn, var.access.retirement_plan_role_arn]), local.state_writer_roles))
   admin_roles        = sort(tolist(var.access.administrator_role_arns))
   all_roles          = sort(tolist(setunion(toset(local.backend_roles), var.access.administrator_role_arns)))
 

@@ -112,3 +112,26 @@ output "foundation_retirement_artifacts" {
     download_role_arn = aws_iam_role.artifact_transport["foundation-retirement/download"].arn
   }
 }
+
+output "application_retirement_artifacts" {
+  description = "Isolated per-application retirement transports; exact plan versions still require lifecycle approval."
+  value = { for application in keys(var.application_retirement) : application => {
+    bucket_name       = aws_s3_bucket.artifacts.bucket
+    cmk_arn           = aws_kms_key.artifacts.arn
+    key_prefix        = "application-retirement-plans/${application}/"
+    upload_role_arn   = aws_iam_role.artifact_transport["application-retirement/${application}/upload"].arn
+    download_role_arn = aws_iam_role.artifact_transport["application-retirement/${application}/download"].arn
+  } }
+
+  precondition {
+    condition = (
+      length(distinct(local.retirement_transport_subjects)) == length(local.retirement_transport_subjects) &&
+      length(setintersection(toset(local.retirement_transport_subjects), toset(concat(
+        local.nonretirement_subjects,
+        [for role in values(local.foundation_retirement_artifact_roles) : lower(role.subject)],
+      )))) == 0
+    )
+    error_message = "Application retirement subjects must be separate from other application and foundation authorities."
+  }
+
+}

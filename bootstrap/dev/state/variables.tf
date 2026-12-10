@@ -30,10 +30,11 @@ variable "application_state_backends" {
   type = map(object({
     bucket_name = string
     access = object({
-      plan_role_arn           = string
-      apply_role_arn          = string
-      administrator_role_arns = set(string)
-      retirement_role_arn     = optional(string)
+      plan_role_arn            = string
+      apply_role_arn           = string
+      administrator_role_arns  = set(string)
+      retirement_role_arn      = optional(string)
+      retirement_plan_role_arn = optional(string)
     })
   }))
   default  = {}

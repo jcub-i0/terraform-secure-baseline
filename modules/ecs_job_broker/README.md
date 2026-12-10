@@ -660,3 +660,8 @@ outcome; returned dispatch results flag the failure for recovery attention. Thes
 sensitive captures are not emitted to application logs. They are inputs to the
 [protected evidence publisher](../../.github/job-fencing/README.md), not authority
 to release a slot. Capture remains opt-in and does not enable runtime delivery.
+
+`retirement_mode` defaults to false. Protected retirement preparation may set it to true
+to permit subsequent deletion of the ledger; encryption and PITR remain
+configured. This does not change admission records or enable runtime delivery.
+Use it through the [coordinated lifecycle workflow](../../.github/lifecycle/README.md).

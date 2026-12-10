@@ -187,7 +187,7 @@ variable "broker_artifacts" {
         for mode in ["plan", "apply"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${var.name_prefix}-${application}-${mode}"
       ]), artifact.deployment_role_arns)) == 0 &&
       length(setsubtract(artifact.deployment_role_arns, toset([
-        for mode in ["plan", "apply", "retire"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${var.name_prefix}-${application}-${mode}"
+        for mode in ["plan", "apply", "retire", "retire-plan"] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${var.name_prefix}-${application}-${mode}"
       ]))) == 0 &&
       (artifact.approved_package == null ? true : (
         startswith(artifact.approved_package.key, "broker-artifacts/${application}/") &&
@@ -311,8 +311,16 @@ variable "job_fencing" {
 
 variable "foundation_retirement" {
   description = "Optional exact protected foundation retirement Environment. Separate transport survives quarantine of normal Plan uploaders."
-  type        = object({ repository = string, environment = string })
+  type        = object({ repository = string, environment = string, plan_environment = optional(string) })
   default     = null
+
+  validation {
+    condition = try(var.foundation_retirement.plan_environment, null) == null ? true : (
+      length(trimspace(var.foundation_retirement.plan_environment)) > 0 && length(regexall("[*?$]", var.foundation_retirement.plan_environment)) == 0 &&
+      !contains(concat(local.nonretirement_subjects, [lower("repo:${var.foundation_retirement.repository}:environment:${replace(var.foundation_retirement.environment, ":", "%3A")}")]), lower("repo:${var.foundation_retirement.repository}:environment:${replace(var.foundation_retirement.plan_environment, ":", "%3A")}"))
+    )
+    error_message = "Foundation retirement Plan transport must use a separate exact protected subject."
+  }
 
   validation {
     condition = var.foundation_retirement == null ? true : (
@@ -325,5 +333,21 @@ variable "foundation_retirement" {
       ), lower("repo:${var.foundation_retirement.repository}:environment:${replace(var.foundation_retirement.environment, ":", "%3A")}"))
     )
     error_message = "Retirement transport requires exact trust separate from ordinary deployment and coordinator subjects."
+  }
+}
+
+variable "application_retirement" {
+  description = "Optional application retirement Plan/execution transport trust; reuses registered repositories and isolated prefixes."
+  type        = map(object({ plan_environment = string, execution_environment = string }))
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = alltrue([for application, policy in var.application_retirement :
+      contains(keys(var.applications), application) &&
+      alltrue([for environment in values(policy) : length(trimspace(environment)) > 0 && length(regexall("[*?$]", environment)) == 0]) &&
+      lower(replace(policy.plan_environment, ":", "%3A")) != lower(replace(policy.execution_environment, ":", "%3A"))
+    ])
+    error_message = "Retirement transports require a registered application and distinct exact Plan/execution Environments."
   }
 }
