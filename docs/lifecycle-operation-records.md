@@ -91,3 +91,9 @@ Synthetic tests and SDK stubs establish transition behavior, replay protection,
 ordering and transaction construction. They do not establish effective IAM,
 cross-service fencing, S3 retention, successful teardown or zero live drift.
 Protected workflow integration and live AWS qualification remain required.
+
+The protected [lifecycle workflow adapter](../.github/lifecycle/README.md) connects
+these transitions to registration, exact evidence versions, human review and saved
+plans. Its reference implementation remains disabled pending owner implementation
+review and live AWS qualification. The controller itself remains independent of
+GitHub, S3 transport and Terraform execution.
