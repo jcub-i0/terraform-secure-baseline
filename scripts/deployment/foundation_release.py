@@ -159,7 +159,7 @@ def prepare(selected, execution, checkout):
     inputs = rm.json_bytes(plan.regular_bytes(root / INPUT_SOURCE))
     rm.require(isinstance(inputs, dict), "INVALID_FOUNDATION_INPUTS")
     protected = {"cloud_name": target["cloud_name"], "environment": target["environment"],
-                 "primary_region": target["region"], "production_retirement_mode": False}
+                 "primary_region": target["region"], "production_retirement_mode": False, "job_retirement_mode": False}
     rm.require(not set(protected) & set(inputs), "PROTECTED_INPUT_OVERRIDE")
     publication = inputs.get("foundation_application_contract")
     rm.require(isinstance(publication, dict) and "foundation_revision" not in publication, "PUBLICATION_INPUT_REQUIRED")
