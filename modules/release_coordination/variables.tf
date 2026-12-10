@@ -341,7 +341,7 @@ variable "application_retirement" {
   type        = map(object({ plan_environment = string, execution_environment = string }))
   default     = {}
   nullable    = false
-  
+
   validation {
     condition = alltrue([for application, policy in var.application_retirement :
       contains(keys(var.applications), application) &&
