@@ -255,3 +255,17 @@ variable "retirement_environment" {
     error_message = "Retirement requires an exact protected Environment separate from Plan and Apply."
   }
 }
+
+variable "retirement_plan_environment" {
+  description = "Optional separate protected retirement Plan Environment; requires the retirement executor."
+  type        = string
+  default     = null
+  validation {
+    condition = var.retirement_plan_environment == null ? true : (
+      var.retirement_environment != null && length(trimspace(var.retirement_plan_environment)) > 0 &&
+      length(regexall("[*?$]", var.retirement_plan_environment)) == 0 &&
+      !contains([for value in compact([var.github.plan_environment, var.github.apply_environment, var.retirement_environment]) : lower(replace(value, ":", "%3A"))], lower(replace(var.retirement_plan_environment, ":", "%3A")))
+    )
+    error_message = "Retirement planning requires a separate exact Environment and a configured executor."
+  }
+}
