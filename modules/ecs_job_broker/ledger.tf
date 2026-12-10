@@ -22,7 +22,7 @@ resource "aws_dynamodb_table" "execution_ledger" {
   }
 
   # Protect the ledger from accidental table deletion
-  deletion_protection_enabled = true
+  deletion_protection_enabled = !var.retirement_mode
 
   # No TTL: expiration must never release an unresolved job slot
   tags = {

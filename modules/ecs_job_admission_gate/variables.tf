@@ -20,3 +20,10 @@ variable "admission_gate_cmk_arn" {
     error_message = "The admission gate requires an exact customer-managed KMS key ARN."
   }
 }
+
+variable "retirement_mode" {
+  description = "Protected retirement preparation: allow later gate deletion; does not open admission or alter gate records."
+  type        = bool
+  default     = false
+  nullable    = false
+}

@@ -201,3 +201,10 @@ variable "evidence_capture" {
     error_message = "Evidence capture requires a concrete bucket, KMS key ARN and application-specific captures prefix."
   }
 }
+
+variable "retirement_mode" {
+  description = "Protected lifecycle preparation only; defaults preserve job table deletion protection."
+  type        = bool
+  default     = false
+  nullable    = false
+}
