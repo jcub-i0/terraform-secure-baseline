@@ -528,3 +528,12 @@ run "reject_blank_explicit_broker_boundary" {
   }
   expect_failures = [var.permissions_boundary_arn]
 }
+
+run "protected_retirement_prepares_ledger_deletion" {
+  command = plan
+  variables { retirement_mode = true }
+  assert {
+    condition     = !aws_dynamodb_table.execution_ledger[0].deletion_protection_enabled && one(aws_dynamodb_table.execution_ledger[0].point_in_time_recovery).enabled && length(aws_lambda_function.broker) == 0
+    error_message = "Retirement must preserve recoverability and disabled runtime while allowing later ledger deletion."
+  }
+}
