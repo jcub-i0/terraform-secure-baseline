@@ -2781,8 +2781,8 @@ AWS jobs and runtime delivery remain disabled. See the [authority guide](../docs
 **Implemented and reviewed offline (2026-12-09):** The owner implemented the
 approved three-record lifecycle controller. Local review confirmed the production
 files match the validated reference and all 387 release/controller tests pass.
-PR/CI review remains pending; this is not deployment or live qualification evidence.
-Foundation retirement authority is merged through PR #1039.
+The owner subsequently merged PR #1040; this is not deployment or live qualification
+evidence. Foundation retirement authority is merged through PR #1039.
 
 `ENVIRONMENT` gains an active lifecycle pointer through explicit schema upgrade.
 `LIFECYCLE#<id>` freezes scope, physical table identity, protected configuration,
@@ -2828,6 +2828,48 @@ permissions or AWS workflow activation change in this checkpoint. Protected work
 integration, cleanup/ownership handoffs and focused AWS qualification remain within
 the existing M2 scope. AWS jobs and runtime delivery remain disabled. See the
 [lifecycle record contract](../docs/lifecycle-operation-records.md).
+
+#### Lifecycle coordination — protected workflow reference
+
+**Owner-approved reference prepared (2026-12-09):** The workflow integration is
+prepared for manual owner implementation. Tests, documentation and offline CI are
+provided alongside the full production reference. No AWS job or delivery path is
+enabled. The three-record controller remains the transition authority.
+
+The reference introduces optional, separate retirement Plan identities for foundation
+and applications. Planners have scope-specific reads and exact backend locking;
+executors retain state writes and teardown. Application retirement artifacts receive
+isolated prefixes and Plan/execution transports; the existing foundation retirement
+uploader may use its own planning Environment without moving resource addresses.
+The coordinator receives version-read access to the registered retirement plans and
+retained operator/fencing evidence, with no operator-evidence write grant. Bootstrap
+owns all these identities and retained storage. Ordinary Plan/Apply writers stay fenced.
+
+One protected execution repository hosts the initial workflow; source repositories
+may differ. Registrations, IAM subjects and actual job identity must agree. Dispatch
+accepts only registered selectors, never authority/backend overrides. Jobs isolate
+inspection, planning, configurable human review, admission, saved-plan execution and
+recording. Exact object versions/digests, physical table identity, frozen inventory,
+fresh dispatch identity and reviewed snapshots bind the handoffs. Unknown results
+hold ownership for protected recovery, with no automatic retry or unlock.
+
+Preparation uses explicit false-by-default retirement inputs to relax only job-table
+deletion protection, plus the existing production foundation retirement settings.
+Preparation cannot create, replace or destroy resources. Encryption/PITR persist;
+admission records and disabled runtime delivery remain unchanged. Accepted application
+retirement receipts precede foundation Destroy; continuation after partial teardown
+uses a fresh plan and exact reconciled predecessor. Closeout requires the retained
+assets/state handoff and does not remove fences or purge retained storage/history.
+
+**Reference validation:** 413 release/controller Python tests pass (387 existing plus
+26 workflow/runner regressions), using Python 3.12.7, boto3 1.35.49 and botocore
+1.35.99. The pinned CI SDK validation remains outstanding. Native tests render IAM
+locally and use mocked/overridden AWS reads for wiring; formatting, YAML/Python
+parsing and whitespace checks accompany the package. These tests do not establish
+effective IAM/KMS, Environment enforcement, service quiescence, successful live
+teardown, retained-object availability or zero drift. Owner implementation review,
+CI and focused AWS qualification are still required. See the
+[workflow/evidence/handoff guide](../.github/lifecycle/README.md).
 
 #### Focused acceptance cases
 
