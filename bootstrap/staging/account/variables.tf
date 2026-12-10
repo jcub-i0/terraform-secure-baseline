@@ -120,6 +120,7 @@ variable "application_deployments" {
       cmk_arn          = string
     })
     retirement_environment             = optional(string)
+    retirement_plan_environment        = optional(string)
     foundation_contract_parameter_name = optional(string)
     runtime_roles = optional(map(object({
       boundary_policy_json = string
@@ -374,6 +375,7 @@ variable "foundation_retirement" {
   description = "Optional approved foundation retirement scope; bootstrap adds mandatory retained-resource guards."
   type = object({
     github_environment      = string
+    plan_environment        = optional(string)
     resources               = optional(map(set(string)), {})
     disposable_bucket_arns  = optional(set(string), [])
     deletable_key_arns      = optional(set(string), [])
@@ -400,9 +402,9 @@ variable "foundation_retirement" {
 
   validation {
     condition = var.foundation_retirement == null || try(var.release_coordination.job_fencing, null) == null ? true : (
-      length(setintersection(toset(local.foundation_retirement_authorities), var.release_coordination.job_fencing.writer_role_arns)) == 0 &&
-      length(setsubtract(toset(local.foundation_retirement_authorities), var.release_coordination.job_fencing.retained_authority_role_arns)) == 0 &&
-      length(setintersection(toset(local.foundation_retirement_authorities), var.release_coordination.administrator_role_arns)) == 0
+      length(setintersection(toset(concat(local.foundation_retirement_authorities, try(var.foundation_retirement.plan_environment, null) == null ? [] : [local.foundation_retirement_plan_arn])), var.release_coordination.job_fencing.writer_role_arns)) == 0 &&
+      length(setsubtract(toset(concat(local.foundation_retirement_authorities, try(var.foundation_retirement.plan_environment, null) == null ? [] : [local.foundation_retirement_plan_arn])), var.release_coordination.job_fencing.retained_authority_role_arns)) == 0 &&
+      length(setintersection(toset(concat(local.foundation_retirement_authorities, try(var.foundation_retirement.plan_environment, null) == null ? [] : [local.foundation_retirement_plan_arn])), var.release_coordination.administrator_role_arns)) == 0
     )
     error_message = "The foundation executor and both retirement transports must be explicitly retained, separate from writers and bootstrap administrators."
   }

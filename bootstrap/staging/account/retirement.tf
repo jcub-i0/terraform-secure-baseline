@@ -1,12 +1,13 @@
 locals {
   # Derive bootstrap identity/resource scope before workload resources exist.
   # These are protection patterns, not grants to everything sharing a prefix.
+  foundation_retirement_plan_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/foundation-retirement/${local.name_prefix}-foundation-retire-plan"
   foundation_retirement_authorities = [
     "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/foundation-retirement/${local.name_prefix}-foundation-retire",
     "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${local.name_prefix}-foundation-retirement-upload",
     "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${local.name_prefix}-foundation-retirement-download",
   ]
-  foundation_other_subjects = [for github in concat(
+  retirement_existing_subjects = [for github in concat(
     flatten([for app in values(var.application_deployments) : [
       for environment in compact([app.github.plan_environment, app.github.apply_environment, app.retirement_environment]) :
       { repository = app.github.repository, environment = environment }
@@ -26,6 +27,8 @@ locals {
       ],
     ),
   ) : lower("repo:${github.repository}:environment:${replace(github.environment, ":", "%3A")}")]
+
+  foundation_other_subjects = concat(local.retirement_existing_subjects, [for app in values(var.application_deployments) : lower("repo:${app.github.repository}:environment:${replace(app.retirement_plan_environment, ":", "%3A")}") if app.retirement_plan_environment != null])
 
   foundation_retirement_protected = concat(
     [for alias in ["state-cmk", "release-coordination", "release-artifacts"] :
@@ -55,4 +58,19 @@ locals {
       ],
     ),
   )
+  lifecycle_plan_subjects = concat(
+    [for app in values(var.application_deployments) : lower("repo:${app.github.repository}:environment:${replace(app.retirement_plan_environment, ":", "%3A")}") if app.retirement_plan_environment != null],
+    try(var.foundation_retirement.plan_environment, null) == null ? [] : [lower("repo:${var.owner_github}/${var.repo_github}:environment:${replace(var.foundation_retirement.plan_environment, ":", "%3A")}")],
+  )
+  lifecycle_other_subjects = concat(
+    local.retirement_existing_subjects,
+    [for environment in compact(["${var.environment}-plan", var.environment_apply_github, try(var.foundation_retirement.github_environment, null)]) : lower("repo:${coalesce(var.owner_github, "unset")}/${coalesce(var.repo_github, "unset")}:environment:${replace(environment, ":", "%3A")}")],
+    flatten([for app in values(var.application_deployments) : [for environment in compact([app.github.plan_environment, app.github.apply_environment, app.retirement_environment]) : lower("repo:${app.github.repository}:environment:${replace(environment, ":", "%3A")}")]]),
+    var.release_coordination == null ? [] : [lower("repo:${var.release_coordination.github.repository}:environment:${replace(var.release_coordination.github.environment, ":", "%3A")}")],
+  )
+  lifecycle_application_authorities = flatten([for application, app in var.application_deployments : [
+    "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${local.name_prefix}-${application}-retire-plan",
+    "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${local.name_prefix}-${application}-retirement-upload",
+    "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/release-artifacts/${local.name_prefix}-${application}-retirement-download",
+  ] if app.retirement_plan_environment != null])
 }
