@@ -110,3 +110,17 @@ separate upload/download roles under `foundation-retirement-plans/` in the exist
 ordinary uploaders are fenced, but cannot deploy, administer storage or mutate coordination
 records. Approved versions and lifecycle decisions remain separate. See the
 [retirement authority guide](../../docs/foundation-retirement-authority.md).
+
+## Lifecycle workflow transport
+
+`application_retirement` optionally registers separate Plan/execution Environments
+for each application; `application_retirement_artifacts` exports isolated
+`application-retirement-plans/<application>/` upload/download references. Set
+`foundation_retirement.plan_environment` to separate the existing foundation
+retirement uploader from its execution Environment. Existing transport addresses
+and defaults are preserved.
+
+With lifecycle planning configured, the coordinator can verify exact retirement
+plan, operator-decision and environment fencing-evidence versions. It cannot write
+operator evidence. Storage remains bootstrap-owned through workload teardown.
+The [lifecycle workflow](../../.github/lifecycle/README.md) is shipped disabled.
