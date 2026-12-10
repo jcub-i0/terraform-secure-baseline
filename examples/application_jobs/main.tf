@@ -1,5 +1,6 @@
 module "application_jobs" {
-  source = "../../modules/application_jobs"
+  source          = "../../modules/application_jobs"
+  retirement_mode = var.retirement_mode
 
   cloud_name     = var.cloud_name
   environment    = var.environment

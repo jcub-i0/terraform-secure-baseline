@@ -144,3 +144,10 @@ variable "evidence_capture" {
   type        = object({ bucket = string, kms_key_id = string, prefix = string })
   default     = null
 }
+
+variable "retirement_mode" {
+  description = "Protected lifecycle preparation only; defaults preserve job table deletion protection."
+  type        = bool
+  default     = false
+  nullable    = false
+}

@@ -90,3 +90,7 @@ and disabled runtime. The composition suite owns the existing rejection tests.
 These checks do not contact S3 or qualify real provider credentials, backend
 policies, or deployed AWS behavior. Do not add this root to a live Apply workflow
 until the protected deployment controls and deployment authorization are in place.
+
+`retirement_mode` is reserved for protected lifecycle preparation and defaults to
+false. It prepares the application ledger for a later coordinated Destroy while
+keeping delivery disabled; ordinary release inputs cannot select this mode.
