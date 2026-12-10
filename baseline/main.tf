@@ -231,8 +231,9 @@ module "security" {
 }
 
 module "job_admission_gate" {
-  source   = "../modules/ecs_job_admission_gate"
-  for_each = var.job_admission_applications
+  source          = "../modules/ecs_job_admission_gate"
+  retirement_mode = var.job_retirement_mode
+  for_each        = var.job_admission_applications
 
   name_prefix            = "${local.name_prefix}-${each.key}"
   environment            = var.environment

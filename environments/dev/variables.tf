@@ -529,3 +529,10 @@ variable "job_scheduler_dlq_schedule_keys" {
   default     = {}
   nullable    = false
 }
+
+variable "job_retirement_mode" {
+  description = "Protected lifecycle preparation; defaults keep gate deletion protection enabled."
+  type        = bool
+  default     = false
+  nullable    = false
+}
