@@ -409,3 +409,18 @@ variable "foundation_retirement" {
     error_message = "The foundation executor and both retirement transports must be explicitly retained, separate from writers and bootstrap administrators."
   }
 }
+
+variable "bootstrap_administrator_trusted_user_arns" {
+  description = "Exact same-account IAM users allowed to assume the optional bootstrap administrator with MFA. Empty creates no role."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for arn in var.bootstrap_administrator_trusted_user_arns :
+      can(regex("^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:user/[^*?]+$", arn))
+    ])
+    error_message = "Bootstrap administrator trust requires exact IAM user ARNs in this account; root, role, session and wildcard principals are not allowed."
+  }
+}
