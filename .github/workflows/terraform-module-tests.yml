@@ -62,6 +62,7 @@ jobs:
             modules/application_jobs \
             modules/release_coordination \
             examples/application_jobs \
+            bootstrap/control_plane/identity_center \
             bootstrap/dev/account \
             bootstrap/staging/account \
             bootstrap/prod/account \

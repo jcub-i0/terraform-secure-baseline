@@ -11,6 +11,14 @@ locals {
 }
 
 # Baseline-managed Identity Center groups
+resource "aws_identitystore_group" "account_administrators" {
+  count = var.enable_account_admin ? 1 : 0
+
+  identity_store_id = local.identity_store_id
+  display_name      = var.account_admin_group_name
+  description       = "Account administrators for ${var.environment}"
+}
+
 resource "aws_identitystore_group" "secops_operators" {
   count = var.enable_secops_operator ? 1 : 0
 
@@ -28,6 +36,15 @@ resource "aws_identitystore_group" "secops_administrators" {
 }
 
 # Permission sets
+resource "aws_ssoadmin_permission_set" "account_administrator" {
+  count = var.enable_account_admin ? 1 : 0
+
+  name             = "AccountAdministrator-${var.environment}"
+  description      = "Account-wide administration for ${var.environment}"
+  instance_arn     = local.instance_arn
+  session_duration = "PT1H"
+}
+
 resource "aws_ssoadmin_permission_set" "secops_operator" {
   count = var.enable_secops_operator ? 1 : 0
 
@@ -46,13 +63,31 @@ resource "aws_ssoadmin_permission_set" "secops_administrator" {
   session_duration = "PT2H"
 }
 
-# Administrator policy attachment
+# Administrator policy attachments
+resource "aws_ssoadmin_managed_policy_attachment" "account_administrator_access" {
+  count = var.enable_account_admin ? 1 : 0
+
+  instance_arn       = local.instance_arn
+  permission_set_arn = aws_ssoadmin_permission_set.account_administrator[0].arn
+  managed_policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AdministratorAccess"
+
+  # Detach and reprovision before deleting the account assignment.
+  depends_on = [
+    aws_ssoadmin_account_assignment.account_administrators
+  ]
+}
+
 resource "aws_ssoadmin_managed_policy_attachment" "secops_administrator_access" {
   count = var.enable_secops_administrator ? 1 : 0
 
   instance_arn       = local.instance_arn
   permission_set_arn = aws_ssoadmin_permission_set.secops_administrator[0].arn
   managed_policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AdministratorAccess"
+
+  # Detach and reprovision before deleting the account assignment.
+  depends_on = [
+    aws_ssoadmin_account_assignment.administrators
+  ]
 }
 
 # Operator inline event-publishing policy
@@ -87,6 +122,19 @@ resource "aws_ssoadmin_permission_set_inline_policy" "secops_operator_inline" {
 }
 
 # Account assignments
+resource "aws_ssoadmin_account_assignment" "account_administrators" {
+  count = var.enable_account_admin ? 1 : 0
+
+  instance_arn       = local.instance_arn
+  permission_set_arn = aws_ssoadmin_permission_set.account_administrator[0].arn
+
+  principal_id   = aws_identitystore_group.account_administrators[0].group_id
+  principal_type = "GROUP"
+
+  target_id   = var.account_id
+  target_type = "AWS_ACCOUNT"
+}
+
 resource "aws_ssoadmin_account_assignment" "operators" {
   count = var.enable_secops_operator ? 1 : 0
 
@@ -115,8 +163,4 @@ resource "aws_ssoadmin_account_assignment" "administrators" {
 
   target_id   = var.account_id
   target_type = "AWS_ACCOUNT"
-
-  depends_on = [
-    aws_ssoadmin_managed_policy_attachment.secops_administrator_access
-  ]
 }
