@@ -75,6 +75,7 @@ jobs:
       RESTORE_TESTING_ENABLED: ${{ vars.RESTORE_TESTING_ENABLED }}
       TF_VAR_identity_center_workloads: ${{ vars.IDENTITY_CENTER_WORKLOADS }}
       TF_VAR_identity_center_secops: ${{ vars.IDENTITY_CENTER_SECOPS }}
+      TF_VAR_enable_account_admin: ${{ vars.ENABLE_ACCOUNT_ADMIN || 'false' }}
       TF_VAR_abuseipdb_api_key: ${{ secrets.ABUSEIPDB_API_KEY }}
       TF_VAR_bucket_admin_principals: ${{ vars.BUCKET_ADMIN_PRINCIPALS }}
       TF_VAR_tf_state_bucket_arn: ${{ vars.TF_STATE_BUCKET_ARN }}
