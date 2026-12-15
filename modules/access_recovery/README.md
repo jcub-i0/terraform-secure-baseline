@@ -9,6 +9,14 @@ Instantiate this module from an account-bootstrap root so the role remains
 outside foundation and application retirement. The calling root controls
 optional creation.
 
+The [dev](../../bootstrap/dev/account/README.md#access-recovery),
+[staging](../../bootstrap/staging/account/README.md#access-recovery), and
+[prod](../../bootstrap/prod/account/README.md#access-recovery) account roots use
+`enable_access_recovery`, defaulting to `false`, and publish
+`access_recovery_role_arn`. They pass the configured trust patterns through the
+same `access_recovery_trusted_role_arn_patterns` input used by this module.
+The role can be enabled independently of GitHub OIDC.
+
 The role has a one-hour maximum session duration and a `prevent_destroy`
 guard. That guard protects against Terraform destruction while the resource
 configuration remains present; it does not prevent manual IAM deletion or
@@ -17,7 +25,8 @@ protect a resource whose configuration has been removed.
 ## Trust
 
 Trust is restricted to explicitly configured, same-account Identity Center
-permission-set role patterns. Only the generated suffix may be wildcarded.
+permission-set role patterns. These are the roles allowed to assume the recovery
+role, not ARNs of recovery roles. Only the generated suffix may be wildcarded.
 
 The module supports the regionless Identity Center role path used by
 us-east-1 and the regional path used by other Identity Center home regions.
@@ -44,7 +53,11 @@ access.
 |---|---|
 | `name_prefix` | Prefix for the role name |
 | `environment` | Environment tag |
-| `access_recovery_trusted_role_arn_patterns` | Approved same-account Identity Center role patterns |
+| `access_recovery_trusted_role_arn_patterns` | Required non-empty `set(string)` of approved same-account Identity Center role patterns; no module default |
+
+The input was previously named `trusted_identity_center_role_arn_patterns`. Update
+direct module callers to `access_recovery_trusted_role_arn_patterns`; the old input
+is not an alias. This rename does not change the role name or resource address.
 
 ## Outputs
 
