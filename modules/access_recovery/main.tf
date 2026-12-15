@@ -20,7 +20,7 @@ resource "aws_iam_role" "recovery" {
 
       Condition = {
         ArnLike = {
-          "aws:PrincipalArn" = sort(tolist(var.trusted_identity_center_role_arn_patterns))
+          "aws:PrincipalArn" = sort(tolist(var.access_recovery_trusted_role_arn_patterns))
         }
       }
     }]

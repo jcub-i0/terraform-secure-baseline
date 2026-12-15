@@ -44,7 +44,7 @@ access.
 |---|---|
 | `name_prefix` | Prefix for the role name |
 | `environment` | Environment tag |
-| `trusted_identity_center_role_arn_patterns` | Approved same-account Identity Center role patterns |
+| `access_recovery_trusted_role_arn_patterns` | Approved same-account Identity Center role patterns |
 
 ## Outputs
 
