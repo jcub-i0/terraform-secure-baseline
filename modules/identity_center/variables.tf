@@ -23,6 +23,27 @@ variable "secops_event_bus_arn" {
   }
 }
 
+variable "enable_account_admin" {
+  description = "Determines whether AccountAdministrator resources are deployed"
+  type        = bool
+  default     = false
+}
+
+variable "account_admin_group_name" {
+  description = "Name of the AccountAdministrator Identity Center group"
+  type        = string
+  default     = null
+
+  validation {
+    condition = (
+      !var.enable_account_admin ||
+      try(trimspace(var.account_admin_group_name), "") != ""
+    )
+
+    error_message = "account_admin_group_name must be set when enable_account_admin is true."
+  }
+}
+
 variable "enable_secops_operator" {
   description = "Determines whether SecOps-Operator resources are deployed"
   type        = bool
