@@ -54,6 +54,7 @@ jobs:
             modules/ecs_job_broker \
             modules/ecs_workload_iam \
             modules/iam \
+            modules/access_recovery \
             modules/application_state_backend \
             modules/application_github_iam \
             modules/platform_github_iam \
