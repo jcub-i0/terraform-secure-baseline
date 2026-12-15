@@ -1,5 +1,7 @@
 cloud_name = "tf-secure-baseline"
 
+enable_account_admin = false
+
 identity_center_workloads = {
   "dev" = {
     account_id     = "333333333333"
