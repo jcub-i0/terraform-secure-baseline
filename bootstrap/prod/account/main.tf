@@ -118,3 +118,13 @@ module "release_coordination" {
     for application, deployment in var.application_deployments : application => deployment.github
   }
 }
+
+module "access_recovery" {
+  source = "../../../modules/access_recovery"
+  count  = var.enable_access_recovery ? 1 : 0
+
+  name_prefix = local.name_prefix
+  environment = var.environment
+
+  access_recovery_trusted_role_arn_patterns = var.access_recovery_trusted_role_arn_patterns
+}
