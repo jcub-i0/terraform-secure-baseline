@@ -119,6 +119,7 @@ module "release_coordination" {
   }
 }
 
+# Retained human recovery identity, independent of GitHub OIDC
 module "access_recovery" {
   source = "../../../modules/access_recovery"
   count  = var.enable_access_recovery ? 1 : 0
