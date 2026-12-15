@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `account` substack at `bootstrap/staging/account` provisions the **GitHub OIDC execution plane** for the `staging` AWS account.
+The `account` substack at `bootstrap/staging/account` provisions retained account-level IAM resources for the `staging` AWS account.
 
 This is an account-specific reference, not a workload deployment root.
 

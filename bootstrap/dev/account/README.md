@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `account` substack at `bootstrap/dev/account` provisions the **GitHub OIDC execution plane** for the `dev` AWS account.
+The `account` substack at `bootstrap/dev/account` provisions retained account-level IAM resources for the `dev` AWS account.
 
 This is an account-specific reference, not a workload deployment root.
 
