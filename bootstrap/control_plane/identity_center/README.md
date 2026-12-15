@@ -4,12 +4,12 @@
 
 Manages centralized workforce access across the AWS organization through IAM Identity Center.
 
-This stack creates and assigns environment-specific SecOps groups and permission sets for:
+This stack creates and assigns environment-specific operational and optional account-administration groups and permission sets for:
 
 - workload accounts: `dev`, `staging`, and `prod`;
 - the centralized `security-operations` account.
 
-The stack uses the reusable `modules/identity_center` module with two access models: one repeated workload model and one dedicated security-operations model.
+The stack uses the reusable `modules/identity_center` module with one repeated workload configuration and one dedicated security-operations configuration. AccountAdministrator grants account-wide administration; its definition in the bootstrap stack does not limit it to bootstrap work.
 
 See [main.tf](main.tf), [variables.tf](variables.tf), and the [module reference](../../../modules/identity_center/README.md). Resource presence and assigned permission sets are not evidence that a person can perform the intended workflow.
 
@@ -20,6 +20,7 @@ See [main.tf](main.tf), [variables.tf](variables.tf), and the [module reference]
 ### This stack does
 
 - Create the workload `SecOps-Operator-Dev`, `SecOps-Operator-Staging`, and `SecOps-Operator-Prod` groups and their permission sets.
+- When `enable_account_admin = true`, create `Dev-Administrators`, `Staging-Administrators`, and `Prod-Administrators` for the configured workload entries, with separate `AccountAdministrator-<environment>` permission sets and `AdministratorAccess`.
 - Create the `SecOps-Administrator` group and its `SecOps-Administrator-secops` permission set with `AdministratorAccess`.
 - Assign those baseline-managed permission sets to the configured AWS accounts.
 - Construct each workload Operator policy bus ARN from the selected partition, `cloud_name`, workload key, account ID, and Region.
@@ -27,6 +28,7 @@ See [main.tf](main.tf), [variables.tf](variables.tf), and the [module reference]
 ### This stack does not
 
 - Create or manage Identity Center users, group membership, or external workforce identity-provider configuration.
+- Configure MFA, emergency/recovery access, IAM users, or access keys.
 - Create customer-defined analyst, engineer, or other general workforce permission sets and assignments.
 - Create workload application infrastructure, workload SecOps event buses, AWS accounts, or Organizations account placement.
 
@@ -34,14 +36,14 @@ See [main.tf](main.tf), [variables.tf](variables.tf), and the [module reference]
 
 ## Access Model
 
-| Target | Baseline-managed group | Operator |
+| Target | Always-managed group | Optional account administrator group |
 |---|---|---|
-| `dev` | `SecOps-Operator-Dev` | Enabled |
-| `staging` | `SecOps-Operator-Staging` | Enabled |
-| `prod` | `SecOps-Operator-Prod` | Enabled |
-| `security-operations` | `SecOps-Administrator` | Disabled |
+| `dev` | `SecOps-Operator-Dev` | `Dev-Administrators` |
+| `staging` | `SecOps-Operator-Staging` | `Staging-Administrators` |
+| `prod` | `SecOps-Operator-Prod` | `Prod-Administrators` |
+| `security-operations` | `SecOps-Administrator` | None in this caller |
 
-Permission-set names are `SecOps-Operator-dev`, `SecOps-Operator-staging`, `SecOps-Operator-prod`, and `SecOps-Administrator-secops`. Customer personnel beyond these baseline-specific operational identities are outside this stack's provisioning scope.
+Existing permission-set names remain `SecOps-Operator-dev`, `SecOps-Operator-staging`, `SecOps-Operator-prod`, and `SecOps-Administrator-secops`, with two-hour sessions. When enabled, the additional permission sets are `AccountAdministrator-dev`, `AccountAdministrator-staging`, and `AccountAdministrator-prod`, with one-hour sessions and AWS-managed `AdministratorAccess`. These are created only for configured workload entries. Customers manage the users and memberships receiving this access.
 
 ### Workload accounts
 
@@ -56,6 +58,7 @@ module.identity_center_workload["prod"]
 For every configured workload account:
 
 - `SecOps-Operator` is always enabled.
+- `AccountAdministrator` is enabled only when the root's `enable_account_admin` flag is `true`; the flag applies to every configured workload entry.
 - Group names are derived from the workload map key.
 - The Operator ARN uses the AWS provider's resolved partition: `arn:<partition>:events:<primary_region>:<account_id>:event-bus/<cloud_name>-<environment>-secops-bus`; it is not read from workload state.
 
@@ -94,15 +97,16 @@ does not authenticate the supplied approver and ticket fields.
 
 ### Security-operations account
 
-The security-operations account is configured separately through `identity_center_secops`. `SecOps-Administrator` is enabled and `SecOps-Operator` is disabled. The Administrator permission set has a two-hour session and attaches AWS-managed `AdministratorAccess`, so organization-governance impact and membership must be reviewed separately.
+The security-operations account is configured separately through `identity_center_secops`. `SecOps-Administrator` is enabled and `SecOps-Operator` is disabled. The root does not pass `enable_account_admin` to this module instance, so it does not add a second administrator persona there. The SecOps Administrator permission set has a two-hour session and attaches AWS-managed `AdministratorAccess`, so organization-governance impact and membership must be reviewed separately.
 
 ---
 
 ## Design Principles
 
-- **Centralized baseline access:** Identity Center groups, permission sets, and assignments for Operator and Administrator are managed from the control-plane account.
+- **Centralized baseline access:** Identity Center groups, permission sets, and assignments for all three personas are managed from the control-plane account.
 - **Consistent workload model:** Workload accounts use one typed map and one `for_each` module call.
-- **Distinct administration model:** Security-operations Administrator access is separate from workload Operator access.
+- **Separate grants:** Workload AccountAdministrator, workload SecOps Operator, and security-operations SecOps Administrator retain distinct groups, permission sets, and assignments.
+- **Explicit administration opt-in:** The module and root default `enable_account_admin` to `false`; a deployment adopting this administration model enables it explicitly without changing defaults for other consumers.
 - **Customer-owned workforce access:** Customers choose and provision their own investigative, engineering, and other staff identities/permissions. Workload-created log-access IAM policies can be used separately without any attachment by this stack.
 
 ---
@@ -111,7 +115,7 @@ The security-operations account is configured separately through `identity_cente
 
 [providers.tf](providers.tf) pins Terraform `1.17.1` and AWS provider `6.72.0`, but does not declare an explicit AWS provider configuration. Use the control-plane administrative credentials and the Region of the existing Identity Center organization instance. The module discovers that instance; it does not create it or let this root select an instance ARN.
 
-The root has two required input objects: `identity_center_workloads` and `identity_center_secops`. `cloud_name` is optional and defaults to `tf-secure-baseline`. There is no top-level `primary_region`, `state_region`, or `account_id`. Each workload entry's `primary_region` is an input to its Operator policy ARN, not a per-workload provider Region. Match `cloud_name` to the values used by the workload roots.
+The root has two required input objects: `identity_center_workloads` and `identity_center_secops`. `cloud_name` is optional and defaults to `tf-secure-baseline`; `enable_account_admin` is optional and defaults to `false`. There is no top-level `primary_region`, `state_region`, or `account_id`. Each workload entry's `primary_region` is an input to its Operator policy ARN, not a per-workload provider Region. Match `cloud_name` to the values used by the workload roots.
 
 The backend is literal and independent:
 
@@ -125,13 +129,15 @@ Keep the existing backend coordinates and native S3 lockfile setting. The siblin
 
 ## Deployment Workflow
 
-### 1. Deploy baseline-managed identities
+### 1. Configure baseline-managed access
 
-Configure the workload `SecOps-Operator` assignments and the security-operations `SecOps-Administrator` assignment. The former can be created before the target workload EventBridge buses because the operator policy uses a constructed ARN. Verify the final ARN, group membership, and authorized/denied event publication after deployment.
+Configure the workload `SecOps-Operator` assignments and the security-operations `SecOps-Administrator` assignment. For workload administration through this stack, set `enable_account_admin = true` in private deployment inputs and keep the standalone CI Plan input consistent. Preserve all configured workload entries. The Operator assignments can be created before the target workload EventBridge buses because the operator policy uses a constructed ARN. Verify the final ARN, group membership, and authorized/denied event publication after deployment.
 
 ### 2. Configure customer workforce identities separately
 
 This stack does not create customer analyst or engineer roles. Customers manage any additional Identity Center groups, permission sets, and assignments separately. Workload-created centralized-log read and KMS decrypt policies remain available to customers but are not automatically attached to any staff permissions here.
+
+Customers also manage membership of the administrator groups, MFA at the identity source, and recovery access. After an authorized deployment, verify the intended person's SSO login and account/role identity before using that access for M2 qualification. This Terraform change requires no IAM-user-specific trust or credentials.
 
 ### 3. Plan and review the access change
 
@@ -144,7 +150,7 @@ export AWS_DEFAULT_REGION="$AWS_REGION"
 export EXPECTED_ACCOUNT_ID="<12-digit-account-id>"
 ```
 
-Prepare and review this root's local input file before planning. Do not overwrite an existing `terraform.tfvars` with an example. For an adopted deployment, retain all required account entries and review permission-set removals explicitly; dropping a configured workload key can remove its Operator access.
+Prepare and review this root's local input file before planning. Do not overwrite an existing `terraform.tfvars` with an example. For an adopted deployment, retain all required account entries and review permission-set removals explicitly; dropping a configured workload key can remove its Operator and optional AccountAdministrator access.
 
 The following creates a saved plan, not an Apply. It assumes the intended backend already exists and its literal bucket/key/Region have been reviewed. Initialization is separate from the read-only validators.
 
@@ -186,6 +192,18 @@ Use the schema examples below only as starting values. Preserve every workload a
 ### `cloud_name`
 
 Optional cloud naming value, defaulting to `tf-secure-baseline`. Set it to the same `cloud_name` used by the workload roots so the Operator bus name resolves to `<cloud_name>-<environment>-secops-bus`. Terraform rejects empty or whitespace-only values.
+
+### `enable_account_admin`
+
+Optional boolean, defaulting to `false`. Set it to `true` to add account-wide administration to every configured workload account. The root derives `account_admin_group_name` as `${title(each.key)}-Administrators`; there is no separate root group-name input. This flag does not change the dedicated security-operations module instance.
+
+For a deployment adopting this access model, add the following to its private Terraform inputs and set `ENABLE_ACCOUNT_ADMIN=true` in the `control-plane-plan` GitHub Environment:
+
+```hcl
+enable_account_admin = true
+```
+
+The checked-in example keeps the opt-in disabled. Keep real account IDs and deployment-specific values in private inputs. Setting the flag back to `false` plans removal of the workload administrator groups, permission sets, attachments, and assignments; review that access revocation explicitly.
 
 ### `identity_center_workloads`
 
@@ -252,23 +270,32 @@ identity_center_secops = {
 
 ## GitHub Actions Variables
 
-The standalone Identity Center Plan target reads these JSON variables from `control-plane-plan`. The workload Destroy workflow no longer runs a dedicated Identity Center cleanup job; it retains a separately reviewed workload destroy plan and Apply approval. A variable existing in a GitHub Environment does not imply a general-purpose administrative Apply workflow is implemented:
+The standalone Identity Center Plan target reads these variables from `control-plane-plan`. The workload Destroy workflow no longer runs a dedicated Identity Center cleanup job; it retains a separately reviewed workload destroy plan and Apply approval. A variable existing in a GitHub Environment does not imply a general-purpose administrative Apply workflow is implemented:
 
 | GitHub variable | Terraform variable |
 |---|---|
 | `CLOUD_NAME` | `TF_VAR_cloud_name` |
+| `ENABLE_ACCOUNT_ADMIN` | `TF_VAR_enable_account_admin` |
 | `IDENTITY_CENTER_WORKLOADS` | `TF_VAR_identity_center_workloads` |
 | `IDENTITY_CENTER_SECOPS` | `TF_VAR_identity_center_secops` |
 
-Store raw JSON in GitHub without surrounding shell quotes. Set the provider/service Region to the Identity Center instance Region for these jobs; each nested workload Region remains an event-bus ARN input.
+Store the workload and security-operations objects as raw JSON in GitHub without surrounding shell quotes. Set `ENABLE_ACCOUNT_ADMIN` to `true` or `false`; the Plan workflow falls back to `false` when it is unset. Keep that value consistent with private deployment inputs so CI evaluates the same intended access. Set the provider/service Region to the Identity Center instance Region for these jobs; each nested workload Region remains an event-bus ARN input.
 
-The [standalone Plan workflow](../../../.github/workflows/terraform-plan.yml) requires exactly the three workload keys with valid account IDs and nonempty Regions. Its plan is informational, not an artifact consumed by another Apply workflow. Omitting a configured workload from a Terraform input map can plan removal of that workload's Operator resources.
+The [standalone Plan workflow](../../../.github/workflows/terraform-plan.yml) requires exactly the three workload keys with valid account IDs and nonempty Regions. Its plan is informational, not an artifact consumed by another Apply workflow. Omitting a configured workload from a Terraform input map can plan removal of that workload's Operator and optional AccountAdministrator resources.
 
 Keep required-reviewer/branch protections and the actual OIDC role authority under separate review. [Production retirement](../../../docs/production-retirement.md) documents the remaining workload destruction gates and separate administrative obligations.
 
 ---
 
-## Migration: removal of customer workforce personas
+## Migration boundaries
+
+### Optional account administration
+
+Enabling account administration adds four resources per configured workload without renaming existing SecOps resources or changing state ownership. Both administrator managed-policy attachments depend on their matching assignments so policy detachment and reprovisioning precede assignment deletion. This addition and dependency correction require no state migration. The existing Operator inline-policy dependency remains unchanged.
+
+The renamed inputs use `account_admin`, while Terraform resource labels, `AccountAdministrator-<environment>` permission-set names, and the `account-administrator` output key retain their existing spelling.
+
+### Removal of customer workforce personas
 
 Earlier versions optionally managed `SecOps-Analyst` and `SecOps-Engineer` groups, permission sets, and assignments. These are no longer provided by this stack. If previously enabled, applying the new configuration will plan access removal. Review those destroys, confirm replacement customer-managed access where needed, and do not mistake this for a non-disruptive documentation change.
 
@@ -283,7 +310,9 @@ Remove retired persona flags and log-policy-name fields from `IDENTITY_CENTER_WO
 | `workload_permission_set_arns` | Permission-set ARN maps keyed by workload environment. |
 | `secops_permission_set_arns` | Permission-set ARNs for the security-operations account. |
 
-`workload_permission_set_arns` contains only configured workload entries with the `secops-operator` key. `secops_permission_set_arns` includes only `secops-administrator` for this caller. These outputs do not identify assigned group principals or attest to policy contents.
+`workload_permission_set_arns` contains configured workload entries with the `secops-operator` key and, when enabled, the `account-administrator` key. `secops_permission_set_arns` includes only `secops-administrator` for this caller. These outputs do not identify assigned group principals or attest to policy contents.
+
+These are permission-set ARNs, not the target accounts' provisioned `AWSReservedSSO_*` IAM role ARNs. Backend/KMS administrator-principal inputs need the actual IAM role ARN, including its path and suffix. Verify that role and the user's session separately; neither a permission-set ARN nor an STS session ARN substitutes for the IAM role ARN. Retained recovery access is a separate prerequisite to review before relying on this access for retirement or recovery operations.
 
 Example workload output shape:
 
@@ -299,7 +328,23 @@ workload_permission_set_arns = {
 
 ## Validation
 
-The [control-plane validator](../../../scripts/validation/validate-control-plane.sh) checks the required named groups, describes output-backed permission-set ARNs, and requires at least one assignment for each queried target account/permission-set pair under its default strictness. It does **not** compare assignment principals to the Terraform-created group, reject unexpected assignments, inspect group membership, or compare complete permission-policy/session settings. It also does not verify the Operator ARN against the live bus policy; inspect both independently.
+### Local regression tests
+
+The [`tests`](tests) directory contains reusable-module and root regression suites using the root's pinned provider and lockfile. All runs use a mocked AWS provider and `command = plan`; they do not call AWS or require credentials. From the repository root:
+
+```bash
+terraform -chdir=bootstrap/control_plane/identity_center init -backend=false -input=false -lockfile=readonly
+terraform -chdir=bootstrap/control_plane/identity_center validate
+terraform -chdir=bootstrap/control_plane/identity_center test
+terraform fmt -check -recursive modules/identity_center bootstrap/control_plane/identity_center
+git diff --check
+```
+
+The module suite checks default access, disabling all personas, independent and combined administrators, missing/blank administrator group names, and the Operator bus requirement. The root suite checks default outputs and opt-in across dev, staging, and prod while preserving the dedicated SecOps Administrator. The [Terraform Module Tests workflow](../../../.github/workflows/terraform-module-tests.yml) includes this root.
+
+### Live validation
+
+The [control-plane validator](../../../scripts/validation/validate-control-plane.sh) checks the fixed SecOps group names, describes output-backed permission-set ARNs, and requires at least one assignment for each queried target account/permission-set pair under its default strictness. Output traversal includes optional AccountAdministrator permission sets, but the named-group checks do not include `Dev-Administrators`, `Staging-Administrators`, or `Prod-Administrators`. It does **not** compare assignment principals to the Terraform-created group, reject unexpected assignments, inspect group membership, or compare complete permission-policy/session settings. It also does not verify the Operator ARN against the live bus policy; inspect both independently.
 
 `STRICT_IDENTITY_CENTER_ASSIGNMENTS=true` makes missing assignments fail; it does not make that check an exact membership or policy audit.
 
