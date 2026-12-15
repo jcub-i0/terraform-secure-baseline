@@ -110,6 +110,8 @@ jobs:
       TF_VAR_environment_apply_github: ${{ inputs.environment }}
       TF_VAR_enable_image_publisher_role_github: "true"
       TF_VAR_branches_image_publisher_github: ${{ vars.BRANCHES_IMAGE_PUBLISHER_GITHUB || '["main"]' }}
+      TF_VAR_enable_access_recovery: ${{ vars.ENABLE_ACCESS_RECOVERY || 'false' }}
+      TF_VAR_access_recovery_trusted_role_arn_patterns: ${{ vars.ACCESS_RECOVERY_TRUSTED_ROLE_ARN_PATTERNS || '[]' }}
 
     steps:
       - name: Checkout
