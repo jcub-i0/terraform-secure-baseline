@@ -20,6 +20,10 @@ branches_image_publisher_github = [
   "main",
 ]
 
+# Optional retained access recovery identity. Enable explicitly per account.
+enable_access_recovery                  = false
+access_recovery_trusted_role_arn_patterns = []
+
 # Optional release coordination infrastructure. Leave omitted until the
 # protected workflow/controller and independent administrator access are ready.
 # release_coordination = {

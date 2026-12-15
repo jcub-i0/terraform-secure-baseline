@@ -100,3 +100,8 @@ output "application_retirement_artifacts" {
   }
 
 }
+
+output "access_recovery_role_arn" {
+  description = "ARN of the retained access recovery role, or null when disabled."
+  value       = try(module.access_recovery[0].role_arn, null)
+}

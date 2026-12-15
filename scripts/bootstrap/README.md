@@ -125,6 +125,29 @@ TF_VAR_branches_image_publisher_github=<BRANCHES_IMAGE_PUBLISHER_GITHUB or ["mai
 
 This prevents normal account-stack reconciliation from deleting the publisher role and keeps its exact branch trust synchronized with the approved branch list. The reconciled account output includes `image_publisher_role_github_arn` when the role is enabled.
 
+When access recovery is enabled, also preserve `enable_access_recovery` and
+`access_recovery_trusted_role_arn_patterns` in every account plan. Local callers
+can supply the private inputs with `--var-file` or the corresponding `TF_VAR_*`
+environment variables. Keep account-specific role patterns out of public examples.
+
+The GitHub reconciliation Plan job reads these variables from the selected
+`<env>-plan` GitHub Environment:
+
+| GitHub variable | Terraform input | Unset default |
+|---|---|---|
+| `ENABLE_ACCESS_RECOVERY` | `enable_access_recovery` | `false` |
+| `ACCESS_RECOVERY_TRUSTED_ROLE_ARN_PATTERNS` | `access_recovery_trusted_role_arn_patterns` | `[]` |
+
+Supply trust patterns as a JSON array. They identify approved same-account Identity
+Center permission-set roles allowed to assume the retained recovery role. The
+Apply job uses the saved plan, so these inputs do not need duplicate values in
+`<env>`. Review missing or changed inputs before approval; an omitted enablement
+flag must not be accepted as an intentional recovery-role removal.
+
+The recovery output alone grants no KMS/S3 access. Explicit resource-policy grants
+and live assumption/authorization checks remain separate qualification steps.
+See the [access recovery module](../../modules/access_recovery/README.md).
+
 The reconciliation workflow remains plan-first: its Plan job publishes a saved account-stack plan, and the protected Apply job verifies and applies that exact artifact. Local use may also retain a plan with `--plan-file` and later apply it with `--apply-plan`.
 
 The bootstrap validator checks the GitHub OIDC provider and Plan/Apply role/state/CMK contract. When `image_publisher_role_github_arn` is present, it also checks the Image Publisher's branch trust and exact ECR publication/query policy. `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true` additionally fails when that role is absent; leaving that flag false does not skip a role that exists.

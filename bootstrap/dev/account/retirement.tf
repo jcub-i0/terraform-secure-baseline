@@ -48,6 +48,9 @@ locals {
       "arn:${data.aws_partition.current.partition}:sqs:${var.primary_region}:${data.aws_caller_identity.current.account_id}:${local.name_prefix}-${application}-*",
       "arn:${data.aws_partition.current.partition}:lambda:${var.primary_region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-${application}-*",
     ]]),
+    var.enable_access_recovery ? [
+      "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${local.name_prefix}-access-recovery",
+    ] : [],
     var.release_coordination == null ? [] : concat(
       tolist(var.release_coordination.administrator_role_arns),
       var.release_coordination.job_fencing == null ? [] : tolist(var.release_coordination.job_fencing.retained_authority_role_arns),

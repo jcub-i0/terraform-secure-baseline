@@ -409,3 +409,17 @@ variable "foundation_retirement" {
     error_message = "The foundation executor and both retirement transports must be explicitly retained, separate from writers and bootstrap administrators."
   }
 }
+
+variable "enable_access_recovery" {
+  description = "Create a retained role for explicitly delegated resource-policy recovery."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "access_recovery_trusted_role_arn_patterns" {
+  description = "Same-account Identity Center role patterns allowed to assume the recovery role."
+  type        = set(string)
+  default     = []
+  nullable    = false
+}

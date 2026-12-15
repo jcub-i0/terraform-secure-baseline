@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `account` substack at `bootstrap/prod/account` provisions the **GitHub OIDC execution plane** for the `prod` AWS account.
+The `account` substack at `bootstrap/prod/account` provisions retained account-level IAM resources for the `prod` AWS account.
 
 This is an account-specific reference, not a workload deployment root.
 
@@ -11,9 +11,10 @@ It deploys:
 - GitHub OIDC provider and `GitHub-Plan` role when `enable_github_oidc = true`
 - Optional `GitHub-Apply` role when both OIDC and Apply are enabled
 - Optional `GitHub-Image-Publisher` role
+- Optional retained access recovery role when `enable_access_recovery = true`
 - Supporting IAM policies for Terraform state access and CI/CD operations
 
-This stack is intentionally separated from workload and governance resource states so their normal lifecycle does not include the CI/CD roles. That separation is not a permissions boundary and does not prevent an explicit change or destroy against this account root.
+This stack is intentionally separated from workload and governance resource states so their normal lifecycle does not include the CI/CD roles or the optional access recovery role. That separation is not a permissions boundary and does not prevent an explicit change or destroy against this account root.
 
 ---
 
@@ -51,7 +52,7 @@ GitHub-Plan / GitHub-Apply / Image-Publisher IAM Roles
 Target Terraform Stack or ECR Repositories
 ```
 
-The roles created by this stack are used by GitHub Actions to run Terraform workflows without long-lived AWS credentials.
+The GitHub roles created by this stack run Terraform and publication workflows without long-lived AWS credentials. The optional access recovery role instead trusts approved same-account Identity Center roles.
 
 ### Role Responsibilities
 
@@ -209,6 +210,39 @@ module "platform_github_iam" {
 
 Use a separate protected coordinator Environment and explicit bootstrap/recovery administrator roles. `release_coordination` and `release_plan_artifacts` outputs supply the future workflow references. Storage/IAM provisioning does not initialize eligibility, implement a release controller, or enable runtime delivery. Preserve these reviewed inputs during account reconciliation; foundation execution roles cannot serve as the coordination administrators.
 
+## Access recovery
+
+The optional [access recovery module](../../../modules/access_recovery/README.md)
+creates `${cloud_name}-${environment}-access-recovery` when
+`enable_access_recovery = true`. It is independent of `enable_github_oidc` and
+remains owned by account bootstrap across foundation and application retirement.
+The root includes its ARN in the foundation-retirement protected resource set.
+
+Set `access_recovery_trusted_role_arn_patterns` to the approved same-account
+Identity Center permission-set role patterns. These identify the roles allowed
+to assume the recovery role, not the recovery role itself. Only the generated
+suffix may be wildcarded; the shared module validates the trust contract.
+The root and module use the same input name. Enforce human MFA through Identity
+Center or its identity provider; this configuration does not require an IAM user.
+
+The role has a one-hour maximum session duration and a `prevent_destroy` guard
+while its resource configuration remains present. That guard does not prevent
+manual IAM deletion or protect a resource whose configuration has been removed.
+The `access_recovery_role_arn` output identifies the role for explicit grants by
+resource-owning modules. Creating the role does not grant KMS/S3 permissions or
+complete recovery qualification. Verify assumption and effective policy-repair
+permissions after deployment. This path requires functioning Identity Center
+authentication and does not cover an Identity Center or identity-provider outage.
+
+Keep account-specific trust patterns in private inputs and preserve both recovery
+inputs on every account plan, including local reconciliation. With the
+[reconciliation workflow](../../../.github/workflows/reconcile-workload-account.yml),
+set `ENABLE_ACCESS_RECOVERY` to `true` and
+`ACCESS_RECOVERY_TRUSTED_ROLE_ARN_PATTERNS` to a JSON array of approved patterns in
+**`prod-plan`**. Unset values default to `false` and `[]`. The protected Apply
+job consumes the saved plan; these inputs do not need separate copies in
+`prod`. Check the plan before accepting a missing or changed recovery input.
+
 ## Inputs
 
 All defaults below are from this root's [variables.tf](variables.tf), not from the example variable file. `cloud_name`, `environment`, and `primary_region` are required even when OIDC is disabled.
@@ -218,7 +252,9 @@ All defaults below are from this root's [variables.tf](variables.tf), not from t
 | `cloud_name` | `string` | none | Yes | Naming component; the root derives `name_prefix` as `${cloud_name}-${environment}`. |
 | `environment` | `string` | none | Yes | Explicit logical environment; not inferred from the directory. Use `prod` for this root and its standard workflow trust. |
 | `primary_region` | `string` | none | Yes | Account provider/service Region. Passed to the module from `var.primary_region`. |
-| `enable_github_oidc` | `bool` | `false` | No | Controls the entire module instance. False omits the OIDC provider and all three roles; changing true to false can plan their deletion. |
+| `enable_github_oidc` | `bool` | `false` | No | Controls the platform GitHub IAM module instance. False omits its OIDC provider and GitHub roles; changing true to false can plan their deletion. It does not control access recovery. |
+| `enable_access_recovery` | `bool` | `false` | No | Creates the retained recovery role independently of GitHub OIDC. |
+| `access_recovery_trusted_role_arn_patterns` | `set(string)` | `[]` | When recovery enabled | Non-empty approved same-account Identity Center role patterns; only the generated suffix may be wildcarded. |
 | `owner_github` | `string` | `null` | When OIDC enabled | Repository owner. The root checks non-null when OIDC is enabled; operators must still supply the correct non-empty identity. |
 | `repo_github` | `string` | `null` | When OIDC enabled | Repository name with the same conditional non-null check. |
 | `tf_state_bucket_arn` | `string` | `null` | When OIDC enabled | State-bucket ARN used in IAM permission statements. It does not configure or migrate the Terraform backend. |
@@ -240,6 +276,7 @@ The [example variable file](terraform.tfvars.example) is a starting configuratio
 | `plan_role_github_arn` | Plan role ARN when OIDC is enabled; otherwise null. |
 | `apply_role_github_arn` | Apply role ARN when both OIDC and Apply are enabled; otherwise null. |
 | `image_publisher_role_github_arn` | Publisher role ARN when both OIDC and publisher are enabled; otherwise null. |
+| `access_recovery_role_arn` | Retained recovery role ARN when access recovery is enabled; otherwise null. |
 
 These outputs come from [outputs.tf](outputs.tf). Null root outputs can be absent from `terraform output -json`; absence is not proof that old IAM resources have actually been removed until the relevant plan has been applied and live state checked.
 
@@ -291,6 +328,23 @@ Separate object keys avoid sharing one Terraform state/lock, but the Plan/Apply 
 
 ---
 
+### Existing GitHub module addresses
+
+For an existing account state, inspect the addresses before planning. If resources
+are still recorded under `module.github_oidc`, retain this declaration in the
+account root to map them to the current `module.platform_github_iam` call:
+
+```hcl
+moved {
+  from = module.github_oidc
+  to   = module.platform_github_iam
+}
+```
+
+Review the full saved plan for address moves. The module rename must not recreate
+the existing OIDC provider or IAM roles. Do not use `-target` to bypass an unresolved
+migration; mocked tests do not verify the live state addresses or absence of drift.
+
 ## When to Modify
 
 Only update this stack when changing:
@@ -338,7 +392,7 @@ For GitHub OIDC, do not require a named `AWS_PROFILE`; the workflow supplies tem
 
 ## Summary
 
-The `account` substack represents the Terraform execution plane for GitHub Actions.
+The `account` substack owns retained account-level IAM resources, including the GitHub execution plane and optional Identity Center-assumable access recovery role.
 
 It must remain **stable, isolated, and separate** from the infrastructure it manages.
 
