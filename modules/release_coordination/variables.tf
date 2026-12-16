@@ -38,7 +38,7 @@ variable "github" {
 }
 
 variable "administrator_role_arns" {
-  description = "Exact protected bootstrap/recovery IAM roles in this account, including the bootstrap applier. These roles administer the key/table and may reconcile records."
+  description = "Exact protected administrative IAM roles in this account, including the account-bootstrap applier. These roles administer storage and may reconcile records; use access_recovery_role_arns for policy-only recovery."
   type        = set(string)
   nullable    = false
 
@@ -349,5 +349,38 @@ variable "application_retirement" {
       lower(replace(policy.plan_environment, ":", "%3A")) != lower(replace(policy.execution_environment, ":", "%3A"))
     ])
     error_message = "Retirement transports require a registered application and distinct exact Plan/execution Environments."
+  }
+}
+
+variable "access_recovery_role_arns" {
+  description = "Optional exact same-account roles for key, bucket and table policy repair; separate from administrators and operational identities."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for arn in var.access_recovery_role_arns :
+      can(regex("^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$", arn))
+    ])
+    error_message = "Access recovery requires exact same-account IAM role ARNs, without wildcards or session ARNs."
+  }
+
+  validation {
+    condition = length(setintersection(var.access_recovery_role_arns, toset(concat(
+      local.record_principals,
+      local.artifact_readers,
+      local.artifact_writers,
+      flatten([for artifact in values(var.broker_artifacts) : tolist(artifact.deployment_role_arns)]),
+    )))) == 0
+    error_message = "Access recovery roles must be separate from administrators, controllers, transports, publishers and other registered operational identities."
+  }
+
+  validation {
+    condition = var.job_fencing == null ? true : (
+      length(setintersection(var.access_recovery_role_arns, var.job_fencing.writer_role_arns)) == 0 &&
+      length(setsubtract(var.access_recovery_role_arns, var.job_fencing.retained_authority_role_arns)) == 0
+    )
+    error_message = "When fencing is configured, every access recovery role must be a retained authority and must not be a writer."
   }
 }

@@ -80,9 +80,62 @@ data "aws_iam_policy_document" "artifact_key" {
     }
   }
 
+  dynamic "statement" {
+    for_each = length(local.recovery_roles) == 0 ? [] : [true]
+
+    content {
+      sid       = "AllowRetainedKeyPolicyRecovery"
+      effect    = "Allow"
+      actions   = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy"]
+      resources = ["*"]
+
+      principals {
+        type        = "AWS"
+        identifiers = local.recovery_roles
+      }
+    }
+  }
 }
 
 data "aws_iam_policy_document" "artifact_bucket" {
+  dynamic "statement" {
+    for_each = length(local.recovery_roles) == 0 ? [] : [true]
+
+    content {
+      sid       = "AllowRetainedBucketPolicyRecovery"
+      effect    = "Allow"
+      actions   = ["s3:GetBucketPolicy", "s3:PutBucketPolicy"]
+      resources = [local.artifact_bucket_arn]
+
+      principals {
+        type        = "AWS"
+        identifiers = local.recovery_roles
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = length(local.recovery_roles) == 0 ? [] : [true]
+
+    content {
+      sid         = "DenyOtherOperationsForAccessRecovery"
+      effect      = "Deny"
+      not_actions = ["s3:GetBucketPolicy", "s3:PutBucketPolicy"]
+      resources   = [local.artifact_bucket_arn, "${local.artifact_bucket_arn}/*"]
+
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = local.recovery_roles
+      }
+    }
+  }
+
   statement {
     sid       = "DenyInsecureTransport"
     effect    = "Deny"
@@ -133,7 +186,7 @@ data "aws_iam_policy_document" "artifact_bucket" {
     condition {
       test     = "ArnNotEqualsIfExists"
       variable = "aws:PrincipalArn"
-      values   = local.administrators
+      values   = local.policy_admin_roles
     }
   }
 

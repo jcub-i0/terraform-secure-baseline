@@ -7,6 +7,7 @@ output "coordination" {
     coordinator_role_arn               = aws_iam_role.coordinator.arn
     foundation_contract_parameter_name = var.foundation_contract_parameter_name
     foundation_contract_parameter_arn  = local.parameter_arn
+    access_recovery_role_arns          = var.access_recovery_role_arns
   }
 }
 
