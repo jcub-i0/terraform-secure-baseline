@@ -125,6 +125,7 @@ The workload state stack is parameterized by the environment-specific values dec
 | `environment` | `string` | Required | Workload environment name |
 | `state_region` | `string` | `"us-east-1"` | AWS Region hosting the state bucket and CMK; cannot be null |
 | `bucket_admin_principals` | `list(string)` | Required | Non-empty list of principal ARNs exempted from the protected bucket-control denies |
+| `application_state_backends` | `map(object)` | `{}` | Dedicated application backend definitions, including access roles and optional retained recovery roles |
 
 The root derives the account ID from `data.aws_caller_identity.account_id`; `account_id` is an output, not a root input. The root passes that account ID to the reusable state module.
 
@@ -160,6 +161,7 @@ The state stack exposes the backend values required by the environment's other T
 | `tf_state_bucket_name` | Name of the environment's Terraform state S3 bucket |
 | `tf_state_bucket_arn` | ARN of the environment's Terraform state S3 bucket |
 | `tf_state_bucket_cmk_arn` | ARN of the KMS CMK used to encrypt the state bucket |
+| `application_state_backends` | Per-application backend settings, exact IAM resources, optional retirement writer, and configured recovery role ARNs |
 
 These values are consumed by the workload account/bootstrap and environment deployment configuration.
 
@@ -536,3 +538,23 @@ one separate account-owned retirement executor. It can use the same state object
 and lock as Apply, subject to its own identity grants. It receives no backend
 administration or state-history deletion exception. The field defaults to `null`;
 use the exact ARN from account bootstrap's `application_retirement_roles` output.
+
+## Application backend access recovery
+
+Set `application_state_backends.<application>.access.access_recovery_role_arns`
+to the exact retained IAM role ARNs allowed to repair that application's key and
+bucket policies. The optional set defaults to empty. Create and verify the
+account-bootstrap recovery role before applying these resource policies. Use the
+`access_recovery_role_arn` output from the corresponding account root.
+
+Keep `administrator_role_arns` unchanged and separate from recovery. The shared
+[application state backend module](../../../modules/application_state_backend/README.md#retained-access-recovery)
+owns role validation and the narrow recovery grants. This input affects only the
+selected application backend; it does not alter the existing platform state
+bucket's `bucket_admin_principals`.
+
+Keep account-specific role ARNs in private inputs. Preserve both the existing
+platform bucket administrator inputs and all application backend definitions when
+planning this root. The `application_state_backends` output includes each backend's
+configured `access_recovery_role_arns`. Review a fresh saved plan after changing
+these inputs; an earlier saved plan does not contain the new recovery grants.

@@ -24,3 +24,8 @@ output "retirement_role_arn" {
   description = "Optional exact retirement writer admitted by this backend configuration."
   value       = var.access.retirement_role_arn
 }
+
+output "access_recovery_role_arns" {
+  description = "Separate roles with policy-repair authority on this backend."
+  value       = var.access.access_recovery_role_arns
+}

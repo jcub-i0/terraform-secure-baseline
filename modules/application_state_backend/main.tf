@@ -12,7 +12,9 @@ locals {
   state_writer_roles = sort(compact([var.access.apply_role_arn, var.access.retirement_role_arn]))
   backend_roles      = sort(concat(compact([var.access.plan_role_arn, var.access.retirement_plan_role_arn]), local.state_writer_roles))
   admin_roles        = sort(tolist(var.access.administrator_role_arns))
-  all_roles          = sort(tolist(setunion(toset(local.backend_roles), var.access.administrator_role_arns)))
+  recovery_roles     = sort(tolist(var.access.access_recovery_role_arns))
+  policy_admin_roles = sort(tolist(setunion(var.access.administrator_role_arns, var.access.access_recovery_role_arns)))
+  all_roles          = sort(tolist(setunion(toset(local.backend_roles), var.access.administrator_role_arns, var.access.access_recovery_role_arns)))
 
   tags = {
     Name        = var.name_prefix

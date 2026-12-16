@@ -1,10 +1,9 @@
 locals {
-  # Account delegation plus exact role conditions avoids depending on creation
-  # of the application roles in the separate account-bootstrap state.
-  # Matching roles still need their own identity-policy permissions.
+  # Normal administrators and backend roles use account delegation and need
+  # identity-policy permissions. Existing recovery roles receive direct grants.
   key_policy = {
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid       = "DelegateAdministrationToPlatformRoles"
         Effect    = "Allow"
@@ -36,13 +35,19 @@ locals {
         Resource  = "*"
         Condition = { ArnEquals = { "aws:PrincipalArn" = local.backend_roles } }
       }
-    ]
+      ], length(local.recovery_roles) == 0 ? [] : [{
+        Sid       = "AllowRetainedKeyPolicyRecovery"
+        Effect    = "Allow"
+        Principal = { AWS = local.recovery_roles }
+        Action    = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy"]
+        Resource  = "*"
+    }])
   }
 
-  # These statements restrict access; they do not grant S3 permissions.
+  # Normal backend access is deny-only; recovery grants policy repair only.
   bucket_policy = {
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid       = "DenyInsecureTransport"
         Effect    = "Deny"
@@ -68,7 +73,7 @@ locals {
           "s3:GetObject", "s3:PutObject", "s3:DeleteObject"
         ]
         Resource  = [local.bucket_arn, "${local.bucket_arn}/*"]
-        Condition = { ArnNotEqualsIfExists = { "aws:PrincipalArn" = local.admin_roles } }
+        Condition = { ArnNotEqualsIfExists = { "aws:PrincipalArn" = local.policy_admin_roles } }
       },
       {
         Sid         = "DenyOtherObjectsExceptAdministrators"
@@ -114,6 +119,21 @@ locals {
         Resource  = "${local.bucket_arn}/*"
         Condition = { StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = aws_kms_key.state.arn } }
       }
-    ]
+      ], length(local.recovery_roles) == 0 ? [] : [
+      {
+        Sid       = "AllowRetainedBucketPolicyRecovery"
+        Effect    = "Allow"
+        Principal = { AWS = local.recovery_roles }
+        Action    = ["s3:GetBucketPolicy", "s3:PutBucketPolicy"]
+        Resource  = local.bucket_arn
+        }], length(local.recovery_roles) == 0 ? [] : [{
+        Sid       = "DenyOtherOperationsForAccessRecovery"
+        Effect    = "Deny"
+        Principal = "*"
+        NotAction = ["s3:GetBucketPolicy", "s3:PutBucketPolicy"]
+        Resource  = [local.bucket_arn, "${local.bucket_arn}/*"]
+        Condition = { ArnEquals = { "aws:PrincipalArn" = local.recovery_roles } }
+      }
+    ])
   }
 }

@@ -15,11 +15,12 @@ variable "bucket_name" {
 variable "access" {
   description = "Exact platform-administered roles; include the bootstrap writer in administrator_role_arns."
   type = object({
-    plan_role_arn            = string
-    apply_role_arn           = string
-    administrator_role_arns  = set(string)
-    retirement_role_arn      = optional(string)
-    retirement_plan_role_arn = optional(string)
+    plan_role_arn             = string
+    apply_role_arn            = string
+    administrator_role_arns   = set(string)
+    access_recovery_role_arns = optional(set(string), [])
+    retirement_role_arn       = optional(string)
+    retirement_plan_role_arn  = optional(string)
   })
   nullable = false
 
@@ -28,7 +29,8 @@ variable "access" {
       for arn in concat(
         [var.access.plan_role_arn, var.access.apply_role_arn],
         [for arn in [var.access.retirement_role_arn, var.access.retirement_plan_role_arn] : arn if arn != null],
-        tolist(var.access.administrator_role_arns)
+        tolist(var.access.administrator_role_arns),
+        tolist(var.access.access_recovery_role_arns)
         ) : can(regex(
           "^arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/[A-Za-z0-9+=,.@_/-]+$",
           arn
@@ -44,8 +46,15 @@ variable "access" {
       length(setintersection(
         var.access.administrator_role_arns,
         toset(compact([var.access.plan_role_arn, var.access.apply_role_arn, var.access.retirement_role_arn, var.access.retirement_plan_role_arn]))
+      )) == 0 &&
+      length(setintersection(
+        var.access.access_recovery_role_arns,
+        setunion(var.access.administrator_role_arns, toset(compact([
+          var.access.plan_role_arn, var.access.apply_role_arn,
+          var.access.retirement_role_arn, var.access.retirement_plan_role_arn
+        ])))
       )) == 0
     )
-    error_message = "Plan, Apply and optional retirement must be distinct roles, with at least one separate platform administrator."
+    error_message = "Plan, Apply and optional retirement must be distinct roles, with at least one separate platform administrator; recovery roles must be separate from all of them."
   }
 }
