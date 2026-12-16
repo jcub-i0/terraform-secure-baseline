@@ -22,9 +22,10 @@ output "application_state_backends" {
   description = "Application backend settings and exact resources for protected deployment IAM."
   value = {
     for application, backend in module.application_state : application => {
-      backend             = backend.backend
-      iam_resources       = backend.iam_resources
-      retirement_role_arn = backend.retirement_role_arn
+      backend                   = backend.backend
+      iam_resources             = backend.iam_resources
+      retirement_role_arn       = backend.retirement_role_arn
+      access_recovery_role_arns = backend.access_recovery_role_arns
     }
   }
 }
