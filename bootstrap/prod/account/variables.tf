@@ -113,19 +113,23 @@ variable "application_deployments" {
       plan_environment  = string
       apply_environment = string
     })
+
     backend = object({
       bucket_arn       = string
       state_object_arn = string
       lock_object_arn  = string
       cmk_arn          = string
     })
+
     retirement_environment             = optional(string)
     retirement_plan_environment        = optional(string)
     foundation_contract_parameter_name = optional(string)
+
     runtime_roles = optional(map(object({
       boundary_policy_json = string
       managed_policy_arns  = optional(set(string), [])
     })), {})
+
     broker_lambda = optional(object({
       environment_cmk_arn = string
       artifact = object({
@@ -134,21 +138,26 @@ variable "application_deployments" {
         cmk_arn    = optional(string)
       })
     }))
+
     broker_completion_delivery = optional(object({
       alarm_topic_arn = string
     }))
+
     scheduler_infrastructure = optional(object({
       schedule_keys   = set(string)
       alarm_topic_arn = string
     }))
+
     ecs_task_infrastructure = optional(object({
       job_keys = set(string)
     }))
+
     broker_infrastructure = optional(object({
       execution_ledger_cmk_arn = string
       broker_log_cmk_arn       = string
     }))
   }))
+
   default  = {}
   nullable = false
 
@@ -198,10 +207,13 @@ variable "release_coordination" {
       repository  = string
       environment = string
     })
+
     administrator_role_arns      = set(string)
+    access_recovery_role_arns    = optional(set(string), [])
     artifact_bucket_name         = optional(string)
     foundation_artifacts_enabled = optional(bool, false)
     broker_artifact_publishers   = optional(map(object({ repository = string, environment = string })), {})
+
     job_fencing = optional(object({
       github = object({
         repository              = string
@@ -209,28 +221,34 @@ variable "release_coordination" {
         fencing_environment     = string
         publication_environment = string
       })
+
       writer_role_arns             = set(string)
       retained_authority_role_arns = set(string)
       capture_applications         = set(string)
     }))
+
     job_recovery = optional(map(object({
       github = object({
         repository             = string
         inspection_environment = string
         mutation_environment   = string
       })
+
       cluster_arn = string
     })), {})
+
     job_admission_controllers = optional(map(object({
       github         = object({ repository = string, environment = string })
       gate_cmk_arn   = string
       ledger_cmk_arn = string
     })), {})
+
     operator_github = optional(object({
       repository  = string
       environment = string
     }))
   })
+
   default = null
 
   validation {
@@ -368,6 +386,25 @@ variable "release_coordination" {
       ]
     ]))
     error_message = "Foundation Terraform execution roles cannot be coordination administrators."
+  }
+
+  validation {
+    condition = var.release_coordination == null ? true : length(setintersection(
+      var.release_coordination.access_recovery_role_arns,
+      toset(concat(
+        [for mode in ["plan", "apply", "image-publisher"] :
+          "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.cloud_name}-${var.environment}-github-${mode}-role"
+        ],
+        flatten([for application in keys(var.application_deployments) : [
+          for mode in ["plan", "apply", "retire", "retire-plan"] :
+          "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${var.cloud_name}-${var.environment}-${application}-${mode}"
+        ]]),
+        [for mode in ["retire", "retire-plan"] :
+          "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/foundation-retirement/${var.cloud_name}-${var.environment}-foundation-${mode}"
+        ],
+      ))
+    )) == 0
+    error_message = "Access recovery must be separate from platform publishing, Terraform execution and retirement roles."
   }
 }
 

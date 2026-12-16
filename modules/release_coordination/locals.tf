@@ -17,6 +17,8 @@ locals {
   parameter_arn            = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${var.foundation_contract_parameter_name}"
   dynamodb_service         = "dynamodb.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"
   administrators           = sort(tolist(var.administrator_role_arns))
+  recovery_roles           = sort(tolist(var.access_recovery_role_arns))
+  policy_admin_roles       = sort(tolist(setunion(var.administrator_role_arns, var.access_recovery_role_arns)))
   record_principals        = sort(concat(local.administrators, local.coordination_readers))
   artifact_bucket_arn      = "arn:${data.aws_partition.current.partition}:s3:::${var.artifact_bucket_name}"
   application_artifact_roles = merge({}, [
@@ -55,7 +57,7 @@ locals {
   artifact_roles      = merge(local.application_artifact_roles, local.foundation_artifact_roles, local.foundation_retirement_artifact_roles, local.application_retirement_artifact_roles)
   artifact_writers    = sort(concat([for mode, role in local.fencing_roles : role.arn if mode != "inspect"], local.evidence_capture_arns, local.operator_role_arns, local.job_controller_arns, local.broker_publisher_arns, [for role in values(local.job_recovery_roles) : role.arn if role.mode == "mutate"], [for role in values(local.artifact_roles) : role.arn if role.mode == "upload"]))
   artifact_readers    = sort(concat(local.fencing_role_arns, local.controller_role_arns, local.job_controller_arns, local.broker_publisher_arns, local.job_recovery_arns, keys(local.broker_package_readers), [for role in values(local.artifact_roles) : role.arn if role.mode == "download"]))
-  artifact_principals = sort(distinct(concat(local.administrators, local.artifact_writers, local.artifact_readers)))
+  artifact_principals = sort(distinct(concat(local.policy_admin_roles, local.artifact_writers, local.artifact_readers)))
   broker_publishers = {
     for application, artifact in var.broker_artifacts : application => {
       name       = "${var.name_prefix}-${application}-broker-publisher"

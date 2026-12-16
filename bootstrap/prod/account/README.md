@@ -208,7 +208,29 @@ module "platform_github_iam" {
 
 `release_coordination` defaults to `null`. Configure it to provision bootstrap-owned release coordination storage, a dedicated saved-plan bucket, and scoped coordinator/artifact identities through the [release coordination module](../../../modules/release_coordination/README.md). Existing `application_deployments` supplies the per-application Plan/Apply trust subjects.
 
-Use a separate protected coordinator Environment and explicit bootstrap/recovery administrator roles. `release_coordination` and `release_plan_artifacts` outputs supply the future workflow references. Storage/IAM provisioning does not initialize eligibility, implement a release controller, or enable runtime delivery. Preserve these reviewed inputs during account reconciliation; foundation execution roles cannot serve as the coordination administrators.
+Use a separate protected coordinator Environment and explicit administrator roles. `release_coordination` and `release_plan_artifacts` outputs supply the future workflow references. Storage/IAM provisioning does not initialize eligibility, implement a release controller, or enable runtime delivery. Preserve these reviewed inputs during account reconciliation; foundation execution roles cannot serve as the coordination administrators.
+
+Set `release_coordination.access_recovery_role_arns` to an explicit set of existing
+same-account recovery role ARNs; it defaults to `[]`. This is separate from
+`administrator_role_arns` and from the trust patterns used to create the optional
+recovery role. It grants policy inspection/repair on both release KMS keys, the
+artifact bucket and the coordination table. It grants no artifact, record or
+cryptographic access; S3 and DynamoDB explicitly deny other operations for these
+roles. See the [module recovery contract](../../../modules/release_coordination/README.md#access-recovery).
+
+The root forwards the configured set and exposes it as
+`release_coordination.access_recovery_role_arns` in the output. It protects these
+roles from foundation retirement even when `enable_access_recovery = false` and
+the roles are managed elsewhere. Deployment, publishing and retirement identities
+cannot serve as access recovery roles. When fencing is configured, register every
+recovery role in `job_fencing.retained_authority_role_arns`, never in its writer set.
+
+Keep the exact ARNs in private inputs and preserve the existing administrator,
+role-creation and trust settings on subsequent plans. Creating or retaining a role
+does not grant this access automatically. Policy-writing authority can change the
+restrictions themselves; review recovery use and qualify effective permissions
+separately. Generate and review a fresh saved plan after changing these policies;
+a previously saved plan does not incorporate source or input edits.
 
 ## Access recovery
 
@@ -229,7 +251,7 @@ The role has a one-hour maximum session duration and a `prevent_destroy` guard
 while its resource configuration remains present. That guard does not prevent
 manual IAM deletion or protect a resource whose configuration has been removed.
 The `access_recovery_role_arn` output identifies the role for explicit grants by
-resource-owning modules. Creating the role does not grant KMS/S3 permissions or
+resource-owning modules. Creating the role does not grant KMS/S3/DynamoDB permissions or
 complete recovery qualification. Verify assumption and effective policy-repair
 permissions after deployment. This path requires functioning Identity Center
 authentication and does not cover an Identity Center or identity-provider outage.

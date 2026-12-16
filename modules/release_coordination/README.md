@@ -15,7 +15,8 @@ The module creates an encrypted DynamoDB coordination table, a private versioned
 | Application upload | Write bundles under that application's `plans/<application>/` prefix. |
 | Application download | Read explicit object versions under the same application prefix. |
 | Optional foundation upload/download | Write bundles or read explicit versions under `foundation-plans/`, using separate foundation Plan/Apply subjects. |
-| Explicit bootstrap/recovery administrators | Key and storage administration, including protected reconciliation. Supply the actual bootstrap applier and retain independent recovery access. |
+| Explicit administrators | Key and storage administration, including protected reconciliation. Supply the actual account-bootstrap applier. |
+| Optional access recovery | Policy inspection/repair on both module-owned KMS keys, the artifact bucket and coordination table. No artifact or record access is granted. |
 
 Each generated role uses its scoped managed policy as both its permission grant and permissions boundary. Artifact roles reuse the corresponding exact Plan/Apply GitHub Environment subjects. They acquire fresh OIDC credentials separately from the existing deployment roles. GitHub Environment and workflow protections must be configured independently; an OIDC Environment subject does not identify a particular workflow file.
 
@@ -23,7 +24,7 @@ Each generated role uses its scoped managed policy as both its permission grant 
 
 Required inputs are `name_prefix`, `environment`, the existing `oidc_provider_arn`, exact coordinator `github` repository/Environment, `administrator_role_arns`, the unqualified `foundation_contract_parameter_name`, and a dedicated `artifact_bucket_name`. Optional `applications` maps application IDs to exact repository/Plan/Apply Environment subjects. Optional `foundation` supplies the corresponding foundation trust; null creates no foundation transport roles.
 
-Use distinct coordinator, operator, foundation Plan/Apply, and application Plan/Apply subjects. Keep bootstrap/recovery administrators separate from all Terraform execution identities. The account roots derive application transport configuration from `application_deployments` and default `release_coordination` to `null`, creating no resources. Set `release_coordination.foundation_artifacts_enabled` only when configuring the protected foundation transport; it defaults to false and requires an explicit foundation Apply Environment.
+Use distinct coordinator, operator, foundation Plan/Apply, and application Plan/Apply subjects. Keep administrators and access recovery separate from all Terraform execution identities. The account roots derive application transport configuration from `application_deployments` and default `release_coordination` to `null`, creating no resources. Set `release_coordination.foundation_artifacts_enabled` only when configuring the protected foundation transport; it defaults to false and requires an explicit foundation Apply Environment.
 
 `coordination` exports the table/key/role and publication references. `artifacts` exports the bucket/key and each application's key prefix and transport roles, plus optional `foundation` transport references. These outputs are infrastructure references, not release approval.
 
@@ -50,6 +51,42 @@ Protected releases consume a reviewed CLOSED/DRAINED job snapshot and recheck it
 at both reservation and execution claim. First installation uses an explicit
 protected policy; successful Apply leaves admission closed. See the
 [release conditions](../../.github/job-release/README.md) for registration and order.
+
+## Access recovery
+
+`access_recovery_role_arns` defaults to `[]`. Supply exact existing same-account
+IAM role ARNs, separate from administrators and operational identities. The module
+creates no recovery role and changes no role trust. The `coordination` output
+includes the configured set; account roots expose it through `release_coordination`.
+
+Resource policies grant these roles only:
+
+- Both module-owned KMS keys: `kms:DescribeKey`, `kms:GetKeyPolicy`, `kms:PutKeyPolicy`.
+- Artifact bucket: `s3:GetBucketPolicy`, `s3:PutBucketPolicy`.
+- Coordination table: `dynamodb:GetResourcePolicy`, `dynamodb:PutResourcePolicy`.
+
+The grants name the roles directly. Applicable SCPs, permissions boundaries,
+session policies and explicit denies still constrain effective access. The bucket
+and table explicitly deny these roles all other operations on their resources.
+Recovery is excluded from ordinary administrators, record access and artifact
+readers/writers; the key policies grant it no cryptographic operations. TLS and
+artifact-encryption restrictions remain intact.
+
+When fencing is configured, include every access recovery role in
+`job_fencing.retained_authority_role_arns` and exclude it from `writer_role_arns`.
+Account roots also protect explicitly registered recovery roles from foundation
+retirement, including roles created outside those roots. Retention registration
+alone grants no access.
+
+Policy repair is privileged: an authorized recovery operator can rewrite the
+policies that enforce these restrictions. This is an access-restoration path, not
+a security boundary against that operator. Keep trust and resource ARNs in reviewed
+private inputs, and preserve the administrator and recovery settings on later
+plans. Empty recovery input adds no recovery grants or deny exceptions.
+
+After deployment, verify role assumption, policy reads and denied data access.
+Successful reads do not prove policy writes; qualify approved policy-repair writes
+separately. Terraform tests do not establish live effective permissions.
 
 ## Controller integration
 

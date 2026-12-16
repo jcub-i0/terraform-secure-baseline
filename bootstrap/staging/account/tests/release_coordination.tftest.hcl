@@ -365,3 +365,119 @@ run "reject_recovery_mutation_foundation_subject" {
   }
   expect_failures = [var.release_coordination]
 }
+
+run "coordination_recovery_defaults_empty" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                  = { repository = "example/platform", environment = "coordinator" }
+      administrator_role_arns = ["arn:aws:iam::123456789012:role/Administrator"]
+    }
+  }
+  assert {
+    condition     = length(output.release_coordination.access_recovery_role_arns) == 0
+    error_message = "Existing callers must not receive recovery grants implicitly."
+  }
+}
+
+run "coordination_recovery_forwarded_and_protected" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                    = { repository = "example/platform", environment = "coordinator" }
+      administrator_role_arns   = ["arn:aws:iam::123456789012:role/Administrator"]
+      access_recovery_role_arns = ["arn:aws:iam::123456789012:role/ExistingRecovery"]
+    }
+  }
+  assert {
+    condition = (
+      output.release_coordination.access_recovery_role_arns == toset(["arn:aws:iam::123456789012:role/ExistingRecovery"]) &&
+      contains(local.foundation_retirement_protected, "arn:aws:iam::123456789012:role/ExistingRecovery") &&
+      length(module.access_recovery) == 0 &&
+      alltrue([for subject in local.retirement_existing_subjects : startswith(subject, "repo:")])
+    )
+    error_message = "The root must forward and protect an externally supplied recovery role without creating it or mixing ARNs into OIDC subjects."
+  }
+}
+
+run "reject_platform_execution_as_access_recovery" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                    = { repository = "example/platform", environment = "coordinator" }
+      administrator_role_arns   = ["arn:aws:iam::123456789012:role/Administrator"]
+      access_recovery_role_arns = ["arn:aws:iam::123456789012:role/${var.cloud_name}-${var.environment}-github-apply-role"]
+    }
+  }
+  expect_failures = [var.release_coordination]
+}
+
+run "reject_image_publisher_as_access_recovery" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                    = { repository = "example/platform", environment = "coordinator" }
+      administrator_role_arns   = ["arn:aws:iam::123456789012:role/Administrator"]
+      access_recovery_role_arns = ["arn:aws:iam::123456789012:role/${var.cloud_name}-${var.environment}-github-image-publisher-role"]
+    }
+  }
+  expect_failures = [var.release_coordination]
+}
+
+run "reject_foundation_retirement_as_access_recovery" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                    = { repository = "example/platform", environment = "coordinator" }
+      administrator_role_arns   = ["arn:aws:iam::123456789012:role/Administrator"]
+      access_recovery_role_arns = ["arn:aws:iam::123456789012:role/foundation-retirement/${var.cloud_name}-${var.environment}-foundation-retire"]
+    }
+  }
+  expect_failures = [var.release_coordination]
+}
+
+run "reject_application_execution_as_access_recovery" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                    = { repository = "example/platform", environment = "coordinator" }
+      administrator_role_arns   = ["arn:aws:iam::123456789012:role/Administrator"]
+      access_recovery_role_arns = ["arn:aws:iam::123456789012:role/application-deployment/${var.cloud_name}-${var.environment}-reports-apply"]
+    }
+    application_deployments = {
+      reports = {
+        github = { repository = "example/platform", plan_environment = "reports-plan", apply_environment = "reports-apply" }
+        backend = {
+          bucket_arn       = "arn:aws:s3:::unit-reports-state"
+          state_object_arn = "arn:aws:s3:::unit-reports-state/application.tfstate"
+          lock_object_arn  = "arn:aws:s3:::unit-reports-state/application.tfstate.tflock"
+          cmk_arn          = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+        }
+      }
+    }
+  }
+  expect_failures = [var.release_coordination]
+}
+
+run "reject_application_retirement_as_access_recovery" {
+  command = plan
+  variables {
+    release_coordination = {
+      github                    = { repository = "example/platform", environment = "coordinator" }
+      administrator_role_arns   = ["arn:aws:iam::123456789012:role/Administrator"]
+      access_recovery_role_arns = ["arn:aws:iam::123456789012:role/application-deployment/${var.cloud_name}-${var.environment}-reports-retire-plan"]
+    }
+    application_deployments = {
+      reports = {
+        github = { repository = "example/platform", plan_environment = "reports-plan", apply_environment = "reports-apply" }
+        backend = {
+          bucket_arn       = "arn:aws:s3:::unit-reports-state"
+          state_object_arn = "arn:aws:s3:::unit-reports-state/application.tfstate"
+          lock_object_arn  = "arn:aws:s3:::unit-reports-state/application.tfstate.tflock"
+          cmk_arn          = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+        }
+      }
+    }
+  }
+  expect_failures = [var.release_coordination]
+}

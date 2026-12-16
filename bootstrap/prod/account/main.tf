@@ -107,6 +107,7 @@ module "release_coordination" {
   operator_github                    = var.release_coordination.operator_github
   github                             = var.release_coordination.github
   administrator_role_arns            = var.release_coordination.administrator_role_arns
+  access_recovery_role_arns          = var.release_coordination.access_recovery_role_arns
   foundation_contract_parameter_name = "/${var.cloud_name}/${var.environment}/contracts/foundation/v1"
 
   artifact_bucket_name = coalesce(

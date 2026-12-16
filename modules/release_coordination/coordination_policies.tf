@@ -88,10 +88,64 @@ data "aws_iam_policy_document" "coordination_key" {
       values   = [data.aws_caller_identity.current.account_id]
     }
   }
+
+  dynamic "statement" {
+    for_each = length(local.recovery_roles) == 0 ? [] : [true]
+
+    content {
+      sid       = "AllowRetainedKeyPolicyRecovery"
+      effect    = "Allow"
+      actions   = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy"]
+      resources = ["*"]
+
+      principals {
+        type        = "AWS"
+        identifiers = local.recovery_roles
+      }
+    }
+  }
 }
 
-# Restrictions only: identity policies and boundaries still supply permissions.
+# Operational access requires identity policies; recovery receives direct policy-repair grants.
 data "aws_iam_policy_document" "coordination_table" {
+  dynamic "statement" {
+    for_each = length(local.recovery_roles) == 0 ? [] : [true]
+
+    content {
+      sid       = "AllowRetainedTablePolicyRecovery"
+      effect    = "Allow"
+      actions   = ["dynamodb:GetResourcePolicy", "dynamodb:PutResourcePolicy"]
+      resources = [local.table_arn]
+
+      principals {
+        type        = "AWS"
+        identifiers = local.recovery_roles
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = length(local.recovery_roles) == 0 ? [] : [true]
+
+    content {
+      sid         = "DenyOtherOperationsForAccessRecovery"
+      effect      = "Deny"
+      not_actions = ["dynamodb:GetResourcePolicy", "dynamodb:PutResourcePolicy"]
+      resources   = [local.table_arn]
+
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:PrincipalArn"
+        values   = local.recovery_roles
+      }
+    }
+  }
+
   statement {
     sid       = "DenyUnapprovedRecordAccess"
     effect    = "Deny"
@@ -124,7 +178,7 @@ data "aws_iam_policy_document" "coordination_table" {
     condition {
       test     = "ArnNotEqualsIfExists"
       variable = "aws:PrincipalArn"
-      values   = local.administrators
+      values   = local.policy_admin_roles
     }
   }
 }
