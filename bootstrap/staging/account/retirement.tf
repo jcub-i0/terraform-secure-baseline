@@ -53,6 +53,7 @@ locals {
     ] : [],
     var.release_coordination == null ? [] : concat(
       tolist(var.release_coordination.administrator_role_arns),
+      tolist(var.release_coordination.access_recovery_role_arns),
       var.release_coordination.job_fencing == null ? [] : tolist(var.release_coordination.job_fencing.retained_authority_role_arns),
       [
         "arn:${data.aws_partition.current.partition}:dynamodb:${var.primary_region}:${data.aws_caller_identity.current.account_id}:table/${local.name_prefix}-release-coordination",
