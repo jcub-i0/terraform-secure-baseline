@@ -28,9 +28,15 @@ data "aws_iam_policy_document" "job_fencing" {
   for_each = local.fencing_roles
 
   statement {
-    effect    = "Allow"
-    actions   = ["iam:GetRole", "iam:ListAttachedRolePolicies"]
-    resources = sort(tolist(setunion(var.job_fencing.writer_role_arns, var.job_fencing.retained_authority_role_arns)))
+    effect = "Allow"
+    actions = concat(
+      ["iam:GetRole", "iam:ListAttachedRolePolicies"],
+      each.key == "fence" ? ["iam:AttachRolePolicy"] : []
+    )
+    resources = sort(tolist(
+      each.key == "fence" ? var.job_fencing.writer_role_arns :
+      setunion(var.job_fencing.writer_role_arns, var.job_fencing.retained_authority_role_arns)
+    ))
   }
 
   dynamic "statement" {
@@ -38,11 +44,21 @@ data "aws_iam_policy_document" "job_fencing" {
 
     content {
       effect    = "Allow"
+      actions   = ["iam:GetRole", "iam:ListAttachedRolePolicies"]
+      resources = sort(tolist(var.job_fencing.retained_authority_role_arns))
+    }
+  }
+
+  dynamic "statement" {
+    for_each = each.key == "fence" ? [true] : []
+
+    content {
+      effect    = "Deny"
       actions   = ["iam:AttachRolePolicy"]
-      resources = sort(tolist(var.job_fencing.writer_role_arns))
+      resources = ["*"]
 
       condition {
-        test     = "ArnEquals"
+        test     = "ArnNotEqualsIfExists"
         variable = "iam:PolicyARN"
         values   = ["arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSDenyAll"]
       }
