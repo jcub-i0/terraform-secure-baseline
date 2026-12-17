@@ -115,9 +115,62 @@ run "separate_subjects_and_boundaries" {
 run "only_fencer_can_attach_only_deny_all" {
   command = plan
   assert {
-    condition = (length([for s in data.aws_iam_policy_document.job_fencing["fence"].statement : s if contains(s.actions, "iam:AttachRolePolicy") && toset(s.resources) == toset(var.job_fencing.writer_role_arns) && anytrue([for c in s.condition : c.variable == "iam:PolicyARN" && toset(c.values) == toset(["arn:aws:iam::aws:policy/AWSDenyAll"])])]) == 1 &&
-    alltrue([for mode in ["inspect", "publish"] : alltrue([for s in data.aws_iam_policy_document.job_fencing[mode].statement : !contains(s.actions, "iam:AttachRolePolicy")])]))
-    error_message = "Only the fencer may attach exactly AWSDenyAll to registered writers."
+    condition = alltrue([for mode, policy in data.aws_iam_policy_document.job_fencing :
+      mode == "fence" ?
+      toset(flatten([for s in policy.statement : s.resources if s.effect == "Allow" && contains(s.actions, "iam:AttachRolePolicy")])) == toset(var.job_fencing.writer_role_arns) :
+      alltrue([for s in policy.statement : !contains(s.actions, "iam:AttachRolePolicy") if s.effect == "Allow"])
+    ])
+    error_message = "Only the fencer may attach policies, and only to exact registered writers, never retained or unregistered roles."
+  }
+  assert {
+    condition = alltrue([for s in data.aws_iam_policy_document.job_fencing["fence"].statement :
+      length(s.condition) == 0 if s.effect == "Allow" && contains(s.actions, "iam:AttachRolePolicy")
+    ])
+    error_message = "The writer grant must permit AWSDenyAll; the separate explicit deny restricts the requested policy."
+  }
+}
+run "reject_other_or_missing_attachment_policy" {
+  command = plan
+  assert {
+    condition = (
+      length([for s in data.aws_iam_policy_document.job_fencing["fence"].statement : s if s.effect == "Deny"]) == 1 &&
+      length([for s in data.aws_iam_policy_document.job_fencing["fence"].statement : s if(
+        s.effect == "Deny" &&
+        toset(s.actions) == toset(["iam:AttachRolePolicy"]) &&
+        toset(s.resources) == toset(["*"]) &&
+        length(s.condition) == 1 &&
+        alltrue([for c in s.condition :
+          c.test == "ArnNotEqualsIfExists" && c.variable == "iam:PolicyARN" &&
+          toset(c.values) == toset(["arn:aws:iam::aws:policy/AWSDenyAll"])
+        ])
+      )]) == 1
+    )
+    error_message = "A global explicit deny must reject every other policy ARN and a missing PolicyARN, while exempting exactly AWS AWSDenyAll."
+  }
+}
+run "inspection_scope_and_iam_actions_remain_exact" {
+  command = plan
+  assert {
+    condition = alltrue(flatten([for policy in data.aws_iam_policy_document.job_fencing : [
+      for action in ["iam:GetRole", "iam:ListAttachedRolePolicies"] :
+      toset(flatten([for s in policy.statement : s.resources if s.effect == "Allow" && contains(s.actions, action)])) ==
+      setunion(var.job_fencing.writer_role_arns, var.job_fencing.retained_authority_role_arns)
+    ]]))
+    error_message = "Every fencing mode must inspect all exact writer and retained roles without granting inspection of outsiders."
+  }
+  assert {
+    condition = alltrue([for mode, policy in data.aws_iam_policy_document.job_fencing :
+      toset(flatten([for s in policy.statement : [for action in s.actions : action if startswith(action, "iam:") || action == "*"] if s.effect == "Allow"])) ==
+      toset(concat(["iam:GetRole", "iam:ListAttachedRolePolicies"], mode == "fence" ? ["iam:AttachRolePolicy"] : []))
+    ])
+    error_message = "IAM grants must contain only exact inspection actions and the fencer's attachment action, without action wildcards."
+  }
+  assert {
+    condition = alltrue(flatten([for policy in data.aws_iam_policy_document.job_fencing : [
+      for s in policy.statement : length(s.condition) == 0 if s.effect == "Allow" &&
+      length(setintersection(s.actions, toset(["iam:GetRole", "iam:ListAttachedRolePolicies"]))) > 0
+    ]]))
+    error_message = "IAM inspection must not depend on the attachment-only PolicyARN context key."
   }
 }
 run "no_unfencing_deployment_or_record_repair" {
@@ -152,7 +205,47 @@ run "retained_storage_survives_workload_retirement" {
 }
 run "bounded_policies_fit_aws_size_limit" {
   command = plan
+  # Reproduce the M2 account-bootstrap scale with synthetic identities and full
+  # role paths. The old repeated-writer grant exceeds 6,144 at this size.
+  variables {
+    name_prefix               = "tf-secure-baseline-dev"
+    artifact_bucket_name      = "tf-secure-baseline-dev-123456789012-release-plans"
+    administrator_role_arns   = ["arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AccountAdministrator-dev_0000000000000000"]
+    job_admission_controllers = {}
+    job_recovery              = {}
+    job_fencing = {
+      github = { repository = "example/platform", inspection_environment = "fencing:inspect", fencing_environment = "fencing:install", publication_environment = "fencing:publish" }
+      writer_role_arns = concat(
+        [for mode in ["plan", "apply", "image-publisher"] : "arn:aws:iam::123456789012:role/tf-secure-baseline-dev-github-${mode}-role"],
+        flatten([for application in ["m2-a", "m2-b", "m2-absent"] : concat(
+          [for mode in ["plan", "apply"] : "arn:aws:iam::123456789012:role/application-deployment/tf-secure-baseline-dev-${application}-${mode}"],
+          ["arn:aws:iam::123456789012:role/release-artifacts/tf-secure-baseline-dev-${application}-plan-upload"]
+        )]),
+        ["arn:aws:iam::123456789012:role/release-artifacts/tf-secure-baseline-dev-foundation-release-upload"],
+        [for application in ["m2-a", "m2-b"] : "arn:aws:iam::123456789012:role/release-artifacts/tf-secure-baseline-dev-${application}-broker-publisher"]
+      )
+      retained_authority_role_arns = concat(
+        [
+          "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AccountAdministrator-dev_0000000000000000",
+          "arn:aws:iam::123456789012:role/tf-secure-baseline-dev-access-recovery"
+        ],
+        flatten([for application in ["m2-a", "m2-b", "m2-absent"] : concat(
+          [for mode in ["retire", "retire-plan"] : "arn:aws:iam::123456789012:role/application-deployment/tf-secure-baseline-dev-${application}-${mode}"],
+          [for mode in ["upload", "download"] : "arn:aws:iam::123456789012:role/release-artifacts/tf-secure-baseline-dev-${application}-retirement-${mode}"]
+        )]),
+        [for mode in ["retire", "retire-plan"] : "arn:aws:iam::123456789012:role/foundation-retirement/tf-secure-baseline-dev-foundation-${mode}"],
+        [for mode in ["upload", "download"] : "arn:aws:iam::123456789012:role/release-artifacts/tf-secure-baseline-dev-foundation-retirement-${mode}"]
+      )
+      capture_applications = []
+    }
+  }
   assert {
+    condition     = length(var.job_fencing.writer_role_arns) == 15 && length(var.job_fencing.retained_authority_role_arns) == 18
+    error_message = "Keep the size regression at the M2 inventory of 15 writers and 18 retained authorities."
+  }
+  assert {
+    # Compact JSON with arrays even for singleton values conservatively bounds
+    # provider-rendered size. Keep every statement, resource and condition.
     condition = alltrue([for policy in data.aws_iam_policy_document.job_fencing : length(jsonencode({
       Version = "2012-10-17"
       Statement = [for statement in policy.statement : merge(
@@ -165,7 +258,27 @@ run "bounded_policies_fit_aws_size_limit" {
         } }
       )]
     })) <= 6144])
-    error_message = "This representative inventory must fit a managed permissions boundary."
+    error_message = "All fencing policies must fit the 6,144-character managed-policy limit at M2 inventory scale."
+  }
+}
+run "inspection_and_capture_policies_fit_aws_size_limit" {
+  command = plan
+  assert {
+    # Compact JSON with arrays even for singleton values conservatively bounds
+    # provider-rendered size. Keep every statement, resource and condition.
+    condition = alltrue([for policy in data.aws_iam_policy_document.job_fencing : length(jsonencode({
+      Version = "2012-10-17"
+      Statement = [for statement in policy.statement : merge(
+        { Effect = statement.effect, Action = statement.actions, Resource = statement.resources },
+        statement.sid == "" || statement.sid == null ? {} : { Sid = statement.sid },
+        length(statement.condition) == 0 ? {} : { Condition = {
+          for test in distinct([for condition in statement.condition : condition.test]) : test => {
+            for condition in statement.condition : condition.variable => condition.values if condition.test == test
+          }
+        } }
+      )]
+    })) <= 6144])
+    error_message = "Fencing policies with job inspection and capture scopes must fit the managed-policy limit."
   }
 }
 run "reject_wildcard_writer" {

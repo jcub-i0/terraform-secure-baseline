@@ -118,6 +118,20 @@ exact registered writer roles; it cannot remove fences, deploy resources or repa
 job records. Register retained recovery authorities separately. All three GitHub
 Environments must be distinct from deployment and other operator identities.
 
+The fencer shares one exact writer-role list for inspection and attachment, with
+a separate read-only grant for retained authorities. An explicit deny on
+`iam:AttachRolePolicy` uses `ArnNotEqualsIfExists` to reject any policy other than
+AWS `AWSDenyAll`, including a missing `iam:PolicyARN`. The deny covers all resources;
+the allow remains limited to registered writers. Inspection and publication roles
+keep their inspection scope and gain no attachment permission. The same managed
+policy supplies each role's identity grant and permissions boundary.
+
+Native tests cover these scopes and the 6,144-character managed-policy limit with
+a synthetic M2 inventory of 15 writers and 18 retained authorities. This is a
+regression fixture, not an inventory limit: role-name lengths and optional control
+or evidence scopes affect size. Review the complete rendered policies in each
+saved bootstrap plan before applying.
+
 `capture_applications` grants each registered broker write-only access to its
 `job-recovery-evidence/<application>/captures/` prefix. The source publisher reads
 explicit capture versions and writes separately reviewed recovery sources. Recovery

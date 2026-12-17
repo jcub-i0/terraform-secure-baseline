@@ -40,6 +40,12 @@ cannot attach IAM policies; the fencer cannot write source objects. Neither can
 change job records, deploy infrastructure, detach a policy or stop/launch tasks.
 Runtime brokers can write captures but cannot publish sources or read evidence.
 
+The fencer's identity policy and matching permissions boundary allow attachment
+only to exact registered writers. A global explicit deny rejects any policy ARN
+other than AWS `AWSDenyAll`, including a missing policy ARN. The fencer can inspect
+retained authorities but cannot attach policies to them. Sharing the writer list
+between inspection and attachment reduces policy size without widening the grant.
+
 Use a fresh workflow dispatch for retries. Mutation requires the completed inspection
 job and approval in the exact protected Environment. Independent review is the
 default. Explicit `require_independent_operator_approval: false` permits the
@@ -141,7 +147,12 @@ an approved retention/export plan with decryption access.
 
 Focused regressions cover authority separation, exact identities, partial/lost
 responses, stale packets, capture failures and version/source binding. Native tests
-render policies and exercise root wiring without AWS resource mutation. Live
-qualification must establish policy propagation, bucket/key permissions, original
-capture provenance and recovery/lifecycle races before removing workflow guards or
-enabling runtime delivery. Lambda timeout and SQS visibility remain 60/360 seconds.
+check exact writer/retained inspection scope, attachment restrictions for other or
+missing policy ARNs, and policy size with 15 writers and 18 retained authorities.
+They also exercise root wiring without AWS resource mutation. Review actual
+rendered policy sizes when changing inventory; the managed-policy limit is 6,144
+characters excluding whitespace, and optional control/evidence scope also consumes
+that budget. Live qualification must establish policy propagation, bucket/key
+permissions, original capture provenance and recovery/lifecycle races before
+removing workflow guards or enabling runtime delivery. Lambda timeout and SQS
+visibility remain 60/360 seconds.
