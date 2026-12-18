@@ -68,6 +68,13 @@ changes and infrastructure deletion remain privileged Apply operations; these
 denials do not replace protected deployment and lifecycle sequencing.
 
 When `runtime_roles` is nonempty, Plan can read the approved roles and policies.
+Plan and Apply share one account-owned `-runtime-policy-reads` managed policy
+per application. It grants only `iam:GetPolicy`, `iam:GetPolicyVersion` and
+`iam:ListPolicyVersions` on the exact runtime boundaries and approved managed
+policies. This uses one additional attachment on each deployment role and each
+configured retirement role. Keep capacity for quarantine when sizing those roles.
+With no runtime roles, this policy and its attachments are absent.
+
 Apply can manage those exact roles, including trust and inline policies. Role
 creation and trust/inline-policy changes require the role's paired account-owned
 boundary; managed-policy attachments are limited to its approved list. Apply may

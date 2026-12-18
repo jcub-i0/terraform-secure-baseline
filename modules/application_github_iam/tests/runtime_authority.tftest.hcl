@@ -84,6 +84,25 @@ run "runtime_boundaries_and_exact_role_authority" {
 
   assert {
     condition = (
+      length(aws_iam_policy.runtime_policy_reads) == 1 &&
+      length(jsondecode(aws_iam_policy.runtime_policy_reads[0].policy).Statement) == 1 &&
+      alltrue([for s in jsondecode(aws_iam_policy.runtime_policy_reads[0].policy).Statement : (
+        s.Sid == "ReadApprovedRuntimePolicies" && s.Effect == "Allow" &&
+        toset(s.Action) == toset(["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"]) &&
+        toset(s.Resource) == setunion(
+          toset([for name in keys(var.runtime_roles) : "arn:aws:iam::123456789012:policy/application-runtime/${name}-boundary"]),
+          toset(["arn:aws:iam::123456789012:policy/application/archive-data"])
+        )
+      )]) &&
+      alltrue([for policy in values(aws_iam_policy.runtime_iam) : alltrue([
+        for s in jsondecode(policy.policy).Statement : try(s.Sid, "") != "ReadApprovedRuntimePolicies"
+      ])])
+    )
+    error_message = "Only the shared read grant may list the exact runtime boundaries and approved managed policies, without any write access."
+  }
+
+  assert {
+    condition = (
       toset(keys(aws_iam_policy.runtime_boundary)) == toset(keys(var.runtime_roles)) &&
       alltrue([for name, policy in aws_iam_policy.runtime_boundary : (
         policy.path == "/application-runtime/" && policy.name == "${name}-boundary" &&
@@ -175,7 +194,7 @@ run "deployment_ceiling_and_grants_remain_separate" {
       length(aws_iam_role_policy_attachment.runtime_role_management) == length(aws_iam_policy.runtime_role_management) &&
       alltrue([for attachment in values(aws_iam_role_policy_attachment.runtime_role_management) : attachment.role == aws_iam_role.deployment["apply"].name]) &&
       alltrue([for policy in values(aws_iam_policy.runtime_role_management) : length(jsonencode(jsondecode(policy.policy))) <= 6144]) &&
-      alltrue([for policy in [aws_iam_policy.deployment[mode].policy, aws_iam_policy.deployment_boundary[mode].policy, aws_iam_policy.runtime_iam[mode].policy, aws_iam_policy.broker_lambda[mode].policy] : length(jsonencode(jsondecode(policy))) <= 6144]) &&
+      alltrue([for policy in [aws_iam_policy.deployment[mode].policy, aws_iam_policy.deployment_boundary[mode].policy, aws_iam_policy.runtime_iam[mode].policy, aws_iam_policy.runtime_policy_reads[0].policy, aws_iam_policy.broker_lambda[mode].policy] : length(jsonencode(jsondecode(policy))) <= 6144]) &&
       alltrue([for action in ["iam:DeleteRolePermissionsBoundary", "iam:CreatePolicy*", "sts:AssumeRole", "ecs:RunTask", "lambda:Invoke*"] : contains(flatten([for s in jsondecode(aws_iam_policy.deployment_boundary[mode].policy).Statement : s.Action if s.Effect == "Deny"]), action)])
     )])
     error_message = "The ceiling must not become an identity grant; all exact grants/denials must survive within policy limits. Ceiling sizes: ${length(aws_iam_policy.deployment_boundary["plan"].policy)}/${length(aws_iam_policy.deployment_boundary["apply"].policy)}."
@@ -214,7 +233,7 @@ run "multiple_jobs_with_longer_names_fit_policy_limits" {
       length(aws_iam_policy.runtime_boundary) == 9 && length(aws_iam_policy.runtime_role_management) == 3 &&
       length([for s in jsondecode(aws_iam_policy.deployment_boundary["plan"].policy).Statement : s if s.Action == "ssm:GetParameter" && s.Resource == "arn:aws:ssm:us-east-1:123456789012:parameter/tf-secure-baseline/staging/contracts/foundation/v1"]) == 1 &&
       !strcontains(aws_iam_policy.deployment_boundary["apply"].policy, "ssm:") &&
-      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery), values(aws_iam_policy.scheduler_infrastructure), values(aws_iam_policy.ecs_task_infrastructure)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
+      alltrue([for policy in concat(values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary), values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_iam), aws_iam_policy.runtime_policy_reads, values(aws_iam_policy.runtime_role_management), values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery), values(aws_iam_policy.scheduler_infrastructure), values(aws_iam_policy.ecs_task_infrastructure)) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
     )
     error_message = "Multiple independently bounded jobs must retain exact grants while fitting managed-policy size limits. Apply ceiling: ${length(aws_iam_policy.deployment_boundary["apply"].policy)}."
   }
@@ -407,6 +426,8 @@ run "empty_runtime_roles_preserve_backend_only_deployment" {
     condition = (
       length(aws_iam_policy.runtime_boundary) == 0 &&
       length(data.aws_iam_policy_document.runtime_boundary) == 0 &&
+      length(aws_iam_policy.runtime_policy_reads) == 0 &&
+      length(aws_iam_role_policy_attachment.runtime_policy_reads) == 0 &&
       length(aws_iam_policy.deployment_boundary) == 0 &&
       length(aws_iam_policy.ecs_task_infrastructure) == 0 &&
       length(aws_iam_role_policy_attachment.ecs_task_infrastructure) == 0 &&
@@ -459,5 +480,78 @@ run "compact_boundary_preserves_sensitive_conditions" {
       ])
     )
     error_message = "Service-specific PassRole and required runtime-boundary conditions must stay separate from unconditional configuration operations."
+  }
+}
+
+run "seven_jobs_and_five_schedules_fit_managed_policy_limits" {
+  command = plan
+
+  variables {
+    name_prefix                        = "demo-staging-application"
+    environment                        = "staging"
+    foundation_contract_parameter_name = "/demo/staging/contracts/foundation/v1"
+    retirement_environment             = "application-staging-retire"
+    retirement_plan_environment        = "application-staging-retire-plan"
+    broker_completion_delivery         = { alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms" }
+    ecs_task_infrastructure = {
+      job_keys = ["scan", "parse", "relay", "cleanup", "extract", "migrate", "operator"]
+    }
+    scheduler_infrastructure = {
+      schedule_keys   = ["scan", "parse", "relay", "cleanup", "extract"]
+      alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-approved-alarms"
+    }
+
+    # Mirror application_jobs role names. Reuse the deny-all fixture with no
+    # extra managed policies to isolate the cost of the role inventory alone.
+    runtime_roles = {
+      for suffix in concat(
+        ["job-broker-execution"],
+        flatten([for job in ["scan", "parse", "relay", "cleanup", "extract", "migrate", "operator"] : [
+          "${job}-ecs-execution", "${job}-ecs-task", "${job}-launcher"
+        ]]),
+        [for schedule in ["scan", "parse", "relay", "cleanup", "extract"] : "${schedule}-scheduler-execution"]
+      ) : "demo-staging-application-${suffix}" => var.runtime_roles["unit-dev-demo-archive-launcher"]
+    }
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_policy.runtime_boundary) == 27 &&
+      { for s in jsondecode(aws_iam_policy.runtime_iam["apply"].policy).Statement :
+        s.Condition.StringEquals["iam:PassedToService"] => toset(flatten([s.Resource])) if s.Action == "iam:PassRole"
+        } == {
+        "lambda.amazonaws.com" = toset(["arn:aws:iam::123456789012:role/${var.name_prefix}-job-broker-execution"])
+        "ecs-tasks.amazonaws.com" = toset(flatten([for job in var.ecs_task_infrastructure.job_keys : [
+          "arn:aws:iam::123456789012:role/${var.name_prefix}-${job}-ecs-execution",
+          "arn:aws:iam::123456789012:role/${var.name_prefix}-${job}-ecs-task"
+        ]]))
+        "scheduler.amazonaws.com" = toset([for key in var.scheduler_infrastructure.schedule_keys :
+          "arn:aws:iam::123456789012:role/${var.name_prefix}-${key}-scheduler-execution"
+        ])
+      }
+    )
+    error_message = "Keep 27 runtime boundaries and pass only the exact broker, ECS and Scheduler roles to their respective services."
+  }
+
+  assert {
+    condition = alltrue([for policy in concat(
+      values(aws_iam_policy.deployment), values(aws_iam_policy.deployment_boundary),
+      values(aws_iam_policy.runtime_boundary), values(aws_iam_policy.runtime_role_management),
+      values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery),
+      values(aws_iam_policy.scheduler_infrastructure), values(aws_iam_policy.ecs_task_infrastructure)
+    ) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
+    error_message = "Every supporting managed policy and permissions boundary must fit within 6,144 characters."
+  }
+
+  assert {
+    condition = alltrue([for policy in concat(values(aws_iam_policy.runtime_iam), aws_iam_policy.runtime_policy_reads) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
+    error_message = format(
+      "Runtime IAM managed policy limit is 6,144 characters. Plan/Apply grants: %d/%d. Shared reads: %d. Separate Plan/Apply permissions boundaries: %d/%d.",
+      length(jsonencode(jsondecode(aws_iam_policy.runtime_iam["plan"].policy))),
+      length(jsonencode(jsondecode(aws_iam_policy.runtime_iam["apply"].policy))),
+      length(jsonencode(jsondecode(aws_iam_policy.runtime_policy_reads[0].policy))),
+      length(jsonencode(jsondecode(aws_iam_policy.deployment_boundary["plan"].policy))),
+      length(jsonencode(jsondecode(aws_iam_policy.deployment_boundary["apply"].policy)))
+    )
   }
 }
