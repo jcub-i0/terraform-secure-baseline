@@ -7,7 +7,10 @@ locals {
   # Keys remain known during planning even when policy ARNs are not yet known.
   retirement_policy_arns = var.retirement_environment == null ? {} : merge(
     { deployment = aws_iam_policy.deployment["apply"].arn },
-    local.runtime_enabled ? { runtime_iam = aws_iam_policy.runtime_iam["apply"].arn } : {},
+    local.runtime_enabled ? {
+      runtime_iam          = aws_iam_policy.runtime_iam["apply"].arn
+      runtime_policy_reads = aws_iam_policy.runtime_policy_reads[0].arn
+    } : {},
     { for group in keys(local.runtime_role_groups) : "runtime_roles/${group}" => aws_iam_policy.runtime_role_management[group].arn },
     var.broker_lambda == null ? {} : { broker_lambda = aws_iam_policy.broker_lambda["apply"].arn },
     var.broker_completion_delivery == null ? {} : { completion = aws_iam_policy.broker_completion_delivery["apply"].arn },
@@ -17,7 +20,10 @@ locals {
 
   retirement_plan_policy_arns = var.retirement_plan_environment == null ? {} : merge(
     { deployment = aws_iam_policy.deployment["plan"].arn },
-    local.runtime_enabled ? { runtime_iam = aws_iam_policy.runtime_iam["plan"].arn } : {},
+    local.runtime_enabled ? {
+      runtime_iam          = aws_iam_policy.runtime_iam["plan"].arn
+      runtime_policy_reads = aws_iam_policy.runtime_policy_reads[0].arn
+    } : {},
     var.broker_lambda == null ? {} : { broker_lambda = aws_iam_policy.broker_lambda["plan"].arn },
     var.broker_completion_delivery == null ? {} : { completion = aws_iam_policy.broker_completion_delivery["plan"].arn },
     var.scheduler_infrastructure == null ? {} : { scheduler = aws_iam_policy.scheduler_infrastructure["plan"].arn },

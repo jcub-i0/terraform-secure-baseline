@@ -1,3 +1,37 @@
+# Plan and Apply read the same exact policies. Keep that ARN list separate
+# from role configuration and PassRole so each grant fits more workloads.
+data "aws_iam_policy_document" "runtime_policy_reads" {
+  count = local.runtime_enabled ? 1 : 0
+
+  statement {
+    sid       = "ReadApprovedRuntimePolicies"
+    effect    = "Allow"
+    actions   = [
+      "iam:GetPolicy",
+      "iam:GetPolicyVersion",
+      "iam:ListPolicyVersions"
+    ]
+
+    resources = distinct(concat(values(local.runtime_boundary_arns), flatten([for role in values(var.runtime_roles) : tolist(role.managed_policy_arns)])))
+  }
+}
+
+resource "aws_iam_policy" "runtime_policy_reads" {
+  count = local.runtime_enabled ? 1 : 0
+
+  name   = "${var.name_prefix}-runtime-policy-reads"
+  path   = "/application-deployment/"
+  policy = data.aws_iam_policy_document.runtime_policy_reads[0].json
+  tags   = local.tags
+}
+
+resource "aws_iam_role_policy_attachment" "runtime_policy_reads" {
+  for_each = local.runtime_enabled ? local.deployment_environments : {}
+
+  role       = aws_iam_role.deployment[each.key].name
+  policy_arn = aws_iam_policy.runtime_policy_reads[0].arn
+}
+
 data "aws_iam_policy_document" "runtime_iam" {
   for_each = local.runtime_enabled ? local.deployment_environments : {}
 
@@ -11,13 +45,6 @@ data "aws_iam_policy_document" "runtime_iam" {
       "iam:TagRole", "iam:UntagRole", "iam:ListInstanceProfilesForRole",
     ] : [])
     resources = values(local.runtime_role_arns)
-  }
-
-  statement {
-    sid       = "ReadApprovedRuntimePolicies"
-    effect    = "Allow"
-    actions   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"]
-    resources = distinct(concat(values(local.runtime_boundary_arns), flatten([for role in values(var.runtime_roles) : tolist(role.managed_policy_arns)])))
   }
 
   dynamic "statement" {
