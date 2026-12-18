@@ -4,9 +4,9 @@ data "aws_iam_policy_document" "runtime_policy_reads" {
   count = local.runtime_enabled ? 1 : 0
 
   statement {
-    sid       = "ReadApprovedRuntimePolicies"
-    effect    = "Allow"
-    actions   = [
+    sid    = "ReadApprovedRuntimePolicies"
+    effect = "Allow"
+    actions = [
       "iam:GetPolicy",
       "iam:GetPolicyVersion",
       "iam:ListPolicyVersions"
