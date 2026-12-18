@@ -100,7 +100,8 @@ run "retirement_trust_backend_grant_and_existing_ceiling" {
 run "retirement_reuses_all_configured_apply_grants" {
   command = plan
   variables {
-    retirement_environment = "demo-retire"
+    retirement_environment      = "demo-retire"
+    retirement_plan_environment = "demo-retire-plan"
     broker_infrastructure = {
       execution_ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
       broker_log_cmk_arn       = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
@@ -118,9 +119,29 @@ run "retirement_reuses_all_configured_apply_grants" {
     scheduler_infrastructure   = { schedule_keys = ["report"], alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:unit-alarms" }
     ecs_task_infrastructure    = { job_keys = ["report"] }
   }
+  override_resource {
+    target          = aws_iam_policy.runtime_policy_reads[0]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:policy/application-deployment/unit-dev-demo-runtime-policy-reads" }
+  }
+
   assert {
     condition = (
-      toset(keys(aws_iam_role_policy_attachment.retirement)) == toset(["deployment", "runtime_iam", "runtime_roles/0", "runtime_roles/1", "broker_lambda", "completion", "scheduler", "ecs_task"]) &&
+      alltrue([for mode in ["plan", "apply"] : (
+        aws_iam_role_policy_attachment.runtime_policy_reads[mode].role == aws_iam_role.deployment[mode].name &&
+        aws_iam_role_policy_attachment.runtime_policy_reads[mode].policy_arn == aws_iam_policy.runtime_policy_reads[0].arn
+      )]) &&
+      aws_iam_role_policy_attachment.retirement_plan["runtime_policy_reads"].role == aws_iam_role.retirement_plan[0].name &&
+      aws_iam_role_policy_attachment.retirement_plan["runtime_policy_reads"].policy_arn == aws_iam_policy.runtime_policy_reads[0].arn &&
+      aws_iam_role_policy_attachment.retirement["runtime_policy_reads"].role == aws_iam_role.retirement[0].name &&
+      aws_iam_role_policy_attachment.retirement["runtime_policy_reads"].policy_arn == aws_iam_policy.runtime_policy_reads[0].arn &&
+      toset(keys(aws_iam_role_policy_attachment.retirement_plan)) == toset(["deployment", "runtime_iam", "runtime_policy_reads", "broker_lambda", "completion", "scheduler", "ecs_task"])
+    )
+    error_message = "Deployment and retirement must share the runtime policy reads, with no Apply-only role management on the retirement planner."
+  }
+  assert {
+    condition = (
+      toset(keys(aws_iam_role_policy_attachment.retirement)) == toset(["deployment", "runtime_iam", "runtime_policy_reads", "runtime_roles/0", "runtime_roles/1", "broker_lambda", "completion", "scheduler", "ecs_task"]) &&
       aws_iam_role_policy_attachment.retirement["deployment"].policy_arn == aws_iam_role_policy_attachment.deployment["apply"].policy_arn &&
       aws_iam_role_policy_attachment.retirement["runtime_iam"].policy_arn == aws_iam_role_policy_attachment.runtime_iam["apply"].policy_arn &&
       alltrue([for group in ["0", "1"] : aws_iam_role_policy_attachment.retirement["runtime_roles/${group}"].policy_arn == aws_iam_role_policy_attachment.runtime_role_management[group].policy_arn]) &&
