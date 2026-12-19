@@ -4,6 +4,21 @@ locals {
     apply = var.github.apply_environment
   }
 
+  # Apply keeps its existing address and becomes the infrastructure writer.
+  # No existing GitHub subject gains a specialist role.
+  split_deployment = var.protected_deployment != null
+  protected_jobs = local.split_deployment ? {
+    security  = var.protected_deployment.security
+    release   = var.protected_deployment.release
+    promotion = var.protected_deployment.promotion
+  } : {}
+  release_service = try(var.protected_deployment.service, null)
+  service_family  = local.release_service == null ? null : "arn:${data.aws_partition.current.partition}:ecs:${local.regional_account}:task-definition/${var.name_prefix}-${local.release_service.key}:*"
+  service_arn     = local.release_service == null ? null : "${replace(local.release_service.cluster_arn, ":cluster/", ":service/")}/${var.name_prefix}-${local.release_service.key}"
+
+  # The same protected IAM resources keep their addresses when their grants move.
+  security_writer = local.split_deployment ? aws_iam_role.protected["security"].name : aws_iam_role.deployment["apply"].name
+
   # Keys remain known during planning even when policy ARNs are not yet known.
   retirement_policy_arns = var.retirement_environment == null ? {} : merge(
     { deployment = aws_iam_policy.deployment["apply"].arn },
