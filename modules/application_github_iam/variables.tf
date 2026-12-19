@@ -269,3 +269,55 @@ variable "retirement_plan_environment" {
     error_message = "Retirement planning requires a separate exact Environment and a configured executor."
   }
 }
+
+variable "protected_deployment" {
+  description = "Opt into separate Security, Release and Promotion jobs. Pin each reusable workflow to a commit in the protected repository. Service promotion is optional."
+  type = object({
+    security  = object({ environment = string, workflow_ref = string })
+    release   = object({ environment = string, workflow_ref = string })
+    promotion = object({ environment = string, workflow_ref = string })
+    service = optional(object({
+      key         = string
+      cluster_arn = string
+      subnet_ids  = set(string)
+    }))
+  })
+  default = null
+
+  validation {
+    condition = var.protected_deployment == null ? true : try(
+      alltrue([for job in [var.protected_deployment.security, var.protected_deployment.release, var.protected_deployment.promotion] : (
+        can(regex("^[A-Za-z0-9_.:-]+$", job.environment)) &&
+        startswith(job.workflow_ref, "${replace(var.github.repository, "/@[0-9]+/", "")}/.github/workflows/") &&
+        can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml@[0-9a-f]{40}$", job.workflow_ref))
+      )]) &&
+      length(distinct([for name in compact([
+        var.github.plan_environment, var.github.apply_environment, var.retirement_environment, var.retirement_plan_environment,
+        var.protected_deployment.security.environment, var.protected_deployment.release.environment, var.protected_deployment.promotion.environment
+      ]) : lower(replace(name, ":", "%3A"))])) == 5 + (var.retirement_environment == null ? 0 : 1) + (var.retirement_plan_environment == null ? 0 : 1),
+      false
+    )
+    error_message = "Use distinct protected Environments and exact same-repository reusable workflow references ending in @<40 lowercase hex characters>."
+  }
+
+  validation {
+    condition = var.protected_deployment == null ? true : try(
+      length(var.ecs_task_infrastructure.job_keys) > 0 &&
+      alltrue([for key in var.ecs_task_infrastructure.job_keys :
+        length(var.runtime_roles["${var.name_prefix}-${key}-launcher"].managed_policy_arns) == 0
+      ]) &&
+      (var.protected_deployment.service == null ? true : (
+        can(regex("^[A-Za-z0-9_-]+$", var.protected_deployment.service.key)) &&
+        !contains(var.ecs_task_infrastructure.job_keys, var.protected_deployment.service.key) &&
+        !startswith(var.protected_deployment.service.key, "job-") &&
+        alltrue([for suffix in ["ecs-execution", "ecs-task"] :
+          contains(keys(var.runtime_roles), "${var.name_prefix}-${var.protected_deployment.service.key}-${suffix}")
+        ]) &&
+        can(regex("^arn:${data.aws_partition.current.partition}:ecs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:cluster/[A-Za-z0-9_-]+$", var.protected_deployment.service.cluster_arn)) &&
+        length(var.protected_deployment.service.subnet_ids) > 0 &&
+        alltrue([for id in var.protected_deployment.service.subnet_ids : can(regex("^subnet-([a-f0-9]{8}|[a-f0-9]{17})$", id))])
+      )), false
+    )
+    error_message = "Register a launcher without managed attachments for each job. A service requires its own non-job family, ECS role pair, exact local cluster ARN and approved subnet IDs."
+  }
+}
