@@ -157,6 +157,6 @@ resource "aws_iam_policy" "broker_lambda" {
 resource "aws_iam_role_policy_attachment" "broker_lambda" {
   for_each = aws_iam_policy.broker_lambda
 
-  role       = aws_iam_role.deployment[each.key].name
+  role       = each.key == "apply" ? local.security_writer : aws_iam_role.deployment[each.key].name
   policy_arn = each.value.arn
 }
