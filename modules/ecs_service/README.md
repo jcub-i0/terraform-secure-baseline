@@ -65,6 +65,7 @@ Application Auto Scaling creates and manages the CloudWatch alarms associated wi
 | `compute_private_subnet_ids` | `set(string)` | Yes | — | Compute-private subnet IDs used by Fargate tasks. |
 | `cloudwatch_retention_days` | `number` | Yes | — | Retention period for ECS CloudWatch log groups. |
 | `platform_version` | `string` | No | `"LATEST"` | AWS Fargate platform version used by ECS services. |
+| `retain_task_definitions` | `bool` | No | `false` | Keep prior revisions registered on replacement or removal. Enable and verify in state before changing the image in a protected release. Cleanup is separately authorized. |
 | `services` | `map(object(...))` | No | `{}` | Deployable ECS/Fargate services keyed by stable service name. |
 | `logs_cmk_arn` | `string` | Yes | — | ARN of the customer-managed KMS key used to encrypt ECS CloudWatch log groups. |
 | `execution_policy_ids` | `map(string)` | No | `{}` | ECS task execution IAM policy IDs keyed by service name and used as launch-readiness dependencies. |

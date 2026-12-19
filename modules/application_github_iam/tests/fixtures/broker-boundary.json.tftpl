@@ -1,0 +1,160 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ConsumeBrokerRequests",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:GetQueueAttributes",
+        "sqs:DeleteMessage"
+      ],
+      "Resource": "arn:aws:sqs:us-east-1:123456789012:${name_prefix}-job-broker-requests"
+    },
+    {
+      "Sid": "DecryptBrokerRequests",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "arn:aws:kms:us-east-1:123456789012:key/66666666-6666-6666-6666-666666666666",
+      "Condition": {
+        "StringEquals": {
+          "kms:CallerAccount": "123456789012",
+          "kms:EncryptionContext:aws:sqs:arn": "arn:aws:sqs:us-east-1:123456789012:${name_prefix}-job-broker-requests",
+          "kms:ViaService": "sqs.us-east-1.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "AccessExecutionLedger",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:UpdateItem",
+        "dynamodb:PutItem",
+        "dynamodb:GetItem",
+        "dynamodb:ConditionCheckItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/${name_prefix}-job-execution-ledger"
+    },
+    {
+      "Sid": "UseExecutionLedgerCMK",
+      "Effect": "Allow",
+      "Action": [
+        "kms:GenerateDataKey",
+        "kms:Encrypt",
+        "kms:Decrypt"
+      ],
+      "Resource": "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222",
+      "Condition": {
+        "StringEquals": {
+          "kms:CallerAccount": "123456789012",
+          "kms:EncryptionContext:aws:dynamodb:subscriberId": "123456789012",
+          "kms:EncryptionContext:aws:dynamodb:tableName": "${name_prefix}-job-execution-ledger",
+          "kms:ViaService": "dynamodb.us-east-1.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "DescribeExecutionLedgerKey",
+      "Effect": "Allow",
+      "Action": "kms:DescribeKey",
+      "Resource": "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222",
+      "Condition": {
+        "StringEquals": {
+          "kms:CallerAccount": "123456789012",
+          "kms:ViaService": "dynamodb.us-east-1.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "WriteBrokerLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:PutLogEvents",
+        "logs:CreateLogStream"
+      ],
+      "Resource": "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/${name_prefix}-job-broker:*"
+    },
+    {
+      "Sid": "UseBrokerLogKey",
+      "Effect": "Allow",
+      "Action": [
+        "kms:ReEncrypt*",
+        "kms:GenerateDataKey*",
+        "kms:Encrypt",
+        "kms:Decrypt"
+      ],
+      "Resource": "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333",
+      "Condition": {
+        "ArnEquals": {
+          "kms:EncryptionContext:aws:logs:arn": "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/${name_prefix}-job-broker"
+        },
+        "StringEquals": {
+          "kms:CallerAccount": "123456789012",
+          "kms:ViaService": "logs.us-east-1.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "DescribeBrokerLogKey",
+      "Effect": "Allow",
+      "Action": "kms:DescribeKey",
+      "Resource": "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333",
+      "Condition": {
+        "StringEquals": {
+          "kms:CallerAccount": "123456789012",
+          "kms:ViaService": "logs.us-east-1.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "ReadAdmissionGate",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:ConditionCheckItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/${name_prefix}-job-admission-gate"
+    },
+    {
+      "Sid": "DecryptAdmissionGate",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "arn:aws:kms:us-east-1:123456789012:key/88888888-8888-8888-8888-888888888888",
+      "Condition": {
+        "StringEquals": {
+          "kms:EncryptionContext:aws:dynamodb:subscriberId": "123456789012",
+          "kms:EncryptionContext:aws:dynamodb:tableName": "${name_prefix}-job-admission-gate",
+          "kms:ViaService": "dynamodb.us-east-1.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "ConsumeBrokerCompletion",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:GetQueueAttributes",
+        "sqs:DeleteMessage"
+      ],
+      "Resource": "arn:aws:sqs:us-east-1:123456789012:${name_prefix}-job-broker-completion"
+    },
+    {
+      "Sid": "DecryptBrokerCompletion",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "arn:aws:kms:us-east-1:123456789012:key/77777777-7777-7777-7777-777777777777",
+      "Condition": {
+        "StringEquals": {
+          "kms:EncryptionContext:aws:sqs:arn": "arn:aws:sqs:us-east-1:123456789012:${name_prefix}-job-broker-completion",
+          "kms:ViaService": "sqs.us-east-1.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "AssumeApprovedLaunchers",
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": ${jsonencode([for key in job_keys : "arn:aws:iam::123456789012:role/${name_prefix}-${key}-launcher"])}
+    }
+  ]
+}

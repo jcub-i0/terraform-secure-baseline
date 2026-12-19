@@ -132,3 +132,42 @@ run "reject_missing_administrators" {
   }
   expect_failures = [var.access]
 }
+
+run "release_is_a_state_writer_only" {
+  command = plan
+  variables {
+    access = merge(var.access, {
+      release_role_arn = "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-release"
+    })
+  }
+  assert {
+    condition = (
+      toset(one([for s in jsondecode(aws_kms_key.state.policy).Statement : s if s.Sid == "DelegateBackendEncryptionThroughS3"]).Condition.ArnEquals["aws:PrincipalArn"]) == toset([var.access.plan_role_arn, var.access.apply_role_arn, var.access.release_role_arn]) &&
+      toset(one([for s in jsondecode(aws_s3_bucket_policy.state.policy).Statement : s if s.Sid == "DenyStateWritesExceptApplyAndAdministrators"]).Condition.ArnNotEqualsIfExists["aws:PrincipalArn"]) == setunion(var.access.administrator_role_arns, toset([var.access.apply_role_arn, var.access.release_role_arn])) &&
+      toset(one([for s in jsondecode(aws_s3_bucket_policy.state.policy).Statement : s if s.Sid == "DenyStateDeletionExceptAdministrators"]).Condition.ArnNotEqualsIfExists["aws:PrincipalArn"]) == var.access.administrator_role_arns &&
+      toset(one([for s in jsondecode(aws_kms_key.state.policy).Statement : s if s.Sid == "DelegateAdministrationToPlatformRoles"]).Condition.ArnEquals["aws:PrincipalArn"]) == var.access.administrator_role_arns
+    )
+    error_message = "Release may write state and use the backend key without obtaining state deletion or administration."
+  }
+}
+
+run "reject_promotion_backend_access" {
+  command = plan
+  variables {
+    access = merge(var.access, {
+      release_role_arn = "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-promotion"
+    })
+  }
+  expect_failures = [var.access]
+}
+
+run "reject_release_as_administrator" {
+  command = plan
+  variables {
+    access = merge(var.access, {
+      release_role_arn        = "arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-release"
+      administrator_role_arns = ["arn:aws:iam::123456789012:role/application-deployment/unit-dev-demo-release"]
+    })
+  }
+  expect_failures = [var.access]
+}

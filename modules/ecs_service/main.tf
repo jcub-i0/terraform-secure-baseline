@@ -53,6 +53,7 @@ resource "aws_security_group" "task_security_groups" {
 resource "aws_ecs_task_definition" "task_definitions" {
   for_each = var.services
 
+  skip_destroy             = var.retain_task_definitions
   family                   = "${var.name_prefix}-${each.key}"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"

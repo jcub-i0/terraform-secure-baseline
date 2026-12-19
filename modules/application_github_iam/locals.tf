@@ -4,6 +4,21 @@ locals {
     apply = var.github.apply_environment
   }
 
+  # Apply keeps its existing address and becomes the infrastructure writer.
+  # No existing GitHub subject gains a specialist role.
+  split_deployment = var.protected_deployment != null
+  protected_jobs = local.split_deployment ? {
+    security  = var.protected_deployment.security
+    release   = var.protected_deployment.release
+    promotion = var.protected_deployment.promotion
+  } : {}
+  release_service = try(var.protected_deployment.service, null)
+  service_family  = local.release_service == null ? null : "arn:${data.aws_partition.current.partition}:ecs:${local.regional_account}:task-definition/${var.name_prefix}-${local.release_service.key}:*"
+  service_arn     = local.release_service == null ? null : "${replace(local.release_service.cluster_arn, ":cluster/", ":service/")}/${var.name_prefix}-${local.release_service.key}"
+
+  # The same protected IAM resources keep their addresses when their grants move.
+  security_writer = local.split_deployment ? aws_iam_role.protected["security"].name : aws_iam_role.deployment["apply"].name
+
   # Keys remain known during planning even when policy ARNs are not yet known.
   retirement_policy_arns = var.retirement_environment == null ? {} : merge(
     { deployment = aws_iam_policy.deployment["apply"].arn },
@@ -135,6 +150,31 @@ locals {
     "arn:${data.aws_partition.current.partition}:logs:${local.regional_account}:log-group:/aws/ecs/${var.name_prefix}/jobs/${key}"
   ]
   deployment_boundary_enabled = local.runtime_enabled || var.broker_completion_delivery != null || var.scheduler_infrastructure != null || var.ecs_task_infrastructure != null
+
+  # The protected API service and its family are Plan-only additions.
+  application_configuration_resources = distinct(concat([
+    # Compact broker namespaces only in this ceiling. Exact grants still
+    # select individual queues and the one broker log group; the log pattern
+    # covers both ARN forms and can also match names with a broker suffix.
+    "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-*",
+    local.broker_ledger_arn, "${local.broker_log_group_arn}*",
+    ], var.broker_completion_delivery == null ? [] : [local.broker_completion_rule_arn],
+    var.broker_completion_delivery == null && var.scheduler_infrastructure == null ? [] : [
+      "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-*",
+      ], var.scheduler_infrastructure == null ? [] : [
+      local.scheduler_group_arn,
+      "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_account}:schedule/${local.scheduler_group_name}/${var.name_prefix}-*",
+      "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-*-scheduler-dlq",
+      ], local.runtime_enabled ? concat([
+        "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*",
+        "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${var.name_prefix}-*-boundary",
+    ], flatten([for role in values(var.runtime_roles) : tolist(role.managed_policy_arns)])) : [],
+    var.broker_lambda == null ? [] : [local.broker_function_arn],
+    var.ecs_task_infrastructure == null ? [] : [
+      "arn:${data.aws_partition.current.partition}:ecs:${local.regional_account}:task-definition/${var.name_prefix}-job-*:*",
+      "arn:${data.aws_partition.current.partition}:logs:${local.regional_account}:log-group:/aws/ecs/${var.name_prefix}/jobs/*",
+    ],
+  ))
 
   # Compact only the ceiling; exact account-owned grants keep explicit actions.
   # Apply-only families include reads and writes, so Plan uses the read map only.

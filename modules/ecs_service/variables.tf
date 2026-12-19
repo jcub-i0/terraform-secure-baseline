@@ -43,6 +43,13 @@ variable "platform_version" {
   default     = "LATEST"
 }
 
+variable "retain_task_definitions" {
+  description = "Keep replaced or removed service revisions registered for rollback and separately authorized cleanup. Enable before a protected release replaces a revision."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "services" {
   description = "ECS/Fargate services keyed by stable service name"
 

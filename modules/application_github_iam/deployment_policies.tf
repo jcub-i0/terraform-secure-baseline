@@ -1,9 +1,20 @@
 data "aws_iam_policy_document" "deployment_trust" {
-  for_each = local.deployment_environments
+  for_each = merge(local.deployment_environments, {
+    for name, job in local.protected_jobs : name => job.environment
+  })
 
   statement {
     effect  = "Allow"
     actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    dynamic "condition" {
+      for_each = contains(keys(local.protected_jobs), each.key) ? [local.protected_jobs[each.key]] : []
+      content {
+        test     = "StringEquals"
+        variable = "token.actions.githubusercontent.com:job_workflow_ref"
+        values   = [condition.value.workflow_ref]
+      }
+    }
 
     principals {
       type        = "Federated"

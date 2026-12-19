@@ -15,7 +15,88 @@ controls are still pending; these roles do not yet provide a complete applicatio
 deployment workflow. The [application composition](../application_jobs/README.md)
 attaches the account-owned runtime boundaries.
 
-## Permissions
+## Protected deployment (opt-in)
+
+Omitting `protected_deployment` keeps the combined Plan/Apply setup described
+below. An oversized combined boundary fails planning. The protected option
+keeps the existing Plan and Apply resource addresses and assigns three new
+roles under `/application-deployment/`. Bootstrap owns all five roles.
+
+| Role | Responsibility | Application backend |
+| --- | --- | --- |
+| Plan | Inspect the registered configuration and foundation publication | Read and lock |
+| Apply | Manage job infrastructure, queues, ledger, alarms, schedules and job task definitions | Read, write and lock |
+| Security | Manage bounded runtime IAM and the approved broker Lambda package | Explicitly denied |
+| Release | Register task revisions, update approved schedules and optionally promote one ECS service | Read, write and lock |
+| Promotion | Read launcher roles and inline policies, then update a launcher policy under its matched boundary | Explicitly denied |
+
+Supply `security`, `release` and `promotion` with distinct GitHub
+`environment` names and same-repository `workflow_ref` values ending in a
+40-character commit SHA. Each new role requires the exact reusable workflow,
+Environment subject and STS audience. Keep the repository and Environments
+under independent control. The original Plan and Apply trust is unchanged.
+
+Register an execution role, task role and inline-policy launcher for every
+job. The optional `service` object selects one non-job `key`, `cluster_arn`
+and set of approved `subnet_ids`. The service name and task family both use
+`<name_prefix>-<key>`. Omitting it removes service promotion and the extra ECS
+role pair from Release. See the [complete plan-only example](tests/full_deployment.tftest.hcl).
+The example uses synthetic runtime policies, including a representative
+broker policy for capacity tests. Supply independently reviewed runtime
+ceilings for a real installation.
+
+### Sizing a deployment
+
+Choose a concise application ID before provisioning. The prefix appears
+in each exact role, task family and schedule ARN. An additional schedule
+also adds another execution role. Check the rendered policies with the
+intended names, jobs, schedules, subnets and runtime permissions before
+onboarding or expanding a deployment. Renaming an existing application
+can replace resources and requires separate migration planning.
+
+The seven-job test with five schedules, one API and two subnets uses
+5,998 characters for Release and 5,641 for the broker with the prefix
+`customer-staging-application`. These are fixture sizes, not a job quota.
+The `demo-staging-application` test also fits an eighth unscheduled job.
+The 6,144-character limit applies separately to each managed policy.
+Keep the exact ARNs and safeguards when resolving a size failure.
+
+### Before enabling protected execution
+
+- Keep release workflows disabled until the protected executor, approval,
+  interruption recovery and migration checks are qualified. A workflow pin
+  alone cannot validate inputs. IAM cannot check the complete contents of
+  `PutRolePolicy`, a task definition or an `UpdateService` request. Require a
+  verified revision, role pair, image, network and migration outcome, and
+  re-read the result before reopening admission. Never expose raw role
+  credentials to application code.
+- Treat switching an existing installation as a separate, fenced migration.
+  Account roots replace Apply with Security as the broker package reader.
+  The package version and authorization conditions remain pinned.
+- Security can create a missing registered runtime role with its paired
+  boundary. `CreateRole` also sets the initial trust policy. The boundary
+  limits the role's permissions but cannot verify who may assume it. Require
+  the protected executor to verify the approved trust document before creation
+  and read it back afterward. Treat an unexpectedly missing role as a recovery
+  event requiring review. Bootstrap handles changes to existing trust.
+- Security's boundary and inline guard each deny role deletion, trust updates
+  and both writes and deletes of launcher inline policies. Security retains
+  policy management on other registered runtime roles. Promotion updates
+  launcher policies. Follow the [retirement sequence](#optional-retirement-executor)
+  for removal.
+- Register only the Release ARN from `protected_role_arns` as the additional
+  backend writer via `access.release_role_arn`. No deployment writer may
+  delete state. Keep provider credentials isolated from backend credentials.
+- Before replacing revisions, enable `retain_task_definitions` in the
+  application-owned task and service modules in a separate reviewed change.
+  Confirm retention in state first. Cleanup requires separate authorization.
+- When fencing is configured, include all five ordinary roles in the writer
+  inventory. Verify the actual account quotas and reserve an attachment for
+  quarantine. The seven-job example uses 11 managed attachments on Security
+  and 15 on the optional retirement executor before quarantine. Longer names
+  or additional workloads may exceed the 6,144-character managed policy limit.
+
+## Combined deployment permissions
 
 | Backend operation | Plan | Apply |
 | --- | --- | --- |
@@ -84,6 +165,10 @@ removal and managed-policy administration are explicitly denied.
 
 Each generated runtime boundary preserves the supplied ceiling's statements and
 adds a Deny on direct broker invocation, including its versions and aliases.
+In protected deployments only the broker boundary omits statement IDs from
+the final policy. The source documents keep their labels. Every runtime
+boundary is checked for size after adding evidence access and mandatory
+denials, so a caller's input can fit while the final policy exceeds the limit.
 It also denies assumption of registered launcher roles. Only the broker execution
 role can avoid that launcher Deny, using the expected unqualified broker function
 ARN in `lambda:SourceFunctionArn`; missing or different context is denied.
@@ -300,7 +385,10 @@ the disabled state.
 
 ## Tests
 
-Coverage includes **53 module plan-only tests** across
+The [protected deployment tests](tests/full_deployment.tftest.hcl) check
+Security's boundary and inline guard independently. They also verify bounded
+role creation, launcher promotion and the exact grants retained for retirement.
+Other plan-only tests cover
 [deployment](tests/deployment.tftest.hcl),
 [runtime authority](tests/runtime_authority.tftest.hcl),
 [completion delivery](tests/completion_delivery.tftest.hcl),
@@ -336,12 +424,29 @@ application's broker configuration; `null` preserves existing ceilings.
 
 Set `retirement_environment` to a distinct protected GitHub Environment to create
 `<name_prefix>-retire`; the default `null` creates no additional identity. The
-executor uses the same exact Apply grants and account-owned permissions boundary.
-An additional role policy denies detaching AWS `AWSDenyAll`, so retirement execution
-cannot remove a writer quarantine. Existing Plan/Apply addresses and grants remain
-unchanged. No new managed boundary policy is created.
+combined configuration reuses Apply's grants and boundary. Protected deployment
+keeps the exact grants behind a dedicated retirement boundary and an independent
+role-level denial of ordinary deployment writes. This limits execution to
+inspection, backend access, approved preparation and removal. Both configurations
+deny detaching AWS `AWSDenyAll` to preserve writer quarantine.
 
-Register its `retirement_role_arn` in the application's state backend and, when
+The protected retirement boundary combines the application writer's backend
+permissions, mandatory deployment denials and shared discovery, key, mapping
+and artifact reads with its own configuration and removal actions. It does
+not inherit the completed Plan document. Plan-only foundation contract and
+API service resources stay out of the executor's boundary.
+
+For protected retirement, fence ordinary writers, including Security, before
+removing any runtime roles. Keep each role registered until Retirement has
+removed its inline policies, detached its approved managed policies and deleted
+the role. Removing the registration first revokes the required cleanup grants.
+While the registration remains, Security could recreate a missing role. Keep
+the fence in place through interruptions until bootstrap removes the retired
+registrations and boundaries and verifies that the roles and grants are gone.
+Without a retirement executor, removal requires separately authorized cleanup.
+Security cannot perform it.
+
+Register the executor's `retirement_role_arn` in the application's state backend and, when
 fencing is configured, in the retained-authority inventory. Account roots enforce
 separate trust from their other registered execution and operational environments.
 This identity does not establish drain, approve a saved plan, disable table deletion

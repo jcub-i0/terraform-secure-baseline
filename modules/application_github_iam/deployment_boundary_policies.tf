@@ -1,16 +1,6 @@
-# Account-owned permissions boundary for the application Plan and Apply roles.
-# Defines their maximum permissions; separate identity policies grant access.
-data "aws_iam_policy_document" "deployment_boundary" {
-  for_each = local.deployment_boundary_enabled ? local.deployment_environments : {}
-
-  # Reuse the backend statements with their exact resources and conditions.
-  source_policy_documents = concat(
-    [data.aws_iam_policy_document.backend_permissions[each.key].json],
-    each.key == "plan" && var.foundation_contract_parameter_name != null ? [
-      data.aws_iam_policy_document.foundation_contract[0].json
-    ] : [],
-  )
-
+# One deny-only document feeds both the role guards and the boundaries.
+# Omit Sids so document composition cannot replace these statements by name.
+data "aws_iam_policy_document" "deployment_denials" {
   # These unconditional denials have the same resource scope; combining them
   # saves policy space without changing their effect.
   statement {
@@ -27,6 +17,24 @@ data "aws_iam_policy_document" "deployment_boundary" {
 
     resources = ["*"]
   }
+}
+
+# Account-owned permissions boundary for the application Plan and Apply roles.
+# Defines their maximum permissions; separate identity policies grant access.
+data "aws_iam_policy_document" "deployment_boundary" {
+  for_each = local.deployment_boundary_enabled ? local.deployment_environments : {}
+
+  # Reuse the backend statements with their exact resources and conditions.
+  source_policy_documents = concat(
+    [data.aws_iam_policy_document.backend_permissions[each.key].json],
+    each.key == "plan" && var.foundation_contract_parameter_name != null ? [
+      data.aws_iam_policy_document.foundation_contract[0].json
+    ] : [],
+    [
+      data.aws_iam_policy_document.deployment_denials.json,
+      data.aws_iam_policy_document.application_boundary_support[each.key].json,
+    ],
+  )
 
   dynamic "statement" {
     for_each = each.key == "apply" ? toset(compact(values(local.runtime_pass_services))) : toset([])
@@ -53,6 +61,7 @@ data "aws_iam_policy_document" "deployment_boundary" {
   # Mapping ARNs must stay out: Lambda function tagging must not grant mapping
   # tag writes. Exact delivery grants select the approved failure alarms.
   statement {
+    sid    = "ApplicationConfiguration"
     effect = "Allow"
     # Translate configuration actions through the mode's reviewed families.
     # Unmapped actions remain literal; deduplicate only after translation.
@@ -93,32 +102,39 @@ data "aws_iam_policy_document" "deployment_boundary" {
       ) : lookup(local.deployment_boundary_action_groups[each.key], action, action)
     ])
 
-    resources = distinct(concat([
-      # Compact broker namespaces only in this ceiling. Exact grants still
-      # select individual queues and the one broker log group; the log pattern
-      # covers both ARN forms and can also match names with a broker suffix.
-      "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-*",
-      local.broker_ledger_arn, "${local.broker_log_group_arn}*",
-      ], var.broker_completion_delivery == null ? [] : [local.broker_completion_rule_arn],
-      var.broker_completion_delivery == null && var.scheduler_infrastructure == null ? [] : [
-        "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-*",
-        ], var.scheduler_infrastructure == null ? [] : [
-        local.scheduler_group_arn,
-        "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_account}:schedule/${local.scheduler_group_name}/${var.name_prefix}-*",
-        "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-*-scheduler-dlq",
-        ], local.runtime_enabled ? concat([
-          "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*",
-          "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${var.name_prefix}-*-boundary",
-      ], flatten([for role in values(var.runtime_roles) : tolist(role.managed_policy_arns)])) : [],
-      var.broker_lambda == null ? [] : [local.broker_function_arn],
-      var.ecs_task_infrastructure == null ? [] : [
-        "arn:${data.aws_partition.current.partition}:ecs:${local.regional_account}:task-definition/${var.name_prefix}-job-*:*",
-        "arn:${data.aws_partition.current.partition}:logs:${local.regional_account}:log-group:/aws/ecs/${var.name_prefix}/jobs/*",
-      ],
-    ))
+    resources = concat(
+      each.key == "plan" && local.release_service != null ? [local.service_family, local.service_arn] : [],
+      local.application_configuration_resources,
+    )
   }
 
+  dynamic "statement" {
+    for_each = local.runtime_enabled && each.key == "apply" ? [true] : []
+
+    content {
+      sid       = "RuntimeRoleCreation"
+      effect    = "Allow"
+      actions   = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+      resources = ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*"]
+
+      # The exact grant additionally pairs each role with its one approved ARN.
+      condition {
+        test     = "ArnLike"
+        variable = "iam:PermissionsBoundary"
+        values   = ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${var.name_prefix}-*-boundary"]
+      }
+    }
+  }
+}
+
+# Explicitly shared discovery, key, mapping and versioned artifact access.
+# The read form is also used by retirement. Keep Plan-only statements in
+# deployment_boundary so they cannot flow into the retirement boundary.
+data "aws_iam_policy_document" "application_boundary_support" {
+  for_each = local.deployment_boundary_enabled ? local.deployment_environments : {}
+
   statement {
+    sid    = "RegionalDiscovery"
     effect = "Allow"
     actions = concat(
       ["logs:DescribeLogGroups"],
@@ -134,8 +150,9 @@ data "aws_iam_policy_document" "deployment_boundary" {
   }
 
   # The exact grants retain service, encryption-context and grant conditions.
-  # Backend key access remains separately constrained above.
+  # Backend key access is constrained separately.
   statement {
+    sid    = "ApplicationKeys"
     effect = "Allow"
     actions = each.key == "apply" ? [
       "kms:DescribeKey", "kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*",
@@ -143,23 +160,6 @@ data "aws_iam_policy_document" "deployment_boundary" {
     ] : ["kms:DescribeKey", "kms:Decrypt"]
 
     resources = local.application_key_arns
-  }
-
-  dynamic "statement" {
-    for_each = local.runtime_enabled && each.key == "apply" ? [true] : []
-
-    content {
-      effect    = "Allow"
-      actions   = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-      resources = ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*"]
-
-      # The exact grant additionally pairs each role with its one approved ARN.
-      condition {
-        test     = "ArnLike"
-        variable = "iam:PermissionsBoundary"
-        values   = ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${var.name_prefix}-*-boundary"]
-      }
-    }
   }
 
   dynamic "statement" {
@@ -210,7 +210,7 @@ resource "aws_iam_policy" "deployment_boundary" {
 
   name = "${var.name_prefix}-${each.key}-boundary"
   path = "/application-deployment/"
-  policy = jsonencode({
+  policy = each.key == "apply" && local.split_deployment ? local.infrastructure_ceiling : jsonencode({
     Version = "2012-10-17"
     # Keep statement IDs in the exact grant documents, and omit these optional
     # labels from the combined ceiling to conserve IAM managed-policy space.
@@ -223,4 +223,11 @@ resource "aws_iam_policy" "deployment_boundary" {
   })
 
   tags = local.tags
+
+  lifecycle {
+    postcondition {
+      condition     = length(jsonencode(jsondecode(self.policy))) <= 6144
+      error_message = "Deployment boundary exceeds 6,144 characters. Configure protected_deployment to separate writers or reduce the approved scope."
+    }
+  }
 }
