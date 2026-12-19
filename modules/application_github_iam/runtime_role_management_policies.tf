@@ -28,7 +28,7 @@ resource "aws_iam_policy" "runtime_policy_reads" {
 resource "aws_iam_role_policy_attachment" "runtime_policy_reads" {
   for_each = local.runtime_enabled ? local.deployment_environments : {}
 
-  role       = aws_iam_role.deployment[each.key].name
+  role       = each.key == "apply" ? local.security_writer : aws_iam_role.deployment[each.key].name
   policy_arn = aws_iam_policy.runtime_policy_reads[0].arn
 }
 
@@ -48,7 +48,11 @@ data "aws_iam_policy_document" "runtime_iam" {
   }
 
   dynamic "statement" {
-    for_each = each.key == "apply" ? toset(compact(values(local.runtime_pass_services))) : toset([])
+    for_each = each.key == "apply" ? toset([
+      for service in compact(values(local.runtime_pass_services)) : service
+      if !local.split_deployment || (service == "lambda.amazonaws.com" && var.broker_lambda != null)
+    ]) : toset([])
+    
     content {
       effect    = "Allow"
       actions   = ["iam:PassRole"]
@@ -81,7 +85,7 @@ resource "aws_iam_policy" "runtime_iam" {
 resource "aws_iam_role_policy_attachment" "runtime_iam" {
   for_each = aws_iam_policy.runtime_iam
 
-  role       = aws_iam_role.deployment[each.key].name
+  role       = each.key == "apply" ? local.security_writer : aws_iam_role.deployment[each.key].name
   policy_arn = each.value.arn
 }
 
@@ -90,10 +94,12 @@ data "aws_iam_policy_document" "runtime_role_management" {
 
   statement {
     effect = "Allow"
-    actions = [
+    actions = concat([
       "iam:CreateRole", "iam:PutRolePermissionsBoundary", "iam:DeleteRole",
-      "iam:UpdateRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy",
-    ]
+      "iam:UpdateRole", "iam:DeleteRolePolicy",
+      ], local.split_deployment ? [] : ["iam:UpdateAssumeRolePolicy"],
+      local.split_deployment && endswith(each.key, "-launcher") ? [] : ["iam:PutRolePolicy"]
+    )
     resources = [local.runtime_role_arns[each.key]]
     condition {
       test     = "ArnEquals"
@@ -141,6 +147,6 @@ resource "aws_iam_policy" "runtime_role_management" {
 resource "aws_iam_role_policy_attachment" "runtime_role_management" {
   for_each = aws_iam_policy.runtime_role_management
 
-  role       = aws_iam_role.deployment["apply"].name
+  role       = local.security_writer
   policy_arn = each.value.arn
 }
