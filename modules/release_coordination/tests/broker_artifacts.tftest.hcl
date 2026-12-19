@@ -227,3 +227,36 @@ run "reject_unpromoted_reader_administrator" {
   }
   expect_failures = [var.administrator_role_arns]
 }
+
+run "protected_package_moves_to_security" {
+  command = plan
+  variables {
+    broker_artifacts = {
+      reports = {
+        github               = { repository = "example/platform", environment = "reports-publish" }
+        protected_deployment = true
+        approved_package     = { key = "broker-artifacts/reports/123/1/broker.zip", version_id = "reviewed-v1" }
+        deployment_role_arns = [for mode in ["plan", "security"] : "arn:aws:iam::123456789012:role/application-deployment/unit-dev-reports-${mode}"]
+      }
+    }
+  }
+  assert {
+    condition     = toset(keys(local.broker_package_readers)) == toset([for mode in ["plan", "security"] : "arn:aws:iam::123456789012:role/application-deployment/unit-dev-reports-${mode}"]) && alltrue([for r in values(local.broker_package_readers) : r.version_id == "reviewed-v1"])
+    error_message = "Only Plan and Security should read the exact approved package version."
+  }
+}
+
+run "reject_apply_as_extra_protected_package_reader" {
+  command = plan
+  variables {
+    broker_artifacts = {
+      reports = {
+        github               = { repository = "example/platform", environment = "reports-publish" }
+        protected_deployment = true
+        approved_package     = { key = "broker-artifacts/reports/123/1/broker.zip", version_id = "reviewed-v1" }
+        deployment_role_arns = [for mode in ["plan", "security", "apply"] : "arn:aws:iam::123456789012:role/application-deployment/unit-dev-reports-${mode}"]
+      }
+    }
+  }
+  expect_failures = [var.broker_artifacts]
+}
