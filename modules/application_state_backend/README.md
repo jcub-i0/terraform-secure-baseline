@@ -2,16 +2,22 @@
 
 Bootstrap-owned encrypted, versioned application state storage with separate Plan, Apply and administrator access. Workload retirement preserves state history and its encryption key.
 
+Optional `access.release_role_arn` adds the exact application Release role
+under `/application-deployment/` to the state writers and S3-mediated key users.
+It can delete the lock only. It receives no state deletion, administration or
+policy repair rights. Leave it unset for combined deployments. Keep Security
+and Promotion out of backend access.
+
 Optional `access.retirement_plan_role_arn` admits a separate retirement planner to
 backend reads and locking. It does not receive the state-write exemption held by
-Apply/retirement execution, or permission to delete state history.
+Apply, Release and retirement execution, or permission to delete state history.
 
 ## Retained access recovery
 
 Optional `access.access_recovery_role_arns` defaults to an empty set. Supply exact,
 existing IAM role ARNs in the same account and partition, retained outside
 application/foundation retirement. Keep these roles separate from administrators,
-Plan, Apply, retirement execution, and retirement planning. The module validates
+Plan, Apply, Release, retirement execution, and retirement planning. The module validates
 that separation and the account/partition scope. The role must exist before these
 resource policies are applied; do not use a wildcard or an STS session ARN.
 
