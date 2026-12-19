@@ -4,11 +4,11 @@ resource "aws_iam_role" "retirement" {
   name                 = "${var.name_prefix}-retire"
   path                 = "/application-deployment/"
   assume_role_policy   = data.aws_iam_policy_document.retirement_trust[0].json
-  permissions_boundary = aws_iam_role.deployment["apply"].permissions_boundary
+  permissions_boundary = local.split_deployment ? aws_iam_policy.protected_boundary["retire"].arn : aws_iam_role.deployment["apply"].permissions_boundary
   tags                 = local.tags
 }
 
-# Reuse the exact existing Apply grants; the boundary remains a ceiling only.
+# Reuse existing grants under the retirement ceiling. Never attach a specialist boundary as a grant.
 resource "aws_iam_role_policy_attachment" "retirement" {
   for_each = local.retirement_policy_arns
 
