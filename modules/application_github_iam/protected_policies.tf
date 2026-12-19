@@ -20,10 +20,31 @@ locals {
   } : {}
 }
 
+# Retirement shares the runtime grants. Restrict Security independently in
+# its permissions boundary and inline guard so retirement can still clean up.
+data "aws_iam_policy_document" "security_denials" {
+  count = local.split_deployment ? 1 : 0
+
+  statement {
+    effect    = "Deny"
+    actions   = ["iam:DeleteRole", "iam:UpdateAssumeRolePolicy"]
+    resources = ["*"]
+  }
+
+  statement {
+    effect    = "Deny"
+    actions   = ["iam:PutRolePolicy", "iam:DeleteRolePolicy"]
+    resources = ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*-launcher"]
+  }
+}
+
 data "aws_iam_policy_document" "protected_guard" {
   for_each = local.split_deployment ? toset(["apply", "security", "release", "promotion"]) : toset([])
 
-  source_policy_documents = [data.aws_iam_policy_document.deployment_denials.json]
+  source_policy_documents = concat(
+    [data.aws_iam_policy_document.deployment_denials.json],
+    each.key == "security" ? [data.aws_iam_policy_document.security_denials[0].json] : []
+  )
 
   dynamic "statement" {
     for_each = contains(["apply", "release"], each.key) ? [] : [var.backend]

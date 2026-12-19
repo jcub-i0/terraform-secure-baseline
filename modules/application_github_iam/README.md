@@ -71,10 +71,19 @@ Keep the exact ARNs and safeguards when resolving a size failure.
   re-read the result before reopening admission. Never expose raw role
   credentials to application code.
 - Treat switching an existing installation as a separate, fenced migration.
-  Bootstrap must handle trust changes. Security may create bounded runtime
-  roles but cannot edit their trust or write launcher inline policies.
   Account roots replace Apply with Security as the broker package reader.
   The package version and authorization conditions remain pinned.
+- Security can create a missing registered runtime role with its paired
+  boundary. `CreateRole` also sets the initial trust policy. The boundary
+  limits the role's permissions but cannot verify who may assume it. Require
+  the protected executor to verify the approved trust document before creation
+  and read it back afterward. Treat an unexpectedly missing role as a recovery
+  event requiring review. Bootstrap handles changes to existing trust.
+- Security's boundary and inline guard each deny role deletion, trust updates
+  and both writes and deletes of launcher inline policies. Security retains
+  policy management on other registered runtime roles. Promotion updates
+  launcher policies. Follow the [retirement sequence](#optional-retirement-executor)
+  for removal.
 - Register only the Release ARN from `protected_role_arns` as the additional
   backend writer via `access.release_role_arn`. No deployment writer may
   delete state. Keep provider credentials isolated from backend credentials.
@@ -376,7 +385,10 @@ the disabled state.
 
 ## Tests
 
-Coverage includes **53 module plan-only tests** across
+The [protected deployment tests](tests/full_deployment.tftest.hcl) check
+Security's boundary and inline guard independently. They also verify bounded
+role creation, launcher promotion and the exact grants retained for retirement.
+Other plan-only tests cover
 [deployment](tests/deployment.tftest.hcl),
 [runtime authority](tests/runtime_authority.tftest.hcl),
 [completion delivery](tests/completion_delivery.tftest.hcl),
@@ -424,7 +436,17 @@ and artifact reads with its own configuration and removal actions. It does
 not inherit the completed Plan document. Plan-only foundation contract and
 API service resources stay out of the executor's boundary.
 
-Register its `retirement_role_arn` in the application's state backend and, when
+For protected retirement, fence ordinary writers, including Security, before
+removing any runtime roles. Keep each role registered until Retirement has
+removed its inline policies, detached its approved managed policies and deleted
+the role. Removing the registration first revokes the required cleanup grants.
+While the registration remains, Security could recreate a missing role. Keep
+the fence in place through interruptions until bootstrap removes the retired
+registrations and boundaries and verifies that the roles and grants are gone.
+Without a retirement executor, removal requires separately authorized cleanup.
+Security cannot perform it.
+
+Register the executor's `retirement_role_arn` in the application's state backend and, when
 fencing is configured, in the retained-authority inventory. Account roots enforce
 separate trust from their other registered execution and operational environments.
 This identity does not establish drain, approve a saved plan, disable table deletion

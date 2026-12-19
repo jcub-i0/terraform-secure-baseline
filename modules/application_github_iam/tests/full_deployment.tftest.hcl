@@ -229,11 +229,43 @@ run "per_workload_policies_fit_deployment_boundaries" {
       toset(keys(aws_iam_role_policy.protected_guard)) == toset(["apply", "security", "release", "promotion"]) &&
       alltrue([for mode, guard in aws_iam_role_policy.protected_guard : (
         guard.role == "${var.name_prefix}-${mode}" &&
-        length(jsondecode(guard.policy).Statement) == (contains(["security", "promotion"], mode) ? 2 : 1) &&
+        length(jsondecode(guard.policy).Statement) == lookup({ security = 4, promotion = 2 }, mode, 1) &&
         alltrue([for s in jsondecode(guard.policy).Statement : s.Effect == "Deny" && !can(s.Condition)])
       )])
     )
     error_message = "Each writer needs its own unconditional deny-only guard. Only Security and Promotion receive the additional backend denial."
+  }
+
+  assert {
+    condition = alltrue([for p in [aws_iam_policy.protected_boundary["security"], aws_iam_role_policy.protected_guard["security"]] : (
+      anytrue([for s in jsondecode(p.policy).Statement :
+        s.Effect == "Deny" && !can(s.Condition) && s.Resource == "*" &&
+        toset(flatten([s.Action])) == toset(["iam:DeleteRole", "iam:UpdateAssumeRolePolicy"])
+      ]) &&
+      anytrue([for s in jsondecode(p.policy).Statement :
+        s.Effect == "Deny" && !can(s.Condition) && s.Resource == "arn:aws:iam::123456789012:role/${var.name_prefix}-*-launcher" &&
+        toset(flatten([s.Action])) == toset(["iam:PutRolePolicy", "iam:DeleteRolePolicy"])
+      ])
+    )])
+    error_message = "Security's boundary and guard must each deny role deletion, trust changes and launcher inline policy writes and deletes."
+  }
+
+  assert {
+    condition = (
+      alltrue([for s in jsondecode(aws_iam_policy.protected_boundary["security"].policy).Statement :
+        !contains(flatten([s.Action]), "iam:DeleteRole") if s.Effect == "Allow"
+      ]) &&
+      anytrue([for s in jsondecode(aws_iam_policy.protected_boundary["security"].policy).Statement :
+        s.Effect == "Allow" && contains(flatten([s.Action]), "iam:CreateRole") &&
+        s.Resource == "arn:aws:iam::123456789012:role/${var.name_prefix}-*" &&
+        try(s.Condition.ArnLike["iam:PermissionsBoundary"], "") == "arn:aws:iam::123456789012:policy/application-runtime/${var.name_prefix}-*-boundary"
+      ]) &&
+      anytrue([for s in jsondecode(aws_iam_policy.protected_boundary["security"].policy).Statement :
+        s.Effect == "Allow" && contains(flatten([s.Resource]), "arn:aws:iam::123456789012:role/${var.name_prefix}-*") &&
+        contains(flatten([s.Action]), "iam:PutRolePolicy") && contains(flatten([s.Action]), "iam:DeleteRolePolicy")
+      ])
+    )
+    error_message = "Security must retain bounded creation and non-launcher policy management without a role deletion Allow."
   }
 
   assert {
@@ -325,11 +357,31 @@ run "per_workload_policies_fit_deployment_boundaries" {
 
   assert {
     condition = (
+      alltrue([for action in ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy"] : {
+        for s in flatten([for p in values(aws_iam_policy.runtime_role_management) : jsondecode(p.policy).Statement]) :
+        s.Resource => s.Condition.ArnEquals["iam:PermissionsBoundary"] if s.Effect == "Allow" && contains(flatten([s.Action]), action)
+        } == {
+        for name in keys(var.runtime_roles) :
+        "arn:aws:iam::123456789012:role/${name}" => "arn:aws:iam::123456789012:policy/application-runtime/${name}-boundary"
+      }]) &&
+      alltrue([for group in keys(aws_iam_policy.runtime_role_management) :
+        aws_iam_role_policy_attachment.retirement["runtime_roles/${group}"].role == "${var.name_prefix}-retire"
+      ]) &&
+      anytrue([for s in jsondecode(aws_iam_policy.protected_boundary["retire"].policy).Statement :
+        s.Effect == "Allow" && contains(flatten([s.Resource]), "arn:aws:iam::123456789012:role/${var.name_prefix}-*") &&
+        contains(flatten([s.Action]), "iam:DeleteRole") && contains(flatten([s.Action]), "iam:DeleteRolePolicy")
+      ])
+    )
+    error_message = "Shared grants must pair every role with its own boundary. Retirement must retain role and inline policy deletion."
+  }
+
+  assert {
+    condition = (
       anytrue([for s in jsondecode(aws_iam_role_policy.retirement_fence[0].policy).Statement :
         s.Effect == "Deny" && try(s.Condition.ArnEquals["iam:PolicyARN"], "") == "arn:aws:iam::aws:policy/AWSDenyAll"
       ]) &&
       anytrue([for s in jsondecode(aws_iam_role_policy.retirement_fence[0].policy).Statement :
-        s.Effect == "Deny" && s.Resource == "*" && try(contains(s.NotAction, "iam:DeleteRole") &&
+        s.Effect == "Deny" && s.Resource == "*" && try(contains(s.NotAction, "iam:DeleteRole") && contains(s.NotAction, "iam:DeleteRolePolicy") &&
           contains(s.NotAction, "dynamodb:UpdateTable") && !contains(s.NotAction, "iam:PutRolePolicy") &&
         !contains(s.NotAction, "iam:PassRole") && !contains(s.NotAction, "ecs:RegisterTaskDefinition"), false)
       ])

@@ -29,22 +29,21 @@ locals {
   # encryption context and grant conditions. No state credentials here.
   security_ceiling = !local.split_deployment ? null : jsonencode({
     Version = "2012-10-17"
-    Statement = concat(local.deployment_denials, [
-      local.apply_statements.RuntimeRoleCreation,
-      {
-        Effect = "Allow"
-        Action = concat(
-          [for a in local.apply_statements.ApplicationConfiguration.Action : a if startswith(a, "iam:") && a != "iam:*RolePolicy"],
-          ["iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy"]
-        )
-        Resource = [for r in local.apply_statements.ApplicationConfiguration.Resource : r if split(":", r)[2] == "iam"]
-      },
-      {
-        Effect   = "Deny"
-        Action   = ["iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy"]
-        Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*-launcher"
-      }
-      ], [for s in jsondecode(data.aws_iam_policy_document.runtime_iam["apply"].json).Statement : s if s.Action == "iam:PassRole"],
+    Statement = concat(
+      local.deployment_denials,
+      jsondecode(data.aws_iam_policy_document.security_denials[0].json).Statement,
+      [
+        local.apply_statements.RuntimeRoleCreation,
+        {
+          Effect = "Allow"
+          Action = concat(
+            [for a in local.apply_statements.ApplicationConfiguration.Action : a if startswith(a, "iam:") && !contains(["iam:*RolePolicy", "iam:DeleteRole"], a)],
+            ["iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+          )
+          Resource = [for r in local.apply_statements.ApplicationConfiguration.Resource : r if split(":", r)[2] == "iam"]
+        }
+      ],
+      [for s in jsondecode(data.aws_iam_policy_document.runtime_iam["apply"].json).Statement : s if s.Action == "iam:PassRole"],
       [for s in flatten([for mode, doc in data.aws_iam_policy_document.broker_lambda : jsondecode(doc.json).Statement if mode == "apply"]) :
         { for k, v in s : k => v if k != "Sid" }
       ]
