@@ -49,6 +49,7 @@ module "application_github_iam" {
   environment                        = var.environment
   oidc_provider_arn                  = try(module.platform_github_iam[0].oidc_provider_arn, null)
   github                             = each.value.github
+  protected_deployment               = each.value.protected_deployment
   retirement_environment             = each.value.retirement_environment
   retirement_plan_environment        = each.value.retirement_plan_environment
   backend                            = each.value.backend
@@ -60,6 +61,19 @@ module "application_github_iam" {
   scheduler_infrastructure           = each.value.scheduler_infrastructure
   ecs_task_infrastructure            = each.value.ecs_task_infrastructure
   foundation_contract_parameter_name = each.value.foundation_contract_parameter_name
+}
+
+locals {
+  protected_modes = ["security", "release", "promotion"]
+  protected_subjects = flatten([for app in values(var.application_deployments) : [
+    for mode in local.protected_modes :
+    lower("repo:${app.github.repository}:environment:${replace(app.protected_deployment[mode].environment, ":", "%3A")}")
+  ] if app.protected_deployment != null])
+  broker_reader_modes = { for application, app in var.application_deployments : application => compact([
+    "plan", app.protected_deployment == null ? "apply" : "security",
+    app.retirement_environment == null ? null : "retire",
+    app.retirement_plan_environment == null ? null : "retire-plan"
+  ]) }
 }
 
 # Bootstrap retains coordination infrastructure across foundation/application retirement.
@@ -79,9 +93,10 @@ module "release_coordination" {
 
   broker_artifacts = {
     for application, github in var.release_coordination.broker_artifact_publishers : application => {
-      github = github
+      github               = github
+      protected_deployment = try(var.application_deployments[application].protected_deployment, null) != null
       deployment_role_arns = toset([
-        for mode in concat(["plan", "apply"], try(var.application_deployments[application].retirement_environment, null) == null ? [] : concat(["retire"], try(var.application_deployments[application].retirement_plan_environment, null) == null ? [] : ["retire-plan"])) : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${local.name_prefix}-${application}-${mode}"
+        for mode in lookup(local.broker_reader_modes, application, []) : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/application-deployment/${local.name_prefix}-${application}-${mode}"
       ])
       approved_package = try(var.application_deployments[application].broker_lambda, null) == null ? null : {
         key        = trimprefix(var.application_deployments[application].broker_lambda.artifact.object_arn, "arn:${data.aws_partition.current.partition}:s3:::${coalesce(var.release_coordination.artifact_bucket_name, "${local.name_prefix}-${data.aws_caller_identity.current.account_id}-release-plans")}/")
