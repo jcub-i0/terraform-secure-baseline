@@ -75,11 +75,33 @@ data "aws_iam_policy_document" "runtime_boundary" {
   }
 }
 
+locals {
+  # Compact only the protected broker, after the provider has composed the
+  # approved input, evidence access and mandatory denials. Preserve policy
+  # metadata and every statement field other than its optional label.
+  runtime_boundary_json = {
+    for name, doc in data.aws_iam_policy_document.runtime_boundary :
+    name => local.split_deployment && name == "${var.name_prefix}-job-broker-execution" ? jsonencode(merge(
+      jsondecode(doc.json),
+      { Statement = [
+        for s in jsondecode(doc.json).Statement : { for k, v in s : k => v if k != "Sid" }
+      ] }
+    )) : jsonencode(jsondecode(doc.json))
+  }
+}
+
 resource "aws_iam_policy" "runtime_boundary" {
   for_each = var.runtime_roles
 
   name   = "${each.key}-boundary"
   path   = "/application-runtime/"
-  policy = data.aws_iam_policy_document.runtime_boundary[each.key].json
+  policy = local.runtime_boundary_json[each.key]
   tags   = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = length(local.runtime_boundary_json[each.key]) <= 6144
+      error_message = "Runtime boundary for ${each.key} uses ${length(local.runtime_boundary_json[each.key])} characters after composition. The managed policy limit is 6,144."
+    }
+  }
 }

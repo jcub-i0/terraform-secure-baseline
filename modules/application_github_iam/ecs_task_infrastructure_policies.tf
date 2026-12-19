@@ -27,7 +27,17 @@ data "aws_iam_policy_document" "ecs_task_infrastructure" {
       ], each.key == "apply" ? [
       "ecs:RegisterTaskDefinition", "ecs:TagResource", "ecs:UntagResource",
     ] : [])
-    resources = local.ecs_task_definition_arns
+    resources = concat(local.ecs_task_definition_arns, each.key == "plan" && local.release_service != null ? [local.service_family] : [])
+  }
+
+  dynamic "statement" {
+    for_each = each.key == "plan" && local.release_service != null ? [local.service_arn] : []
+    content {
+      sid       = "ReadApprovedService"
+      effect    = "Allow"
+      actions   = ["ecs:DescribeServices", "ecs:ListTagsForResource"]
+      resources = [statement.value]
+    }
   }
 
   # Regional DescribeLogGroups is already supplied by broker infrastructure.

@@ -68,6 +68,7 @@ run "legacy_fixed_service" {
   assert {
     condition = (
       length(aws_ecs_task_definition.task_definitions) == 1 &&
+      !aws_ecs_task_definition.task_definitions["api"].skip_destroy &&
       length(aws_ecs_service.services) == 1 &&
       length(aws_ecs_service.autoscaled_services) == 0
     )
@@ -145,6 +146,7 @@ run "legacy_autoscaled_service" {
   assert {
     condition = (
       length(aws_ecs_service.services) == 0 &&
+      !aws_ecs_task_definition.task_definitions["api"].skip_destroy &&
       length(aws_ecs_service.autoscaled_services) == 1 &&
       length(aws_ecs_task_definition.task_definitions) == 1 &&
       length(aws_appautoscaling_target.ecs_services) == 1

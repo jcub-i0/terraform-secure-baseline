@@ -34,6 +34,7 @@ variable "application_state_backends" {
       apply_role_arn            = string
       administrator_role_arns   = set(string)
       access_recovery_role_arns = optional(set(string), [])
+      release_role_arn          = optional(string)
       retirement_role_arn       = optional(string)
       retirement_plan_role_arn  = optional(string)
     })

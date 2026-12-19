@@ -21,6 +21,14 @@ output "application_deployment_roles" {
   }
 }
 
+output "application_protected_role_arns" {
+  description = "Opt-in Security, Release and Promotion roles by application."
+  value = {
+    for application, deployment in module.application_github_iam :
+    application => deployment.protected_role_arns if var.application_deployments[application].protected_deployment != null
+  }
+}
+
 output "application_runtime_permissions_boundary_arns" {
   description = "Account-owned runtime boundaries, keyed by application and exact runtime role name."
   value = {
