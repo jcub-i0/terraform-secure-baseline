@@ -30,7 +30,10 @@ data "aws_iam_policy_document" "deployment_boundary" {
     each.key == "plan" && var.foundation_contract_parameter_name != null ? [
       data.aws_iam_policy_document.foundation_contract[0].json
     ] : [],
-    [data.aws_iam_policy_document.deployment_denials.json],
+    [
+      data.aws_iam_policy_document.deployment_denials.json,
+      data.aws_iam_policy_document.application_boundary_support[each.key].json,
+    ],
   )
 
   dynamic "statement" {
@@ -99,59 +102,10 @@ data "aws_iam_policy_document" "deployment_boundary" {
       ) : lookup(local.deployment_boundary_action_groups[each.key], action, action)
     ])
 
-    resources = distinct(concat(
-      each.key == "plan" && local.release_service != null ? [local.service_family, local.service_arn] : [], [
-        # Compact broker namespaces only in this ceiling. Exact grants still
-        # select individual queues and the one broker log group; the log pattern
-        # covers both ARN forms and can also match names with a broker suffix.
-        "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-job-*",
-        local.broker_ledger_arn, "${local.broker_log_group_arn}*",
-      ], var.broker_completion_delivery == null ? [] : [local.broker_completion_rule_arn],
-      var.broker_completion_delivery == null && var.scheduler_infrastructure == null ? [] : [
-        "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_account}:alarm:${var.name_prefix}-*",
-        ], var.scheduler_infrastructure == null ? [] : [
-        local.scheduler_group_arn,
-        "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_account}:schedule/${local.scheduler_group_name}/${var.name_prefix}-*",
-        "arn:${data.aws_partition.current.partition}:sqs:${local.regional_account}:${var.name_prefix}-*-scheduler-dlq",
-        ], local.runtime_enabled ? concat([
-          "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-*",
-          "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${var.name_prefix}-*-boundary",
-      ], flatten([for role in values(var.runtime_roles) : tolist(role.managed_policy_arns)])) : [],
-      var.broker_lambda == null ? [] : [local.broker_function_arn],
-      var.ecs_task_infrastructure == null ? [] : [
-        "arn:${data.aws_partition.current.partition}:ecs:${local.regional_account}:task-definition/${var.name_prefix}-job-*:*",
-        "arn:${data.aws_partition.current.partition}:logs:${local.regional_account}:log-group:/aws/ecs/${var.name_prefix}/jobs/*",
-      ],
-    ))
-  }
-
-  statement {
-    sid    = "RegionalDiscovery"
-    effect = "Allow"
-    actions = concat(
-      ["logs:DescribeLogGroups"],
-      var.ecs_task_infrastructure == null ? [] : ["ecs:DescribeTaskDefinition"],
+    resources = concat(
+      each.key == "plan" && local.release_service != null ? [local.service_family, local.service_arn] : [],
+      local.application_configuration_resources,
     )
-    resources = ["*"]
-
-    condition {
-      test     = "StringEquals"
-      variable = "aws:RequestedRegion"
-      values   = [data.aws_region.current.region]
-    }
-  }
-
-  # The exact grants retain service, encryption-context and grant conditions.
-  # Backend key access remains separately constrained above.
-  statement {
-    sid    = "ApplicationKeys"
-    effect = "Allow"
-    actions = each.key == "apply" ? [
-      "kms:DescribeKey", "kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*",
-      "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:CreateGrant",
-    ] : ["kms:DescribeKey", "kms:Decrypt"]
-
-    resources = local.application_key_arns
   }
 
   dynamic "statement" {
@@ -170,6 +124,42 @@ data "aws_iam_policy_document" "deployment_boundary" {
         values   = ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/application-runtime/${var.name_prefix}-*-boundary"]
       }
     }
+  }
+}
+
+# Explicitly shared discovery, key, mapping and versioned artifact access.
+# The read form is also used by retirement. Keep Plan-only statements in
+# deployment_boundary so they cannot flow into the retirement boundary.
+data "aws_iam_policy_document" "application_boundary_support" {
+  for_each = local.deployment_boundary_enabled ? local.deployment_environments : {}
+
+  statement {
+    sid    = "RegionalDiscovery"
+    effect = "Allow"
+    actions = concat(
+      ["logs:DescribeLogGroups"],
+      var.ecs_task_infrastructure == null ? [] : ["ecs:DescribeTaskDefinition"],
+    )
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [data.aws_region.current.region]
+    }
+  }
+
+  # The exact grants retain service, encryption-context and grant conditions.
+  # Backend key access is constrained separately.
+  statement {
+    sid    = "ApplicationKeys"
+    effect = "Allow"
+    actions = each.key == "apply" ? [
+      "kms:DescribeKey", "kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*",
+      "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:CreateGrant",
+    ] : ["kms:DescribeKey", "kms:Decrypt"]
+
+    resources = local.application_key_arns
   }
 
   dynamic "statement" {

@@ -387,6 +387,25 @@ run "runtime_boundary_composition_preserves_caller_statement_ids" {
   }
 }
 
+run "oversized_task_boundary_fails_without_protected_deployment" {
+  command = plan
+  variables {
+    runtime_roles = merge(var.runtime_roles, {
+      "unit-dev-demo-archive-ecs-task" = merge(var.runtime_roles["unit-dev-demo-archive-ecs-task"], {
+        boundary_policy_json = jsonencode({
+          Version = "2012-10-17"
+          Statement = [{
+            Effect   = "Deny"
+            Action   = "s3:GetObject"
+            Resource = [for i in range(108) : "arn:aws:s3:::extra-denied-bucket/blocked-document-${i}"]
+          }]
+        })
+      })
+    })
+  }
+  expect_failures = [aws_iam_policy.runtime_boundary["unit-dev-demo-archive-ecs-task"]]
+}
+
 run "runtime_boundary_without_launchers" {
   command = plan
 

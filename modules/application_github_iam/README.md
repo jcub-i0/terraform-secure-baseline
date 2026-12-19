@@ -41,8 +41,25 @@ job. The optional `service` object selects one non-job `key`, `cluster_arn`
 and set of approved `subnet_ids`. The service name and task family both use
 `<name_prefix>-<key>`. Omitting it removes service promotion and the extra ECS
 role pair from Release. See the [complete plan-only example](tests/full_deployment.tftest.hcl).
-Its deny-all runtime inputs are test fixtures. Supply independently reviewed
-runtime ceilings for a real installation.
+The example uses synthetic runtime policies, including a representative
+broker policy for capacity tests. Supply independently reviewed runtime
+ceilings for a real installation.
+
+### Sizing a deployment
+
+Choose a concise application ID before provisioning. The prefix appears
+in each exact role, task family and schedule ARN. An additional schedule
+also adds another execution role. Check the rendered policies with the
+intended names, jobs, schedules, subnets and runtime permissions before
+onboarding or expanding a deployment. Renaming an existing application
+can replace resources and requires separate migration planning.
+
+The seven-job test with five schedules, one API and two subnets uses
+5,998 characters for Release and 5,641 for the broker with the prefix
+`customer-staging-application`. These are fixture sizes, not a job quota.
+The `demo-staging-application` test also fits an eighth unscheduled job.
+The 6,144-character limit applies separately to each managed policy.
+Keep the exact ARNs and safeguards when resolving a size failure.
 
 ### Before enabling protected execution
 
@@ -139,6 +156,10 @@ removal and managed-policy administration are explicitly denied.
 
 Each generated runtime boundary preserves the supplied ceiling's statements and
 adds a Deny on direct broker invocation, including its versions and aliases.
+In protected deployments only the broker boundary omits statement IDs from
+the final policy. The source documents keep their labels. Every runtime
+boundary is checked for size after adding evidence access and mandatory
+denials, so a caller's input can fit while the final policy exceeds the limit.
 It also denies assumption of registered launcher roles. Only the broker execution
 role can avoid that launcher Deny, using the expected unqualified broker function
 ARN in `lambda:SourceFunctionArn`; missing or different context is denied.
@@ -396,6 +417,12 @@ keeps the exact grants behind a dedicated retirement boundary and an independent
 role-level denial of ordinary deployment writes. This limits execution to
 inspection, backend access, approved preparation and removal. Both configurations
 deny detaching AWS `AWSDenyAll` to preserve writer quarantine.
+
+The protected retirement boundary combines the application writer's backend
+permissions, mandatory deployment denials and shared discovery, key, mapping
+and artifact reads with its own configuration and removal actions. It does
+not inherit the completed Plan document. Plan-only foundation contract and
+API service resources stay out of the executor's boundary.
 
 Register its `retirement_role_arn` in the application's state backend and, when
 fencing is configured, in the retained-authority inventory. Account roots enforce

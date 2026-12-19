@@ -52,7 +52,7 @@ data "aws_iam_policy_document" "runtime_iam" {
       for service in compact(values(local.runtime_pass_services)) : service
       if !local.split_deployment || (service == "lambda.amazonaws.com" && var.broker_lambda != null)
     ]) : toset([])
-    
+
     content {
       effect    = "Allow"
       actions   = ["iam:PassRole"]

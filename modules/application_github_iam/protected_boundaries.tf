@@ -51,45 +51,19 @@ locals {
     )
   })
 
-  # Retirement keeps the existing read ceiling, swaps in backend write access
-  # and adds only the removal/preparation verbs needed by the exact grants.
-  # No creation, launch, role passing, code replacement or policy promotion.
-  plan_configuration = one([
-    for s in flatten([for mode, doc in data.aws_iam_policy_document.deployment_boundary : jsondecode(doc.json).Statement if mode == "plan" && local.split_deployment]) :
-    s if try(s.Sid, "") == "ApplicationConfiguration"
-  ])
-  retirement_ceiling = !local.split_deployment || var.retirement_environment == null ? null : jsonencode({
-    Version = "2012-10-17"
-    Statement = concat(local.backend_statements, [
-      for s in jsondecode(data.aws_iam_policy_document.deployment_boundary["plan"].json).Statement :
-      { for k, v in s : k => v if k != "Sid" }
-      if !startswith(try(s.Sid, ""), "Backend") && !contains(["FoundationContractRead", "ApplicationConfiguration"], try(s.Sid, ""))
-      ], [{
-        Effect = "Allow"
-        Action = concat(local.plan_configuration.Action, [
-          "sqs:DeleteQueue", "sqs:SetQueueAttributes", "dynamodb:DeleteTable", "dynamodb:UpdateTable",
-          "logs:DeleteLogGroup", "logs:DeleteMetricFilter", "logs:DeleteRetentionPolicy",
-          "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:ListInstanceProfilesForRole",
-          ], var.broker_lambda == null ? [] : ["lambda:DeleteFunction"],
-          var.broker_completion_delivery == null ? [] : ["events:DeleteRule", "events:RemoveTargets"],
-          var.scheduler_infrastructure == null ? [] : ["scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup"],
-          var.scheduler_infrastructure == null && var.broker_completion_delivery == null ? [] : ["cloudwatch:DeleteAlarms"]
-        )
-        Resource = local.apply_statements.ApplicationConfiguration.Resource
-        }], var.broker_lambda == null ? [] : [{
-        Effect    = "Allow"
-        Action    = "lambda:DeleteEventSourceMapping"
-        Resource  = local.broker_mapping_arn
-        Condition = { ArnEquals = { "lambda:FunctionArn" = local.broker_function_arn } }
-      }]
-    )
-  })
-
   protected_ceilings = !local.split_deployment ? {} : merge({
     security  = local.security_ceiling
     release   = data.aws_iam_policy_document.routine_boundary["release"].minified_json
     promotion = data.aws_iam_policy_document.routine_boundary["promotion"].minified_json
-  }, var.retirement_environment == null ? {} : { retire = local.retirement_ceiling })
+    }, var.retirement_environment == null ? {} : {
+    retire = jsonencode({
+      Version = "2012-10-17"
+      Statement = [
+        for s in jsondecode(data.aws_iam_policy_document.retirement_boundary[0].json).Statement :
+        { for k, v in s : k => v if k != "Sid" }
+      ]
+    })
+  })
 }
 
 # Release and Promotion use their exact grant plus the mandatory denials.
@@ -100,4 +74,58 @@ data "aws_iam_policy_document" "routine_boundary" {
     local.protected_grants[each.key],
     data.aws_iam_policy_document.deployment_denials.json,
   ]
+}
+
+# Retirement owns its configuration verbs. Changes to Plan grants, the
+# foundation contract or statement labels must not expand them implicitly.
+data "aws_iam_policy_document" "retirement_boundary" {
+  count = local.split_deployment && var.retirement_environment != null ? 1 : 0
+
+  source_policy_documents = [
+    data.aws_iam_policy_document.backend_permissions["apply"].json,
+    data.aws_iam_policy_document.deployment_denials.json,
+    data.aws_iam_policy_document.application_boundary_support["plan"].json,
+  ]
+
+  statement {
+    effect = "Allow"
+    actions = concat(
+      [
+        "sqs:GetQueue*", "sqs:ListQueueTags", "sqs:DeleteQueue", "sqs:SetQueueAttributes",
+        "dynamodb:Describe*", "dynamodb:ListTagsOfResource", "dynamodb:DeleteTable", "dynamodb:UpdateTable",
+        "logs:ListTagsForResource", "logs:DescribeMetricFilters", "logs:DeleteLogGroup", "logs:DeleteMetricFilter", "logs:DeleteRetentionPolicy",
+        "iam:GetRole*", "iam:GetPolicy*", "iam:List*", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:ListInstanceProfilesForRole",
+        "ecs:ListTagsForResource",
+      ],
+      local.release_service == null ? [] : ["ecs:DescribeServices"],
+      var.broker_lambda == null ? [] : ["lambda:GetFunction*", "lambda:List*", "lambda:DeleteFunction"],
+      var.broker_completion_delivery == null ? [] : [
+        "events:DescribeRule", "events:ListTargetsByRule", "events:ListTagsForResource", "events:DeleteRule", "events:RemoveTargets",
+      ],
+      var.scheduler_infrastructure == null ? [] : [
+        "scheduler:GetSchedule", "scheduler:GetScheduleGroup", "scheduler:ListTagsForResource",
+        "scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup",
+      ],
+      var.scheduler_infrastructure == null && var.broker_completion_delivery == null ? [] : [
+        "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:DeleteAlarms",
+      ],
+    )
+    resources = local.application_configuration_resources
+  }
+
+  dynamic "statement" {
+    for_each = var.broker_lambda == null ? [] : [true]
+
+    content {
+      effect    = "Allow"
+      actions   = ["lambda:DeleteEventSourceMapping"]
+      resources = [local.broker_mapping_arn]
+
+      condition {
+        test     = "ArnEquals"
+        variable = "lambda:FunctionArn"
+        values   = [local.broker_function_arn]
+      }
+    }
+  }
 }

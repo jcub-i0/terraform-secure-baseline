@@ -102,8 +102,8 @@ variables {
     alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:demo-staging-secops"
   }
 
-  # Deployment policy size depends on role names and approved policy ARNs.
-  # Keep the independent runtime ceilings deny-all as in runtime_authority.
+  # Most runs isolate deployment policy sizing with deny-only runtime inputs.
+  # The capacity tests below also exercise a representative broker ceiling.
   runtime_roles = {
     for suffix in concat(
       ["job-broker-execution", "api-ecs-execution", "api-ecs-task"],
@@ -551,6 +551,10 @@ run "longer_prefix_fits_six_workload_policies" {
       service = merge(var.protected_deployment.service, { cluster_arn = "arn:aws:ecs:us-east-1:123456789012:cluster/customer-staging-ecs" })
     })
     runtime_roles = { for name, role in var.runtime_roles : replace(name, "demo-staging-", "customer-staging-") => merge(role, {
+      boundary_policy_json = endswith(name, "-job-broker-execution") ? templatefile("tests/fixtures/broker-boundary.json.tftpl", {
+        name_prefix = "customer-staging-application"
+        job_keys    = var.ecs_task_infrastructure.job_keys
+      }) : role.boundary_policy_json
       managed_policy_arns = [for arn in role.managed_policy_arns : replace(arn, "demo-staging-", "customer-staging-")]
     }) }
   }
@@ -562,8 +566,111 @@ run "longer_prefix_fits_six_workload_policies" {
       values(aws_iam_policy.broker_lambda), values(aws_iam_policy.broker_completion_delivery),
       values(aws_iam_policy.scheduler_infrastructure), values(aws_iam_policy.ecs_task_infrastructure)
     ) : length(jsonencode(jsondecode(policy.policy))) <= 6144])
-    error_message = "The full 28-character prefix must fit without dropping any workload."
+    error_message = "The customer prefix must fit without dropping any workload."
   }
+
+  assert {
+    condition = (
+      length(aws_iam_policy.protected_boundary["release"].policy) <= 5998 &&
+      length(aws_iam_policy.runtime_boundary["${var.name_prefix}-job-broker-execution"].policy) <= 5641 &&
+      alltrue([for name, doc in data.aws_iam_policy_document.runtime_boundary :
+        jsondecode(aws_iam_policy.runtime_boundary[name].policy).Statement == [
+          for s in jsondecode(doc.json).Statement : { for k, v in s : k => v if k != "Sid" }
+        ] if name == "${var.name_prefix}-job-broker-execution"
+      ])
+    )
+    error_message = "Review any growth beyond the measured seven-job sizes. Only broker statement IDs may be removed after composition."
+  }
+}
+
+run "retirement_does_not_inherit_plan_statements" {
+  command = plan
+
+  # Replace the finished Plan document with unrelated reads, including a
+  # SID-less statement and a label that would have bypassed the old filter.
+  override_data {
+    target = data.aws_iam_policy_document.deployment_boundary["plan"]
+    values = {
+      json = <<-JSON
+        {"Version":"2012-10-17","Statement":[
+          {"Effect":"Allow","Action":"ssm:GetParameter","Resource":"arn:aws:ssm:us-east-1:123456789012:parameter/plan-only"},
+          {"Sid":"ApplicationBackendLock","Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::plan-only/lock"}
+        ]}
+      JSON
+    }
+  }
+
+  assert {
+    condition = (
+      strcontains(aws_iam_policy.deployment_boundary["plan"].policy, "plan-only") &&
+      !strcontains(aws_iam_policy.protected_boundary["retire"].policy, "plan-only") &&
+      !strcontains(aws_iam_policy.protected_boundary["retire"].policy, "ssm:") &&
+      !strcontains(aws_iam_policy.protected_boundary["retire"].policy, ":service/demo-staging-ecs/") &&
+      !strcontains(aws_iam_policy.protected_boundary["retire"].policy, ":task-definition/${var.name_prefix}-api:") &&
+      alltrue([for s in concat(
+        jsondecode(data.aws_iam_policy_document.backend_permissions["apply"].json).Statement,
+        jsondecode(data.aws_iam_policy_document.deployment_denials.json).Statement,
+        jsondecode(data.aws_iam_policy_document.application_boundary_support["plan"].json).Statement,
+        ) : length([for actual in jsondecode(aws_iam_policy.protected_boundary["retire"].policy).Statement :
+          actual if actual == { for k, v in s : k => v if k != "Sid" }
+      ]) == 1])
+    )
+    error_message = "Retirement must independently include the exact writer backend, denials and reviewed reads once, without Plan-only resources."
+  }
+}
+
+run "eighth_unscheduled_job_fits_demo_prefix" {
+  command = plan
+  variables {
+    ecs_task_infrastructure = { job_keys = setunion(var.ecs_task_infrastructure.job_keys, ["audit"]) }
+    runtime_roles = merge(var.runtime_roles, {
+      for suffix in ["ecs-task", "ecs-execution", "launcher"] :
+      "${var.name_prefix}-audit-${suffix}" => var.runtime_roles["${var.name_prefix}-migrate-${suffix}"]
+      }, {
+      ("${var.name_prefix}-job-broker-execution") = {
+        boundary_policy_json = templatefile("tests/fixtures/broker-boundary.json.tftpl", {
+          name_prefix = var.name_prefix
+          job_keys    = setunion(var.ecs_task_infrastructure.job_keys, ["audit"])
+        })
+        managed_policy_arns = []
+      }
+    })
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_policy.runtime_boundary) == 32 &&
+      length(aws_iam_policy.protected_boundary["release"].policy) <= 6144 &&
+      alltrue([for effect in ["Allow", "Deny"] :
+        one([for s in jsondecode(aws_iam_policy.runtime_boundary["${var.name_prefix}-job-broker-execution"].policy).Statement :
+          toset(s.Resource) if s.Action == "sts:AssumeRole" && s.Effect == effect
+        ]) == toset([for key in var.ecs_task_infrastructure.job_keys : "arn:aws:iam::123456789012:role/${var.name_prefix}-${key}-launcher"])
+      ])
+    )
+    error_message = "The eight-job broker must retain both launcher lists and the complete Release boundary must fit."
+  }
+}
+
+run "oversized_composed_broker_fails_closed" {
+  command = plan
+  variables {
+    # The supplied document alone fits. Evidence access and mandatory
+    # restrictions push the final boundary over the managed policy limit.
+    runtime_roles = merge(var.runtime_roles, {
+      ("${var.name_prefix}-job-broker-execution") = {
+        boundary_policy_json = jsonencode({
+          Version = "2012-10-17"
+          Statement = [{
+            Effect   = "Deny"
+            Action   = "s3:GetObject"
+            Resource = [for i in range(100) : "arn:aws:s3:::extra-denied-bucket/blocked-document-${i}"]
+          }]
+        })
+        managed_policy_arns = []
+      }
+    })
+  }
+  expect_failures = [aws_iam_policy.runtime_boundary["demo-staging-application-job-broker-execution"]]
 }
 
 run "oversized_protected_release_fails_closed" {
