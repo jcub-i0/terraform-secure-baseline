@@ -36,8 +36,10 @@ Optional `broker_artifacts` registrations create one candidate publisher per
 application under `broker-artifacts/<application>/` in the existing bucket/key.
 Account roots expose this through `release_coordination.broker_artifact_publishers`.
 The publisher cannot deploy or promote its output. An independently promoted
-package admits only that application's exact Plan/Apply roles and object version;
-existing plan and operator namespaces retain their restrictions. See the
+package admits that application's Plan and Apply roles to the exact object
+version. For a protected deployment the account root sets
+`broker_artifacts[application].protected_deployment` and replaces Apply with
+Security. Release and Promotion cannot read the broker package. See the
 [publication and promotion guide](../../.github/broker-artifacts/README.md).
 
 Optional `job_admission_controllers` maps registered application IDs to a separate
@@ -148,7 +150,7 @@ quiescence or authorize admission reopening.
 
 The promoted-package reader list may also include the exact optional application
 retirement role (`<name_prefix>-<application>-retire` under
-`/application-deployment/`). Plan and Apply remain required readers. The retirement
+`/application-deployment/`). The two ordinary readers remain required. The retirement
 identity receives the same exact object/version read scope, with no artifact
 publication or evidence-writing grant. Account bootstrap explicitly registers it
 as a retained authority when writer fencing is configured.
