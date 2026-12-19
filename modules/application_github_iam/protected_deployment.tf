@@ -12,18 +12,11 @@ resource "aws_iam_role" "protected" {
 # boundaries. A resource policy must never turn a provider-only job into a
 # backend client, even if it grants directly to an assumed-role session.
 resource "aws_iam_role_policy" "protected_guard" {
-  for_each = local.split_deployment ? toset(["apply", "security", "release", "promotion"]) : toset([])
+  for_each = data.aws_iam_policy_document.protected_guard
 
-  name = "${var.name_prefix}-${each.key}-guard"
-  role = each.key == "apply" ? aws_iam_role.deployment["apply"].name : aws_iam_role.protected[each.key].name
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = concat([local.apply_statements.DeploymentDenials], contains(["apply", "release"], each.key) ? [] : [{
-      Effect   = "Deny"
-      Action   = ["s3:*", "kms:*"]
-      Resource = [var.backend.bucket_arn, "${var.backend.bucket_arn}/*", var.backend.cmk_arn]
-    }])
-  })
+  name   = "${var.name_prefix}-${each.key}-guard"
+  role   = each.key == "apply" ? aws_iam_role.deployment["apply"].name : aws_iam_role.protected[each.key].name
+  policy = each.value.minified_json
 }
 
 resource "aws_iam_policy" "protected_boundary" {
