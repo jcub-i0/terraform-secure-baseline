@@ -92,7 +92,7 @@ module "ecs_job_broker" {
 
   jobs = {
     for job_key, task in module.ecs_task.task_definitions : job_key => {
-      task_definition_arn               = task.arn
+      task_definition_arn               = local.launcher_task_definition_arns[job_key]
       execution_role_arn                = task.execution_role_arn
       task_role_arn                     = task.task_role_arn
       launcher_permissions_boundary_arn = lookup(var.runtime_permissions_boundary_arns, "${local.name_prefix}-${job_key}-launcher", null)
