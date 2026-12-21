@@ -133,10 +133,11 @@ The applied state must contain an exact revision in the same family. A newly
 registered revision grants no automatic launcher permission. Legacy packages
 keep their original registration checks and omit the selection field.
 
-**Keep delivery disabled.** The current gate controller rejects opening with
-a v2 artifact. Independent catalog authorization and request-time loading are
-still pending. Legacy v1 ZIPs retain their embedded catalog and exact source,
-foundation and generation checks. The two formats cannot be interchanged.
+**Keep delivery disabled.** Both formats require [independent catalog approval](../job-admission/README.md#independent-catalog-approval)
+before opening. The gate controller checks the approval against the current
+deployment. Catalog publication and request-time enforcement remain unqualified.
+Legacy v1 ZIPs retain their embedded catalog and exact source, foundation and
+generation checks. The two formats cannot be interchanged.
 
 Application inputs cannot select their own package. An approved package may create
 the Lambda and its mappings, but concurrency remains zero, mappings and schedules

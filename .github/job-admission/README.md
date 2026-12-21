@@ -59,7 +59,7 @@ identify the workflow file. Dispatch inputs cannot change approval policy.
 | `close` | Close the gate without modifying accounting. Existing CLOSED closures keep their identity and phase. Ledger availability and current foundation eligibility are not required. |
 | `mark-fenced` | Under the same closure, require no unresolved launches. Running tracked tasks may still occupy slots. |
 | `mark-drained` | Require that closure's FENCED phase and zero unresolved launches and occupied slots. |
-| `open` | Require DRAINED, zero counters, a verified promoted/deployed package, current eligible/unowned release coordination, and reviewed qualification/fencing evidence. |
+| `open` | Require DRAINED, zero counters, the latest accepted deployment, independent catalog approval, current eligible/unowned release coordination, and reviewed qualification/fencing evidence. |
 
 Gate and accounting keys remain broker format v1, derived from application ID and
 environment, independent of release generation. The gate adds scope, table
@@ -71,7 +71,8 @@ session, and the role has no ledger `UpdateItem` or `DeleteItem` permission.
 The gate snapshot/revision is approval-bound. Counter observations are informational:
 completions may reduce them while review is pending. Fence/drain/open test the live
 counter predicates in the same transaction as the conditional gate update. Opening
-also condition-checks the referenced release ENVIRONMENT and OPERATION records.
+also condition-checks the referenced release ENVIRONMENT, OPERATION and approved
+catalog records. Closing needs only the gate, even after catalog withdrawal.
 SSM publication is reread separately; independent writer fencing must cover the
 publication race. These are observations of tracked job obligations, not general
 service quiescence or permission to deploy/destroy. `mark-fenced` does not revoke
@@ -110,15 +111,42 @@ deleted. Recreated/restored tables, lost history or orphan records require separ
 protected recovery; this controller does not zero or reconstruct accounting.
 Independent writer fencing must persist through the checks and transaction.
 
-Opening currently requires a legacy schema-v1 broker manifest. A schema-v2
-manifest contains build evidence only. Both the review adapter and the gate
-controller reject opening with that format pending independent catalog approval.
-Restrictive transitions remain available.
+## Independent catalog approval
+
+Every new opening requires a separately approved item at `catalog:v1:current`
+in the application's existing gate table. Neither the coordinator nor the gate
+controller can write it. This checkpoint implements verification only. A
+separately authorized writer, its fencing and broker request-time enforcement
+still require qualification. Keep workflows and delivery disabled.
+
+1. Establish the current deployment. The coordinator records the latest execution
+   claim for each affected application in `ENVIRONMENT.job_execution_claims`.
+   A new claim supersedes the previous one even under the same drained closure.
+   Only a successful, accepted application Apply can qualify. An earlier record
+   without this claim remains readable and closable. Run a fresh protected
+   deployment before opening. Do not backfill a claim from historical success.
+2. Review the exact catalog bytes. For v2, start from the protected build
+   catalog and replace only the closure-derived generation and each job's
+   [approved launcher revision](../broker-artifacts/README.md#selecting-launcher-revisions).
+   Use canonical UTF-8 JSON. Roles, producer permissions, networking and other
+   execution settings remain fixed. For v1, the bytes must match the promoted
+   embedded catalog digest and the original source and generation must match.
+3. The independent approval must cover the exact deployment, qualification
+   reference and job proofs. The protected review code reconstructs the binding
+   in `reviewed_deployment`. The [expected item](../../scripts/deployment/job_admission.py)
+   has schema version 1, record type `APPROVED_CATALOG`, state `APPROVED`, the
+   initialization ID, ledger ARN, **next** gate revision, admission generation,
+   `catalog_json` and its SHA-256. The `approval_sha256` and `proof_sha256`
+   fields hash the canonical approval binding and deployment's full `jobs` list.
+4. Inspection and mutation independently read and verify the approval. The final
+   gate transaction compares the entire expected item, including the catalog
+   bytes. Missing, withdrawn, stale or substituted approvals block opening.
+   A bare manifest, prepared record or review packet grants no admission.
 
 Opening reads the completed successful application OPERATION and verifies its
 GitHub Apply/outcome provenance. The protected application target configuration at
 that deployment's exact workflow SHA must equal the currently approved target,
-including promoted package manifest/receipt. Source, foundation publication/epoch,
+including package promotion and launcher selection. Foundation publication/epoch,
 generation and package/catalog digests must agree. A successful deployment before
 package promotion does not qualify. Current AWS deployment/fencing/qualification
 facts still require reviewed evidence; hashes and workflow success cannot prove

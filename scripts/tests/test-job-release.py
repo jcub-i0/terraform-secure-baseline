@@ -127,6 +127,22 @@ class JobReleaseTests(unittest.TestCase):
         self.assertEqual(self.execute('reserve')['status'], 'REJECTED')
         self.assertIsNone(self.store.records['ENVIRONMENT']['active_operation_id'])
 
+    def test_only_a_committed_claim_supersedes_its_own_application(self):
+        previous = {'billing': '1' * 64, 'reports': '2' * 64}
+        self.store.records['ENVIRONMENT']['job_execution_claims'] = deepcopy(previous)
+        self.assertEqual(self.execute('reserve')['status'], 'COMMITTED')
+        self.assertEqual(self.store.records['ENVIRONMENT']['job_execution_claims'], previous)
+        self.assertEqual(self.execute('claim-execution')['status'], 'EXECUTION_GRANTED')
+        self.assertEqual(self.store.records['ENVIRONMENT']['job_execution_claims'],
+                         dict(previous, reports=rc.operation_id(self.binding)))
+
+    def test_malformed_claim_inventory_prevents_reservation(self):
+        for claims in (None, [], {'reports': 'invalid'}, {'': '1' * 64}):
+            with self.subTest(claims=claims):
+                self.store.records['ENVIRONMENT']['job_execution_claims'] = claims
+                self.assertEqual(self.execute('reserve')['reason'], 'INVALID_INPUT_OR_RECORD')
+                self.assertFalse(self.store.actions)
+
     def test_superseded_success_cannot_reopen_the_same_drained_closure(self):
         # Both releases use the same source, catalog and closure. Only the
         # accepted operation and saved plan change. Keep the first review.
@@ -153,9 +169,11 @@ class JobReleaseTests(unittest.TestCase):
 
         first = succeed()
         self.f.operation = self.f.memory.data['operation'] = first
-        self.f.open_binding = control.runner.deployment_binding(
+        self.f.open_binding = control.runner.reviewed_deployment(
             self.selected, self.f.memory.data, self.f.evidence('open'), 'token', self.f.github)
         self.f.memory.data['catalog'] = self.f.approved_catalog()
+        self.assertEqual(control.runner.deployment_binding(
+            self.selected, self.f.memory.data, self.f.evidence('open'), 'token', self.f.github), self.f.open_binding)
         with patch.object(self.f, 'memory', deepcopy(self.f.memory)):
             self.assertEqual(self.f.execute('open')['status'], 'COMMITTED')
         release.binding['executor']['run_id'] = '457'
@@ -167,6 +185,10 @@ class JobReleaseTests(unittest.TestCase):
         self.f.memory.calls.clear()
         result = self.f.execute('open')
         self.assertEqual(result['status'], 'REJECTED', result)
+        self.assertEqual(result['reason'], 'DEPLOYMENT_NOT_CURRENT')
+        with self.assertRaisesRegex(ValueError, 'DEPLOYMENT_NOT_CURRENT'):
+            control.runner.deployment_binding(
+                self.selected, self.f.memory.data, self.f.evidence('open'), 'token', self.f.github)
         self.assertEqual(self.f.memory.data['gate']['state'], 'CLOSED')
         self.assertFalse(self.f.memory.calls)
 
@@ -181,6 +203,7 @@ class JobReleaseTests(unittest.TestCase):
         self.execute('reserve')
         self.f.memory.data['gate']['closure']['id'] = 'f'*64
         self.assertFalse(self.execute('claim-execution')['execution_allowed'])
+        self.assertNotIn('job_execution_claims', self.store.records['ENVIRONMENT'])
 
     def test_nonzero_obligations_reject_before_any_ownership_write(self):
         for key in ('unresolved_launches', 'occupied_slots'):

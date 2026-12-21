@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'modules/ecs_job_br
 from admission import _key
 
 COMMANDS = {'status', 'initialize-closed', 'close', 'mark-fenced', 'mark-drained', 'open'}
+CATALOG_KEY = 'catalog:v1:current'
 GATE_FIELDS = set(('pk schema_version record_type state admission_generation catalog_sha256 execution_ledger_arn '
                    'scope initialization_id tables revision approval_binding closure last_decision updated_at').split())
 ACCOUNTING_FIELDS = set('pk schema_version record_type scope initialization_id unresolved_launches occupied_slots'.split())
@@ -74,6 +75,88 @@ def approval_record(value):
             and all(rc.text(package[k]) for k in ('bucket', 'key', 'version_id'))
             and package['version_id'] != 'null' and rc.is_digest(package['sha256']), 'INVALID_APPROVAL_BINDING')
     reference(value['qualification_reference'])
+
+
+def release_catalog(target, gate, release):
+    """Only generation and selected revisions can vary within a v2 package."""
+    from broker_artifact import promoted_inputs
+    from job_launchers import SELECTION
+
+    manifest = target['broker_artifact']['manifest']
+    generation_id = next_generation(gate)
+    try:
+        promoted_inputs(target, {'revision': release['source_revision']}, release['foundation'],
+                        generation_id, target_id=release['target_id'], proof=release['jobs'][0])
+    except rm.ManifestError as error:
+        raise Rejected(str(error)) from error
+    if manifest['schema_version'] == 1:
+        return generation_id, manifest['catalog_sha256']
+    catalog = deepcopy(manifest['build_catalog'])
+    catalog['admission_generation'] = generation_id
+    for job, arn in target[SELECTION].items():
+        catalog['jobs'][job]['binding']['task_definition_arn'] = arn
+    return generation_id, rc.digest(catalog)
+
+
+def expected_approval(target, snapshot, verifier, identifier, qualification):
+    """Reconstruct the deployment binding at review and again before the write."""
+    environment, operation, gate = snapshot['environment'], snapshot['operation'], snapshot['gate']
+    require(environment is not None and operation is not None, 'RELEASE_HISTORY_MISSING')
+    verifier._environment(environment)
+    verifier._operation(operation, identifier)
+    release = operation['binding']
+    require(release['schema_version'] == 2 and len(release['jobs']) == 1, 'DEPLOYMENT_JOB_PROOF_REQUIRED')
+    proof = release['jobs'][0]
+    require(gate is not None and gate['state'] == 'CLOSED' and gate['closure']['phase'] == 'DRAINED'
+            and proof['scope'] == scope(target) and proof['target_id'] == release['target_id']
+            and proof['mode'] == 'DRAINED' and proof['tables'] == gate['tables']
+            and proof['initialization_id'] == gate['initialization_id'] and proof['closure_id'] == gate['closure']['id']
+            and proof['gate_revision'] == gate['revision'] and proof['gate_sha256'] == rc.digest(gate),
+            'DEPLOYMENT_CLOSURE_CHANGED')
+    foundation = {'eligibility_epoch': environment['eligibility_epoch'], 'publication': environment['publication']}
+    require(environment['eligibility'] == 'ELIGIBLE' and environment['active_operation_id'] is None
+            and release['foundation'] == foundation, 'FOUNDATION_NOT_ELIGIBLE')
+    require(environment.get('job_execution_claims', {}).get(target['application_id']) == identifier,
+            'DEPLOYMENT_NOT_CURRENT')
+    executor, evidence = release['executor'], operation['evidence']
+    require(operation['state'] == 'COMPLETED' and operation['outcome'] == 'SUCCEEDED'
+            and release['kind'] == 'application' and release['mode'] == 'apply'
+            and executor['repository'] == target['execution']['repository']
+            and executor['workflow_ref'] == target['execution']['workflow_ref']
+            and executor['job'] == target['execution']['apply_job'] and executor['run_attempt'] == 1
+            and release['backend'] == {k: target['backend'][k] for k in ('bucket', 'key', 'region', 'workspace')}
+            and evidence['execution_status'] == 'COMPLETED' and type(evidence['terraform_exit_code']) is int
+            and evidence['terraform_exit_code'] == 0 and evidence['acceptance'] == 'PASSED', 'DEPLOYMENT_NOT_ACCEPTED')
+    reference(qualification)
+    generation_id, digest = release_catalog(target, gate, release)
+    promotion = target['broker_artifact']
+    return {'foundation': foundation, 'deployment_operation_id': identifier,
+            'deployment_binding_sha256': operation['binding_sha256'], 'deployment_workflow_sha': executor['workflow_sha'],
+            'source_revision': release['source_revision'], 'application_target_sha256': rc.digest(target),
+            'promotion_sha256': rc.digest(promotion), 'package': promotion['receipt']['package'],
+            'admission_generation': generation_id, 'catalog_sha256': digest, 'qualification_reference': qualification}
+
+
+def catalog_record(gate, binding, proofs, catalog_json):
+    """Expected independent record for this exact opening. Does not publish it."""
+    require(isinstance(catalog_json, str) and rm.sha256(catalog_json.encode()) == binding['catalog_sha256'],
+            'CATALOG_CONTENT_CHANGED')
+    return {
+        'pk': CATALOG_KEY, 'schema_version': 1, 'record_type': 'APPROVED_CATALOG', 'state': 'APPROVED',
+        'initialization_id': gate['initialization_id'], 'execution_ledger_arn': gate['execution_ledger_arn'],
+        'gate_revision': gate['revision'] + 1, 'admission_generation': binding['admission_generation'],
+        'catalog_json': catalog_json, 'catalog_sha256': binding['catalog_sha256'],
+        'approval_sha256': rc.digest(binding), 'proof_sha256': rc.digest(proofs),
+    }
+
+
+def verify_catalog(snapshot, binding):
+    row = snapshot.get('catalog')
+    require(isinstance(row, dict), 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED')
+    expected = catalog_record(snapshot['gate'], binding, snapshot['operation']['binding']['jobs'], row.get('catalog_json'))
+    # Canonical comparison also rejects extra fields and boolean/integer substitutions.
+    require(rc.canonical(row) == rc.canonical(expected), 'CATALOG_APPROVAL_CHANGED')
+    return expected
 
 
 def validate_gate(gate, target, tables, *, closing=False):
@@ -189,7 +272,8 @@ class DynamoStore:
         if command != 'close':
             pairs.append(('accounting', self.tables['ledger']['table_arn'], keys(self.target)['accounting']))
         if command == 'open':
-            pairs.extend([('environment', self.target['coordination']['table_arn'], 'ENVIRONMENT'),
+            pairs.extend([('catalog', self.tables['gate']['table_arn'], CATALOG_KEY),
+                          ('environment', self.target['coordination']['table_arn'], 'ENVIRONMENT'),
                           ('operation', self.target['coordination']['table_arn'], 'OPERATION#' + deployment_id)])
         try:
             response = self.client.transact_get_items(TransactItems=[{'Get': {'TableName': table, 'Key': {'pk': typed(key)}}} for _, table, key in pairs])
@@ -227,44 +311,18 @@ class Controller:
         approval_record(binding)
         require('broker_artifact' in target and rc.digest(target) == binding['application_target_sha256']
                 and rc.digest(target['broker_artifact']) == binding['promotion_sha256'], 'APPROVED_TARGET_CHANGED')
-        promotion = target['broker_artifact']
-        version = promotion['manifest'].get('schema_version')
-        require(type(version) is int and version == 1, 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED')
-        require(binding['package'] == promotion['receipt']['package']
-                and binding['catalog_sha256'] == promotion['manifest']['catalog_sha256']
-                and binding['admission_generation'] == promotion['manifest']['admission_generation'], 'APPROVED_PACKAGE_CHANGED')
-        verifier = rc.Coordinator(rc.MemoryStore(), rc.TrustedContext(rm.scope(target), target['coordination']['parameter_name'], frozenset()), self.publication_reader)
+        require(isinstance(snapshot.get('catalog'), dict), 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED')
+        verifier = rc.Coordinator(rc.MemoryStore(), rc.TrustedContext(
+            rm.scope(target), target['coordination']['parameter_name'], frozenset()), self.publication_reader)
+        expected = expected_approval(target, snapshot, verifier, binding['deployment_operation_id'],
+                                     binding['qualification_reference'])
+        require(rc.canonical(binding) == rc.canonical(expected), 'APPROVED_CATALOG_CHANGED')
         environment, operation = snapshot['environment'], snapshot['operation']
-        require(environment is not None and operation is not None, 'RELEASE_HISTORY_MISSING')
-        verifier._environment(environment)
-        verifier._operation(operation, binding['deployment_operation_id'])
-        release = operation['binding']
-        require(release['schema_version'] == 2, 'DEPLOYMENT_JOB_PROOF_REQUIRED')
-        proofs = [p for p in release['jobs'] if p['scope'] == scope(target)]
-        gate = snapshot['gate']
-        require(len(proofs) == 1 and proofs[0]['mode'] == 'DRAINED'
-                and proofs[0]['tables'] == gate['tables']
-                and proofs[0]['initialization_id'] == gate['initialization_id']
-                and proofs[0]['closure_id'] == gate['closure']['id']
-                and proofs[0]['gate_sha256'] == rc.digest(gate)
-                and binding['admission_generation'] == next_generation(gate), 'DEPLOYMENT_CLOSURE_CHANGED')
-        expected_foundation = {'eligibility_epoch': environment['eligibility_epoch'], 'publication': environment['publication']}
-        require(environment['eligibility'] == 'ELIGIBLE' and environment['active_operation_id'] is None
-                and binding['foundation'] == expected_foundation and verifier._current_publication() == environment['publication'], 'FOUNDATION_NOT_ELIGIBLE')
-        require(operation['state'] == 'COMPLETED' and operation['outcome'] == 'SUCCEEDED'
-                and operation['binding_sha256'] == binding['deployment_binding_sha256']
-                and release['kind'] == 'application' and release['mode'] == 'apply'
-                and release['source_revision'] == binding['source_revision']
-                and release['foundation'] == binding['foundation']
-                and release['executor']['workflow_sha'] == binding['deployment_workflow_sha']
-                and release['executor']['repository'] == target['execution']['repository']
-                and release['executor']['workflow_ref'] == target['execution']['workflow_ref']
-                and release['executor']['job'] == target['execution']['apply_job']
-                and release['executor']['run_attempt'] == 1
-                and release['backend'] == {k: target['backend'][k] for k in ('bucket', 'key', 'region', 'workspace')}
-                and operation['evidence']['execution_status'] == 'COMPLETED'
-                and operation['evidence']['terraform_exit_code'] == 0 and operation['evidence']['acceptance'] == 'PASSED', 'DEPLOYMENT_NOT_ACCEPTED')
-        return [check(target['coordination']['table_arn'], environment), check(target['coordination']['table_arn'], operation)]
+        require(verifier._current_publication() == environment['publication'], 'FOUNDATION_NOT_ELIGIBLE')
+        catalog = verify_catalog(snapshot, binding)
+        return [check(target['coordination']['table_arn'], environment),
+                check(target['coordination']['table_arn'], operation),
+                check(context.tables['gate']['table_arn'], catalog)]
 
     def execute(self, command):
         context, target = self.context, self.context.target

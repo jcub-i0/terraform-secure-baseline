@@ -88,7 +88,7 @@ class ControlTests(unittest.TestCase):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
         vendor=Path(temp.name);(vendor/'synthetic.py').write_text('x = 1\n')
         package,candidate=art.ba.build(self.initial,self.value,art.EXECUTION,vendor)
-        # The existing opening path only knows how to verify embedded v1 catalogs.
+        # Keep an embedded v1 promotion as the legacy compatibility fixture.
         self.target = deepcopy(self.initial['application'])
         self.target['broker_artifact'] = art.legacy_promotion(self.value, package, candidate, self.initial, art.Storage())
         self.package, self.candidate = package, candidate
@@ -113,8 +113,8 @@ class ControlTests(unittest.TestCase):
         return {'Table':{'TableArn':kwargs['TableName'],'TableId':self.tables[name]['table_id'],'TableStatus':'ACTIVE',
                          'SSEDescription':{'KMSMasterKeyArn':self.selected['tables'][name]['cmk_arn']}}}
 
-    def accepted_operation(self):
-        binding=deepcopy(self.value['source_release']['binding']);binding['executor'].update(run_id='456',workflow_sha='c'*40)
+    def accepted_operation(self, run_id='456'):
+        binding=deepcopy(self.value['source_release']['binding']);binding['executor'].update(run_id=run_id,workflow_sha='c'*40)
         identifier=rc.operation_id(binding);claim='11111111-1111-4111-8111-111111111111'
         evidence={'kind':'execution','reference':old.REFERENCE,'operation_id':identifier,'binding_sha256':rc.digest(binding),'execution_claim_id':claim,
                   'executor':binding['executor'],'execution_status':'COMPLETED','terraform_exit_code':0,'acceptance':'PASSED'}
@@ -124,8 +124,8 @@ class ControlTests(unittest.TestCase):
     def github(self,path,token):
         executor=self.operation['binding']['executor']
         if '/contents/' in path:return rc.canonical({'encoding':'base64','content':base64.b64encode(self.apps).decode()})
-        if '/jobs?' in path:return rc.canonical({'total_count':2,'jobs':[{'name':name,'run_id':456,'head_sha':executor['workflow_sha'],'status':'completed','conclusion':'success'} for name in ('Apply approved saved plan','Record application release outcome')]})
-        return rc.canonical({'id':456,'run_attempt':1,'event':'workflow_dispatch','head_sha':executor['workflow_sha'],
+        if '/jobs?' in path:return rc.canonical({'total_count':2,'jobs':[{'name':name,'run_id':int(executor['run_id']),'head_sha':executor['workflow_sha'],'status':'completed','conclusion':'success'} for name in ('Apply approved saved plan','Record application release outcome')]})
+        return rc.canonical({'id':int(executor['run_id']),'run_attempt':1,'event':'workflow_dispatch','head_sha':executor['workflow_sha'],
                              'path':'.github/workflows/application-release.yml','head_branch':'main','repository':{'full_name':'example/platform'},
                              'head_repository':{'full_name':'example/platform'},'status':'completed','conclusion':'success'})
 
@@ -154,6 +154,9 @@ class ControlTests(unittest.TestCase):
 
     def drain(self):
         self.initialize();self.assertEqual(self.execute('mark-fenced')['status'],'COMMITTED');self.assertEqual(self.execute('mark-drained')['status'],'COMMITTED')
+        self.record_deployment(self.value['catalog'])
+
+    def record_deployment(self, catalog):
         gate = self.memory.data['gate']
         self.operation['binding']['jobs'] = [{'scope': core.scope(self.target), 'target_id': 'reports-dev', 'policy_sha256': 'a'*64,
             'mode': 'DRAINED', 'tables': deepcopy(self.tables), 'initialization_id': gate['initialization_id'],
@@ -161,7 +164,9 @@ class ControlTests(unittest.TestCase):
         self.operation['binding_sha256'] = rc.digest(self.operation['binding'])
         self.operation['evidence']['binding_sha256'] = self.operation['binding_sha256']
         self.memory.data['operation'] = self.operation
-        self.open_binding=runner.deployment_binding(self.selected,self.memory.data,self.evidence('open'),'token',self.github)
+        self.memory.data['environment']['job_execution_claims'] = {'reports': self.operation['operation_id']}
+        self.open_binding = runner.reviewed_deployment(self.selected, self.memory.data, self.evidence('open'), 'token', self.github)
+        self.memory.data['catalog'] = self.approved_catalog(catalog)
 
     def mutate(self,command,**kwargs):
         evidence=self.evidence(command)
@@ -236,7 +241,7 @@ class ControlTests(unittest.TestCase):
         self.initialize();self.assertEqual(self.execute('mark-drained')['reason'],'LAUNCH_FENCE_INCOMPLETE')
 
     def test_open_cannot_skip_drain(self):
-        self.initialize();self.open_binding=runner.deployment_binding(self.selected,self.memory.data,self.evidence('open'),'token',self.github)
+        self.initialize();self.open_binding={'deployment_operation_id':self.operation['operation_id']}
         self.assertEqual(self.execute('open')['reason'],'JOB_DRAIN_INCOMPLETE')
 
     def test_accounting_predicates_are_in_same_transaction(self):
@@ -274,12 +279,14 @@ class ControlTests(unittest.TestCase):
 
     def test_open_checks_release_records_atomically(self):
         self.drain();result=self.execute('open');self.assertEqual(result['status'],'COMMITTED',result)
-        actions=self.memory.calls[-1];self.assertEqual(len(actions),4)
+        actions=self.memory.calls[-1];self.assertEqual(len(actions),5)
         self.assertEqual(actions[2]['ConditionCheck']['Key']['pk'],{'S':'ENVIRONMENT'})
         self.assertEqual(actions[3]['ConditionCheck']['Key']['pk'],{'S':self.operation['pk']})
+        self.assertEqual(actions[4]['ConditionCheck']['Key']['pk'],{'S':'catalog:v1:current'})
 
     def test_detached_build_evidence_cannot_authorize_legacy_opening(self):
         self.drain()
+        self.memory.data.pop('catalog')
         storage = art.Storage()
         receipt = art.ba.publish(self.initial, self.value, dict(art.EXECUTION, job='publish'),
                                  self.package, self.candidate, rc.digest(self.candidate), storage)
@@ -300,15 +307,17 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.memory.data['gate']['state'], 'CLOSED')
         self.assertFalse(self.memory.calls)
 
-    def approved_catalog(self):
+    def approved_catalog(self, catalog=None):
         gate = self.memory.data['gate']
+        if catalog is None:
+            catalog = self.value['catalog']
         return {
             'pk': 'catalog:v1:current', 'record_type': 'APPROVED_CATALOG', 'schema_version': 1,
             'state': 'APPROVED', 'gate_revision': gate['revision'] + 1,
             'initialization_id': gate['initialization_id'], 'execution_ledger_arn': gate['execution_ledger_arn'],
             'admission_generation': self.open_binding['admission_generation'],
-            'catalog_json': rc.canonical(self.value['catalog']).decode(),
-            'catalog_sha256': rc.digest(self.value['catalog']), 'approval_sha256': rc.digest(self.open_binding),
+            'catalog_json': rc.canonical(catalog).decode(),
+            'catalog_sha256': rc.digest(catalog), 'approval_sha256': rc.digest(self.open_binding),
             'proof_sha256': rc.digest(self.operation['binding']['jobs']),
         }
 
@@ -323,8 +332,83 @@ class ControlTests(unittest.TestCase):
         self.assertEqual([c['Key'] for c in checks], [{'pk': core.typed(catalog['pk'])}])
         # Memory records requests but does not evaluate DynamoDB conditions.
         fields = checked_fields(checks[0])
-        for field in ('state', 'catalog_sha256', 'admission_generation', 'approval_sha256', 'gate_revision'):
-            self.assertEqual(fields.get(field), core.typed(catalog[field]), field)
+        self.assertEqual(fields, {key: core.typed(value) for key, value in catalog.items()})
+
+    def test_detached_catalog_promotion_and_rollback_reuse_one_package(self):
+        self.drain()
+        self.assertEqual(self.execute('open')['status'], 'COMMITTED')
+        storage = art.Storage()
+        receipt = art.ba.publish(self.initial, self.value, dict(art.EXECUTION, job='publish'),
+                                 self.package, self.candidate, rc.digest(self.candidate), storage)
+        self.target['broker_artifact'] = {'manifest': rm.json_bytes(storage.puts[1]['Body']), 'receipt': receipt}
+        for run, revision in [('457', '18'), ('458', '17')]:
+            for command in ('close', 'mark-fenced', 'mark-drained'):
+                self.assertEqual(self.execute(command)['status'], 'COMMITTED')
+            catalog = deepcopy(self.value['catalog'])
+            catalog['admission_generation'] = core.next_generation(self.memory.data['gate'])
+            binding = catalog['jobs']['report']['binding']
+            binding['task_definition_arn'] = binding['task_definition_arn'].rsplit(':', 1)[0] + ':' + revision
+            self.target['approved_launcher_task_definition_arns'] = {
+                k: job['binding']['task_definition_arn'] for k, job in catalog['jobs'].items()}
+            self.apps = rc.canonical({'schema_version': 1, 'targets': {'reports-dev': self.target}})
+            self.selected = self.select()
+            self.operation = self.accepted_operation(run)
+            self.operation['binding']['source_revision'] = rc.digest(run)[:40]
+            self.record_deployment(catalog)
+            self.assertEqual(self.open_binding['package'], receipt['package'])
+            self.assertEqual(self.open_binding['catalog_sha256'], rc.digest(catalog))
+            # Even a self-consistent replacement row and approval cannot choose
+            # a different worker, producer, or destination than protected review.
+            approved = self.memory.data['catalog']
+            for field in ('jobs', 'producers', 'cluster_arn'):
+                changed = deepcopy(catalog)
+                if field == 'jobs':
+                    changed['jobs']['report']['binding']['task_definition_arn'] += '9'
+                elif field == 'producers':
+                    changed['producers'] = []
+                else:
+                    changed['cluster_arn'] += '-other'
+                forged = dict(self.open_binding, catalog_sha256=rc.digest(changed))
+                self.memory.data['catalog'] = dict(self.approved_catalog(changed), approval_sha256=rc.digest(forged))
+                with self.assertRaises(ValueError):
+                    runner.deployment_binding(self.selected, self.memory.data, self.evidence('open'), 'token', self.github)
+                self.assertEqual(self.execute('open', approval_binding=forged)['reason'], 'APPROVED_CATALOG_CHANGED')
+            self.memory.data['catalog'] = approved
+            result = self.mutate('open')['result']
+            self.assertEqual(result['status'], 'COMMITTED', result)
+            self.assertFalse(result['execution_allowed'])
+            self.assertEqual(self.memory.data['gate']['catalog_sha256'], rc.digest(catalog))
+
+    def test_withdrawal_after_review_is_rechecked_before_commit(self):
+        self.drain()
+        def withdraw(*args, **kwargs):
+            self.memory.data['catalog']['state'] = 'WITHDRAWN'
+            return old.REFERENCE
+        self.memory.calls.clear()
+        with patch.object(runner, 'retain', side_effect=withdraw):
+            result = self.mutate('open')['result']
+        self.assertEqual(result['reason'], 'CATALOG_APPROVAL_CHANGED')
+        self.assertFalse(self.memory.calls)
+        self.assertEqual(self.memory.data['gate']['state'], 'CLOSED')
+
+    def test_missing_item_and_missing_snapshot_field_both_fail_closed(self):
+        self.drain()
+        del self.memory.data['catalog']
+        self.assertEqual(self.execute('open')['reason'], 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED')
+        with self.assertRaisesRegex(ValueError, 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED'):
+            self.mutate('open')
+
+    def test_latest_claim_is_required_and_scoped_to_one_application(self):
+        self.drain()
+        environment = self.memory.data['environment']
+        del environment['job_execution_claims']
+        self.assertEqual(self.execute('open')['reason'], 'DEPLOYMENT_NOT_CURRENT')
+        environment['job_execution_claims'] = {'billing': self.operation['operation_id']}
+        self.assertEqual(self.execute('open')['reason'], 'DEPLOYMENT_NOT_CURRENT')
+        environment['job_execution_claims'] = {'reports': self.operation['operation_id'], 'billing': 'b' * 64}
+        self.assertEqual(self.execute('open')['status'], 'COMMITTED')
+        self.memory.data.pop('catalog')
+        self.assertEqual(self.execute('close')['status'], 'COMMITTED')
 
     def test_open_rejects_missing_withdrawn_or_substituted_catalog_before_write(self):
         self.drain()
@@ -337,6 +421,13 @@ class ControlTests(unittest.TestCase):
             ('withdrawn', dict(catalog, state='WITHDRAWN')),
             ('same bytes, different approval', dict(catalog, approval_sha256='0'*64)),
             ('different initialization', dict(catalog, initialization_id='1'*64)),
+            ('proof', dict(catalog, proof_sha256='2'*64)),
+            ('generation', dict(catalog, admission_generation='3'*64)),
+            ('revision', dict(catalog, gate_revision=closed['revision'])),
+            ('ledger', dict(catalog, execution_ledger_arn=catalog['execution_ledger_arn']+'-other')),
+            ('wrong type', dict(catalog, schema_version=True)),
+            ('extra attribute', dict(catalog, extra=True)),
+            ('different bytes', dict(catalog, catalog_json=catalog['catalog_json']+' ')),
             ('changed content and digest', dict(catalog, catalog_json=rc.canonical(changed).decode(),
                                                 catalog_sha256=rc.digest(changed))),
         ):
@@ -428,6 +519,15 @@ class ControlTests(unittest.TestCase):
                 deny, = [s for s in policy['Statement'] if s['Effect'] == 'Deny' and s.get('Action') == 'dynamodb:GetItem']
                 self.assertEqual(set(deny['Condition']['ForAnyValue:StringNotEquals']['dynamodb:LeadingKeys']), expected)
 
+    def test_restrictive_sessions_cannot_inspect_catalog_contents(self):
+        for command in core.COMMANDS - {'open', 'status'}:
+            with self.subTest(command=command):
+                policy = runner.session_policy(self.selected, command, mutation=True)
+                self.assertIn({'Effect': 'Deny', 'Action': ['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'],
+                               'Resource': self.tables['gate']['table_arn'],
+                               'Condition': {'ForAnyValue:StringEquals': {'dynamodb:LeadingKeys': ['catalog:v1:current']}}},
+                              policy['Statement'])
+
     def test_open_snapshot_includes_catalog_and_release_records_but_close_is_independent(self):
         self.ddb.meta.region_name = self.target['region']
         self.ddb.meta.config.retries = {'total_max_attempts': 1}
@@ -457,6 +557,7 @@ class ControlTests(unittest.TestCase):
         with self.assertRaises(ValueError):runner.evidence_valid(self.selected,EXECUTION,'open',self.tables,self.memory.data['gate'],evidence,NOW)
 
     def test_success_before_package_promotion_is_not_deployment_approval(self):
+        self.drain()
         evidence=self.evidence('open');unpromoted=deepcopy(self.target);unpromoted.pop('broker_artifact')
         def fetch(path,token):
             if '/contents/' in path:return rc.canonical({'encoding':'base64','content':base64.b64encode(rc.canonical({'schema_version':1,'targets':{'reports-dev':unpromoted}})).decode()})
@@ -464,6 +565,7 @@ class ControlTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'DEPLOYED_TARGET_CHANGED'):runner.deployment_binding(self.selected,self.memory.data,evidence,'token',fetch)
 
     def test_incomplete_or_failed_deployment_rejects(self):
+        self.drain()
         original=deepcopy(self.operation)
         for changes in [{'state':'EXECUTION_CLAIMED'},{'outcome':'RECOVERED'}]:
             self.operation.update(changes)

@@ -43,7 +43,9 @@ Foundation never reads application Terraform state.
 5. Reserve and claim: the reviewed gate must remain CLOSED/DRAINED, with matching
    initialization and both accounting counters zero. Failed or unknown outcomes
    grant no execution. A retry requires fresh dispatch and review.
-6. After successful deployment, opening remains a separate protected decision.
+6. The claim transaction supersedes the prior deployment for each affected
+   application. After successful deployment, opening requires separate
+   [catalog approval](../job-admission/README.md#independent-catalog-approval).
    Completion never automatically opens a gate or enables delivery.
 
 Generations are SHA-256 of the canonical object containing `schema_version: 1`,

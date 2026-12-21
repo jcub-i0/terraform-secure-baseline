@@ -99,7 +99,7 @@ def session_policy(selected, command, *, mutation=False, identifier=None):
         allowed_keys = [control.keys(target)['gate']] + ([] if command == 'close' else [control.keys(target)['accounting']])
         if command == 'open':
             resources += [target['coordination']['table_arn'], selected['coordinator']['cmk_arn'], target['coordination']['parameter_arn']]
-            allowed_keys += ['ENVIRONMENT', 'OPERATION#' + identifier]
+            allowed_keys += [control.CATALOG_KEY, 'ENVIRONMENT', 'OPERATION#' + identifier]
         statements += [
             {'Effect': 'Deny', 'NotAction': ['dynamodb:GetItem', 'dynamodb:DescribeTable', 'dynamodb:Scan', 'kms:Decrypt', 'kms:DescribeKey', 'ssm:GetParameter'], 'Resource': '*'},
             {'Effect': 'Deny', 'Action': '*', 'NotResource': sorted(set(resources))},
@@ -117,6 +117,9 @@ def session_policy(selected, command, *, mutation=False, identifier=None):
         else:
             statements.append({'Effect': 'Deny', 'Action': 'dynamodb:*', 'Resource': target['coordination']['table_arn']})
             statements.append({'Effect': 'Deny', 'Action': 'ssm:GetParameter', 'Resource': '*'})
+            statements.append({'Effect': 'Deny', 'Action': ['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'],
+                               'Resource': tables['gate']['table_arn'], 'Condition': {
+                                   'ForAnyValue:StringEquals': {'dynamodb:LeadingKeys': [control.CATALOG_KEY]}}})
         if command == 'close':
             statements.append({'Effect': 'Deny', 'Action': 'dynamodb:*', 'Resource': tables['ledger']['table_arn']})
     if command != 'initialize-closed':
@@ -173,22 +176,19 @@ def evidence_valid(selected, execution, command, tables, gate, evidence, now):
         rm.require(rc.text(assessment['reason']), 'TRANSITION_REASON_REQUIRED')
 
 
-def deployment_binding(selected, snapshot, evidence, token, fetch=plan.github_request):
+def reviewed_deployment(selected, snapshot, evidence, token, fetch=plan.github_request):
     """Verify accepted deployment and the protected promotion at its exact source SHA.
 
     No plans or Terraform state are downloaded. Current AWS effects/fences remain
     the explicitly reviewed qualification assessment, not a digest claim.
     """
     target = selected['resolved']['configuration']
-    promotion = artifact.validate_promotion(target)
-    # Detached build evidence cannot authorize execution of a release catalog.
-    rm.require(promotion['manifest']['schema_version'] == 1, 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED')
+    verifier = rc.Coordinator(rc.MemoryStore(), rc.TrustedContext(
+        rm.scope(target), target['coordination']['parameter_name'], frozenset()), lambda _: None)
+    binding = control.expected_approval(target, snapshot, verifier, deployment_id('open', evidence),
+                                        evidence['assessment']['qualification_reference'])
     operation = snapshot['operation']
-    rm.require(operation is not None, 'DEPLOYMENT_HISTORY_MISSING')
-    verifier = rc.Coordinator(rc.MemoryStore(), rc.TrustedContext(rm.scope(target), target['coordination']['parameter_name'], frozenset()), lambda _: None)
-    verifier._operation(operation, deployment_id('open', evidence))
-    rm.require(operation['state'] == 'COMPLETED' and operation['outcome'] == 'SUCCEEDED'
-               and operation['binding']['target_id'] == selected['resolved']['id'], 'DEPLOYMENT_NOT_ACCEPTED')
+    rm.require(operation['binding']['target_id'] == selected['resolved']['id'], 'DEPLOYMENT_NOT_ACCEPTED')
     artifact.verify_source_release({'source_release': operation}, token, fetch)
     executor = operation['binding']['executor']
     path = f"repos/{executor['repository']}/contents/.github/application-release/targets.json?ref={executor['workflow_sha']}"
@@ -197,15 +197,15 @@ def deployment_binding(selected, snapshot, evidence, token, fetch=plan.github_re
     deployed = rm.resolve_target(base64.b64decode(document['content']), origin={'repository': executor['repository'], 'revision': executor['workflow_sha']},
                                  target_id=selected['resolved']['id'], mode='apply')['configuration']
     rm.require(deployed == target, 'DEPLOYED_TARGET_CHANGED')
-    binding = operation['binding']
-    rm.require(binding['source_revision'] == promotion['manifest']['source_release']['binding']['source_revision']
-               and binding['foundation'] == promotion['manifest']['source_release']['binding']['foundation'], 'DEPLOYED_PACKAGE_BINDING_CHANGED')
-    return {'foundation': binding['foundation'], 'deployment_operation_id': operation['operation_id'],
-            'deployment_binding_sha256': operation['binding_sha256'], 'deployment_workflow_sha': executor['workflow_sha'],
-            'source_revision': binding['source_revision'], 'application_target_sha256': rc.digest(target),
-            'promotion_sha256': rc.digest(promotion), 'package': promotion['receipt']['package'],
-            'admission_generation': promotion['manifest']['admission_generation'], 'catalog_sha256': promotion['manifest']['catalog_sha256'],
-            'qualification_reference': evidence['assessment']['qualification_reference']}
+    return binding
+
+
+def deployment_binding(selected, snapshot, evidence, token, fetch=plan.github_request):
+    """Inspection and mutation must both observe the independent approval."""
+    rm.require(isinstance(snapshot.get('catalog'), dict), 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED')
+    binding = reviewed_deployment(selected, snapshot, evidence, token, fetch)
+    control.verify_catalog(snapshot, binding)
+    return binding
 
 
 def candidate(selected, execution, command, evidence_id, tables, snapshot, evidence, now, token, fetch=plan.github_request):

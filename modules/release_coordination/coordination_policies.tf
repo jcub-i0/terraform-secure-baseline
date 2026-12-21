@@ -188,10 +188,12 @@ data "aws_iam_policy_document" "coordinator_permissions" {
   source_policy_documents = length(local.job_controllers) == 0 ? [] : [data.aws_iam_policy_document.job_admission_read["coordinator"].json]
 
   statement {
-    sid       = "DescribeCoordinationKeyThroughDynamoDB"
+    # The coordination and job keys have identical DescribeKey conditions.
+    # Keep Decrypt separate because each grant binds different table contexts.
+    sid       = "DescribeCoordinationKeysThroughDynamoDB"
     effect    = "Allow"
     actions   = ["kms:DescribeKey"]
-    resources = [aws_kms_key.coordination.arn]
+    resources = distinct(concat([aws_kms_key.coordination.arn], [for target in local.job_inspection_targets : target.key]))
     condition {
       test     = "StringEquals"
       variable = "kms:ViaService"

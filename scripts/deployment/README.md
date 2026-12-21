@@ -470,8 +470,8 @@ bootstrap promotes the exact object version; a fresh application Plan/Apply bind
 it to the source, foundation publication/epoch, generation and resource inventory.
 For v2 packages, `job_launchers.py` verifies independently selected revisions,
 the registered task family, role bindings and rendered launcher permissions
-during Plan, before Apply and after deployment. Admission stays closed pending
-independent catalog authorization. Read the [input, ownership and promotion contract](../../.github/broker-artifacts/README.md).
+during Plan, before Apply and after deployment. Read the
+[input, ownership and promotion contract](../../.github/broker-artifacts/README.md).
 
 ### Protected job-admission control
 
@@ -481,8 +481,10 @@ retained evidence. The six commands are `status`, `initialize-closed`, `close`,
 `mark-fenced`, `mark-drained` and `open`. They reuse existing tables and evidence
 storage; counters remain owned by the broker after first-use initialization.
 
-Opening binds the promoted package, an accepted application deployment and the
-current foundation publication/epoch. Fence/drain observations cover tracked job
+Opening binds the promoted package, the latest claimed and accepted application
+deployment and the current foundation publication/epoch. The gate transaction
+checks the independent catalog on the same gate table. These runners have no
+catalog publication authority. Fence/drain observations cover tracked job
 obligations; they do not authorize deployment, stop tasks or replace independent
 writer fencing. AWS jobs remain disabled and the target registry stays empty.
 Read the [configuration and evidence contract](../../.github/job-admission/README.md).
