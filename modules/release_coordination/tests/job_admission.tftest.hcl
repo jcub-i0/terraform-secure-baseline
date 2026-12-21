@@ -285,3 +285,76 @@ run "reject_shared_controller_subject" {
   } }
   expect_failures = [var.job_admission_controllers]
 }
+
+run "catalog_inspection_is_scoped_and_separate_from_gate_writes" {
+  command = plan
+  variables {
+    job_admission_controllers = {
+      for app in ["reports", "billing"] : app => {
+        github         = { repository = "example/platform", environment = "${app}:admission" }
+        gate_cmk_arn   = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
+        ledger_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/44444444-4444-4444-4444-444444444444"
+      }
+    }
+  }
+  # Compare table/key pairs. A shared catalog key must never create a
+  # cross-product of per-application gate keys, gate tables and ledgers.
+  assert {
+    condition = alltrue([
+      for reader, apps in {
+        "application/reports" = ["reports"]
+        "application/billing" = ["billing"]
+        coordinator           = ["reports", "billing"]
+        } : toset(flatten([
+          for s in data.aws_iam_policy_document.job_admission_read[reader].statement : [
+            for c in s.condition : [
+              for pk in c.values : "${one(s.resources)}|${pk}"
+            ] if c.variable == "dynamodb:LeadingKeys" && c.test == "ForAllValues:StringEquals"
+          ] if s.effect == "Allow" && toset(s.actions) == toset(["dynamodb:GetItem", "dynamodb:ConditionCheckItem"])
+          ])) == toset(flatten([
+          for app in apps : [
+            "${local.job_controllers[app].gate_arn}|${local.job_controllers[app].gate_pk}",
+            "${local.job_controllers[app].gate_arn}|catalog:v1:current",
+            "${local.job_controllers[app].ledger_arn}|${local.job_controllers[app].accounting_pk}",
+          ]
+      ]))
+    ])
+    error_message = "Controllers and coordinator must read and condition-check the current catalog only on their own gate tables."
+  }
+  assert {
+    condition = alltrue(flatten([
+      for policy in data.aws_iam_policy_document.job_admission_read : [
+        for s in policy.statement : length(setsubtract(toset(s.actions), toset([
+          "dynamodb:GetItem", "dynamodb:ConditionCheckItem", "dynamodb:DescribeTable",
+          "dynamodb:Scan", "kms:Decrypt", "kms:DescribeKey",
+        ]))) == 0
+      ]
+      ])) && alltrue(flatten([
+      for policy in data.aws_iam_policy_document.job_admission_read : [
+        for s in policy.statement :
+        toset(s.actions) == toset(["dynamodb:GetItem", "dynamodb:ConditionCheckItem"]) &&
+        length(s.resources) == 1 &&
+        length([for c in s.condition : c if c.variable == "dynamodb:LeadingKeys" && c.test == "ForAllValues:StringEquals"]) == 1 &&
+        length([for c in s.condition : c if c.variable == "dynamodb:LeadingKeys" && c.test == "Null" && one(c.values) == "false"]) == 1
+        if contains(s.actions, "dynamodb:GetItem") || contains(s.actions, "dynamodb:ConditionCheckItem")
+      ]
+    ]))
+    error_message = "Catalog inspection must reject missing partition keys and must grant no write actions."
+  }
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.coordinator_permissions.statement :
+      toset(s.resources) == toset([local.table_arn])
+      if contains(s.actions, "dynamodb:UpdateItem") || contains(s.actions, "dynamodb:PutItem")
+      ]) && alltrue(flatten([
+        for app, policy in data.aws_iam_policy_document.job_admission : [
+          for s in policy.statement :
+          toset(s.resources) == toset([local.job_controllers[app].gate_arn]) &&
+          length([for c in s.condition : c if c.variable == "dynamodb:LeadingKeys" && c.test == "ForAllValues:StringEquals" &&
+          toset(c.values) == toset([local.job_controllers[app].gate_pk])]) == 1
+          if contains(s.actions, "dynamodb:UpdateItem") || (contains(s.actions, "dynamodb:PutItem") && !contains(s.resources, local.job_controllers[app].ledger_arn))
+        ]
+    ]))
+    error_message = "Neither the coordinator nor a gate controller may publish catalogs."
+  }
+}

@@ -18,6 +18,7 @@ from botocore.stub import Stubber
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'scripts/deployment'))
 import broker_artifact as ba
+import job_admission as admission
 import release_coordinator as rc
 import release_manifest as rm
 
@@ -57,7 +58,6 @@ def inputs():
                          'approved_security_groups_by_job':{k:sorted(v) for k,v in c.approvals['approved_security_groups_by_job'].items()}}}}
     inventory={'jobs':{k:v['binding'] for k,v in catalog['jobs'].items()},
                'producer_roles':{f'arn:aws:iam::123456789012:role/producer-{i}':p['role_ids'][0] for i,p in enumerate(catalog['producers'])}}
-    import job_admission as admission
     initial_id = rc.digest({'sequence': 1})
     binding['jobs'] = [{'scope': admission.scope(target), 'target_id': 'reports-dev', 'policy_sha256': 'a'*64,
         'mode': 'DRAINED', 'tables': {k: {'table_arn': runtime['requests']['gate_table_arn'] if k == 'gate' else runtime['ledger_table_arn'],
@@ -78,6 +78,24 @@ class Storage:
     def get_object(self,**kw):
         item=self.objects[(kw['Key'],kw['VersionId'])]
         return {'VersionId':kw['VersionId'],'Body':BytesIO(item['Body']),'ServerSideEncryption':'aws:kms','SSEKMSKeyId':item['SSEKMSKeyId']}
+
+
+def legacy_promotion(value, package, candidate, selected, storage):
+    """Reproduce an already promoted v1 artifact without adding a legacy publisher."""
+    with ZipFile(BytesIO(package)) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    files['catalog.json'] = rc.canonical(value['catalog'])
+    body = ba.zip_bytes(files)
+    prefix = selected['key_prefix'] + EXECUTION['run_id'] + '/1/'
+    destination = selected['application']['artifacts']
+    reference = ba.put_version(storage, destination, prefix+'broker.zip', body, 'application/zip')
+    manifest = dict(candidate, schema_version=1, package=reference, zip_sha256=rm.sha256(body),
+                    admission_generation=value['catalog']['admission_generation'])
+    del manifest['build_catalog']
+    receipt = {'schema_version': 1, 'execution_allowed': False, 'status': 'CANDIDATE_PUBLISHED',
+               'package': reference, 'manifest': ba.put_version(
+                   storage, destination, prefix+'manifest.json', rc.canonical(manifest), 'application/json')}
+    return {'manifest': manifest, 'receipt': receipt}
 
 
 class BrokerArtifactTests(unittest.TestCase):
@@ -196,15 +214,57 @@ class BrokerArtifactTests(unittest.TestCase):
     def test_same_inputs_produce_identical_zip_and_manifest(self):
         package,candidate=ba.build(self.selected,self.value,EXECUTION,self.vendor)
         self.assertEqual(package,self.package);self.assertEqual(candidate,self.candidate)
-        with ZipFile(BytesIO(package)) as archive:
-            self.assertEqual(archive.read('catalog.json'),rc.canonical(self.value['catalog']))
-            self.assertIn('broker.py',archive.namelist())
+        self.assertEqual(candidate['schema_version'], 2)
+        self.assertEqual(candidate['build_catalog'], self.value['catalog'])
+        self.assertEqual(candidate['catalog_sha256'], rc.digest(self.value['catalog']))
+        self.assertNotIn('admission_generation', candidate)
 
-    def test_configuration_change_changes_package_digest(self):
-        value=deepcopy(self.value);value['catalog']['admission_generation']='next'
-        package,candidate=ba.build(self.selected,value,EXECUTION,self.vendor)
+    def test_dependency_change_changes_package_digest(self):
+        (self.vendor/'synthetic_sdk.py').write_text('VERSION = "changed"\n')
+        package,candidate=ba.build(self.selected,self.value,EXECUTION,self.vendor)
         self.assertNotEqual(candidate['zip_sha256'],self.candidate['zip_sha256'])
         self.assertNotEqual(package,self.package)
+
+    def test_broker_zip_keeps_trusted_runtime_but_excludes_release_catalog(self):
+        with ZipFile(BytesIO(self.package)) as archive:
+            self.assertEqual(archive.read('runtime.json'), rc.canonical(self.value['runtime']))
+            self.assertIn('broker.py', archive.namelist())
+            self.assertNotIn('catalog.json', archive.namelist())
+
+    def next_closure(self):
+        value = deepcopy(self.value)
+        operation = value['source_release']
+        binding = operation['binding']
+        proof = binding['jobs'][0]
+        proof.update(closure_id=rc.digest({'sequence': 7}), gate_revision=6, gate_sha256='9'*64)
+        value['catalog']['admission_generation'] = admission.generation(
+            proof['scope'], proof['initialization_id'], proof['closure_id'])
+        operation.update(operation_id=rc.operation_id(binding), binding_sha256=rc.digest(binding))
+        return ba.recipe(self.selected, rc.canonical(value))
+
+    def assert_catalog_only_change(self, value):
+        self.assertNotEqual(rc.digest(value['catalog']), rc.digest(self.value['catalog']))
+        self.assertEqual(value['runtime'], self.value['runtime'])
+        package, candidate = ba.build(self.selected, value, EXECUTION, self.vendor)
+        self.assertEqual(rm.sha256(package), rm.sha256(self.package))
+        self.assertNotEqual(candidate['catalog_sha256'], self.candidate['catalog_sha256'])
+        self.assertNotEqual(candidate['release_sha256'], self.candidate['release_sha256'])
+        self.assertEqual(candidate['build_catalog'], value['catalog'])
+
+    def test_new_closure_preserves_broker_package(self):
+        self.assert_catalog_only_change(self.next_closure())
+
+    def test_worker_revision_preserves_broker_package(self):
+        value = deepcopy(self.value)
+        for job in (value['inventory']['jobs']['report'], value['catalog']['jobs']['report']['binding']):
+            job['task_definition_arn'] = job['task_definition_arn'].rsplit(':', 1)[0] + ':18'
+        self.assert_catalog_only_change(ba.recipe(self.selected, rc.canonical(value)))
+
+    def test_trusted_runtime_change_still_changes_broker_package(self):
+        value = deepcopy(self.value)
+        value['runtime']['evidence_capture'] = self.capture_destination()
+        package, _ = ba.build(self.selected, ba.recipe(self.selected, rc.canonical(value)), EXECUTION, self.vendor)
+        self.assertNotEqual(rm.sha256(package), rm.sha256(self.package))
 
     def test_dependency_cannot_shadow_platform_code(self):
         (self.vendor/'broker.py').write_text('raise Exception()')
@@ -229,6 +289,29 @@ class BrokerArtifactTests(unittest.TestCase):
             with self.subTest(change=change),self.assertRaises(ValueError):self.publish(**change)
         self.assertFalse(self.storage.puts)
 
+    def test_publisher_rejects_mixed_layout_or_replaced_catalog_before_storage(self):
+        with ZipFile(BytesIO(self.package)) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        mixed = ba.zip_bytes(dict(files, **{'catalog.json': rc.canonical(self.value['catalog'])}))
+        substituted = deepcopy(self.candidate)
+        substituted['build_catalog']['jobs']['report']['binding']['task_definition_arn'] += '9'
+        substituted['catalog_sha256'] = rc.digest(substituted['build_catalog'])
+        for package, candidate, reason in (
+            (mixed, dict(self.candidate, zip_sha256=rm.sha256(mixed)), 'PACKAGE_LAYOUT_CHANGED'),
+            (self.package, substituted, 'BUILD_RECIPE_CHANGED'),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(rm.ManifestError, reason):
+                self.publish(package=package, candidate=candidate, expected_digest=rc.digest(candidate))
+        self.assertFalse(self.storage.puts)
+
+    def test_vendor_cannot_supply_catalog_or_runtime(self):
+        for name in ('catalog.json', 'runtime.json'):
+            path = self.vendor / name
+            path.write_bytes(b'{}')
+            with self.subTest(name=name), self.assertRaisesRegex(rm.ManifestError, 'PACKAGE_SOURCE_COLLISION'):
+                ba.build(self.selected, self.value, EXECUTION, self.vendor)
+            path.unlink()
+
     def test_unversioned_upload_cannot_produce_receipt(self):
         s3=Mock();s3.put_object.return_value={'VersionId':'null'}
         with self.assertRaises(ValueError):self.publish(s3=s3)
@@ -250,20 +333,84 @@ class BrokerArtifactTests(unittest.TestCase):
         self.assertEqual(self.storage.put_object.call_count,2)
         self.assertEqual(len(self.storage.objects),1)
 
+    def protected_plan(self, target, status, generation, source=mf.SOURCE):
+        return rm.prepare_plan(
+            {'id': 'reports-dev', 'configuration': target, 'sha256': rc.digest(target), 'mode': 'apply'},
+            source=source, execution=mf.EXECUTION, coordinator_status=status,
+            application_inputs=rc.canonical({'jobs': {}, 'admission_generation': generation}),
+            lockfile=mf.LOCKFILE, terraform_version=target['terraform_version'])
+
     def test_promoted_version_materializes_protected_inputs(self):
-        target=self.promote();ba.validate_promotion(target)
-        prepared=rm.prepare_plan({'id':'reports-dev','configuration':target,'sha256':rc.digest(target),'mode':'apply'},source=mf.SOURCE,
-                                 execution=mf.EXECUTION,coordinator_status=mf.status(target),application_inputs=rc.canonical({'jobs':{},'admission_generation':self.value['catalog']['admission_generation']}),
-                                 lockfile=mf.LOCKFILE,terraform_version=target['terraform_version'])
+        target = self.promote()
+        status = dict(mf.status(target), jobs=self.value['source_release']['binding']['jobs'])
+        prepared = self.protected_plan(target, status, self.value['catalog']['admission_generation'])
         self.assertEqual(prepared['inputs']['broker_lambda_package']['version_id'],'1')
+        self.assertNotIn('build_catalog', prepared['inputs'])
+        self.assertNotIn('catalog', prepared['inputs'])
 
     def test_application_cannot_supply_its_own_package(self):
         target=self.selected['application']
         with self.assertRaises(ValueError):rm.prepare_plan({'id':'reports-dev','configuration':target,'sha256':rc.digest(target),'mode':'apply'},source=mf.SOURCE,
             execution=mf.EXECUTION,coordinator_status=mf.status(target),application_inputs=b'{"jobs":{},"broker_lambda_package":{}}',lockfile=mf.LOCKFILE,terraform_version=target['terraform_version'])
 
-    def test_stale_foundation_source_and_generation_rejected(self):
-        target=self.promote();foundation=self.value['source_release']['binding']['foundation'];generation=self.value['catalog']['admission_generation']
+    def test_protected_plan_reuses_exact_package_across_routine_releases(self):
+        # Planning with a fresh drained proof must not itself grant launch authority.
+        target = self.promote()
+        package = target['broker_artifact']['receipt']['package']
+        expected = {key: package[key] for key in ('bucket', 'key', 'version_id')}
+        for change, source, value in (
+            ('unchanged', mf.SOURCE, self.value),
+            ('source only', dict(mf.SOURCE, revision='4'*40), self.value),
+            ('new closure', mf.SOURCE, self.next_closure()),
+            ('source and closure', dict(mf.SOURCE, revision='5'*40), self.next_closure()),
+        ):
+            with self.subTest(change=change):
+                status = dict(mf.status(target), jobs=value['source_release']['binding']['jobs'])
+                prepared = self.protected_plan(target, status, value['catalog']['admission_generation'], source)
+                self.assertEqual(prepared['inputs']['broker_lambda_package'], expected)
+                self.assertEqual(prepared['jobs'], status['jobs'])
+                self.assertEqual(prepared['source'], source)
+                self.assertEqual(prepared['inputs']['admission_generation'], value['catalog']['admission_generation'])
+        self.assertEqual(len(self.storage.puts), 2)
+
+    def test_reuse_requires_current_generation_and_unchanged_foundation(self):
+        target = self.promote()
+        value = self.next_closure()
+        status = dict(mf.status(target), jobs=value['source_release']['binding']['jobs'])
+        generation = value['catalog']['admission_generation']
+        with self.assertRaisesRegex(rm.ManifestError, 'BROKER_JOB_PROOF_CHANGED'):
+            self.protected_plan(target, mf.status(target), generation)
+        with self.assertRaisesRegex(rm.ManifestError, 'CLOSURE_GENERATION_CHANGED'):
+            self.protected_plan(target, status, self.value['catalog']['admission_generation'])
+        for changed in (dict(status, eligibility_epoch=5), dict(status, publication=dict(status['publication'], version=8))):
+            with self.subTest(status=changed), self.assertRaisesRegex(rm.ManifestError, 'STALE_BROKER_APPROVAL'):
+                self.protected_plan(target, changed, generation)
+
+    def test_reuse_rejects_changed_authority_or_replayed_proof(self):
+        target = self.promote()
+        original = self.value['source_release']['binding']['jobs'][0]
+        later = self.next_closure()['source_release']['binding']['jobs'][0]
+        cases = {
+            'target': dict(later, target_id='some-other-target'),
+            'policy': dict(later, policy_sha256='7'*64),
+            'initialization': dict(later, initialization_id='8'*64),
+            'earlier revision': dict(later, gate_revision=original['gate_revision'] - 1),
+            'different gate under same closure': dict(original, gate_sha256='9'*64),
+        }
+        for table in ('gate', 'ledger'):
+            cases[table] = deepcopy(later)
+            cases[table]['tables'][table]['table_id'] = 'replacement'
+        for change, proof in cases.items():
+            generation = admission.generation(proof['scope'], proof['initialization_id'], proof['closure_id'])
+            with self.subTest(change=change), self.assertRaisesRegex(rm.ManifestError, 'BROKER_JOB_PROOF_CHANGED'):
+                self.protected_plan(target, dict(mf.status(target), jobs=[proof]), generation)
+
+    def test_legacy_package_keeps_exact_foundation_source_and_generation(self):
+        promotion = legacy_promotion(self.value, self.package, self.candidate, self.selected, self.storage)
+        target = dict(self.selected['application'], broker_artifact=promotion)
+        foundation=self.value['source_release']['binding']['foundation'];generation=self.value['catalog']['admission_generation']
+        self.assertEqual(ba.fetch_promoted(target, self.storage), self.value)
+        self.assertEqual(ba.promoted_inputs(target, mf.SOURCE, foundation, generation)['version_id'], '1')
         for source,found,gen in ((dict(mf.SOURCE,revision='f'*40),foundation,generation),(mf.SOURCE,dict(foundation,eligibility_epoch=5),generation),(mf.SOURCE,foundation,'next')):
             with self.subTest(source=source,found=found,gen=gen),self.assertRaises(ValueError):ba.promoted_inputs(target,source,found,gen)
 
@@ -277,6 +424,36 @@ class BrokerArtifactTests(unittest.TestCase):
         target=self.promote();value=ba.fetch_promoted(target,self.storage);self.assertEqual(value,self.value)
         self.storage.objects[(target['broker_artifact']['receipt']['package']['key'],'1')]['Body']=b'corrupt'
         with self.assertRaises(ValueError):ba.fetch_promoted(target,self.storage)
+
+    def test_apply_rechecks_detached_evidence_even_when_manifest_receipt_matches(self):
+        target = self.promote()
+        for change in ('missing', 'substitution', 'rehashed', 'mixed', 'unknown format'):
+            changed = deepcopy(target)
+            promotion = changed['broker_artifact']
+            manifest = promotion['manifest']
+            if change == 'missing':
+                del manifest['build_catalog']
+            elif change == 'mixed':
+                manifest['admission_generation'] = self.value['catalog']['admission_generation']
+            elif change == 'unknown format':
+                manifest['schema_version'] = 3
+            else:
+                manifest['build_catalog']['jobs']['archive']['binding']['task_definition_arn'] += '9'
+                if change == 'rehashed':
+                    manifest['catalog_sha256'] = rc.digest(manifest['build_catalog'])
+            promotion['receipt']['manifest']['sha256'] = rc.digest(manifest)
+            with self.subTest(change=change), self.assertRaises(rm.ManifestError):
+                ba.fetch_promoted(changed, self.storage)
+
+    def test_apply_does_not_accept_zip_under_wrong_format(self):
+        target = self.promote()
+        promotion = target['broker_artifact']
+        manifest = promotion['manifest']
+        manifest['schema_version'] = 1
+        manifest['admission_generation'] = manifest.pop('build_catalog')['admission_generation']
+        promotion['receipt']['manifest']['sha256'] = rc.digest(manifest)
+        with self.assertRaisesRegex(rm.ManifestError, 'PACKAGE_LAYOUT_CHANGED'):
+            ba.fetch_promoted(target, self.storage)
 
     def test_planned_identity_change_blocks_package_deployment(self):
         target=self.promote();values,prepared=self.deployed(target);ba.check_deployment(values,prepared,self.value)
@@ -292,6 +469,44 @@ class BrokerArtifactTests(unittest.TestCase):
         ba.check_deployment(values,prepared,self.value)
         values['root_module']['resources'][1]['values'].pop('arn')
         with self.assertRaises(ValueError):ba.check_deployment(values,prepared,self.value)
+
+    def selected_launchers(self):
+        values, prepared = self.deployed(self.promote())
+        selected = {key: job['task_definition_arn'] for key, job in self.value['inventory']['jobs'].items()}
+        values['outputs']['launcher_task_definition_arns'] = {'value': selected}
+        return values, prepared, selected
+
+    def test_registration_can_advance_while_launcher_holds_approved_revision(self):
+        values, prepared, selected = self.selected_launchers()
+        task = values['outputs']['jobs']['value']['report']['task_definition']
+        for arn in (None, selected['report'].rsplit(':', 1)[0] + ':18'):
+            with self.subTest(registered=arn):
+                task['arn'] = arn
+                self.assertNotEqual(task['arn'], selected['report'])
+                try:
+                    ba.check_deployment(values, prepared, self.value)
+                except rm.ManifestError as error:
+                    self.fail(f'Registration changed while the approved launcher stayed at :17: {error}')
+
+    def test_approved_selection_cannot_mask_role_substitution(self):
+        values, prepared, _ = self.selected_launchers()
+        for role in ('launcher_role', 'execution_role', 'task_role'):
+            changed = deepcopy(values)
+            changed['outputs']['jobs']['value']['report'][role]['arn'] += '-changed'
+            with self.subTest(role=role), self.assertRaises(rm.ManifestError):
+                ba.check_deployment(changed, prepared, self.value)
+
+    def test_matching_registration_cannot_mask_changed_or_incomplete_launcher_selection(self):
+        values, prepared, selected = self.selected_launchers()
+        ba.check_deployment(values, prepared, self.value)
+        for change, selection in (
+            ('unapproved revision', dict(selected, report=selected['report'].rsplit(':', 1)[0] + ':18')),
+            ('partial selection', {'archive': selected['archive']}),
+            ('unknown selection', None),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                values['outputs']['launcher_task_definition_arns'] = {'value': selection}
+                ba.check_deployment(values, prepared, self.value)
 
     def test_unknown_or_changed_producers_block_deployment(self):
         target=self.promote();values,prepared=self.deployed(target)

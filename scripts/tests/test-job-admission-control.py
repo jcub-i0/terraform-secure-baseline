@@ -9,17 +9,20 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import boto3
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config
-from botocore.exceptions import ReadTimeoutError
+from botocore.exceptions import ClientError, ReadTimeoutError
 from botocore.stub import ANY, Stubber
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'scripts/deployment'))
+sys.path.insert(0, str(ROOT/'modules/ecs_job_broker/lambda'))
+import broker
 import job_admission as core
 import job_admission_control as runner
 import release_coordinator as rc
@@ -41,6 +44,15 @@ EXECUTION = dict(art.EXECUTION, workflow_ref='example/platform/.github/workflows
 KEY = 'arn:aws:kms:us-east-1:123456789012:key/'
 POLICY = {'environment': 'reports-dev-admission', 'role_arn': 'arn:aws:iam::123456789012:role/job-admission/unit-dev-reports-job-admission',
           'gate_cmk_arn': KEY+'33333333-3333-3333-3333-333333333333', 'ledger_cmk_arn': KEY+'44444444-4444-4444-4444-444444444444', 'authorized_user_ids': [44,55]}
+
+
+def checked_fields(check):
+    """Decode the equality predicates actually used, ignoring unused aliases."""
+    fields = {}
+    for clause in check['ConditionExpression'].split(' AND '):
+        name, value = clause.split(' = ')
+        fields[check['ExpressionAttributeNames'][name]] = check['ExpressionAttributeValues'][value]
+    return fields
 
 
 class Memory:
@@ -76,8 +88,10 @@ class ControlTests(unittest.TestCase):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
         vendor=Path(temp.name);(vendor/'synthetic.py').write_text('x = 1\n')
         package,candidate=art.ba.build(self.initial,self.value,art.EXECUTION,vendor)
-        storage=art.Storage();receipt=art.ba.publish(self.initial,self.value,dict(art.EXECUTION,job='publish'),package,candidate,rc.digest(candidate),storage)
-        self.target=deepcopy(self.initial['application']);self.target['broker_artifact']={'manifest':rm.json_bytes(storage.puts[1]['Body']), 'receipt':receipt}
+        # The existing opening path only knows how to verify embedded v1 catalogs.
+        self.target = deepcopy(self.initial['application'])
+        self.target['broker_artifact'] = art.legacy_promotion(self.value, package, candidate, self.initial, art.Storage())
+        self.package, self.candidate = package, candidate
         self.apps=rc.canonical({'schema_version':1,'targets':{'reports-dev':self.target}})
         self.registry=rc.canonical({'schema_version':1,'targets':{'reports-dev':POLICY}})
         self.coordinators=rc.canonical({self.target['coordination']['table_arn']:{'environment':'dev-coordinator','cmk_arn':KEY+'11111111-1111-1111-1111-111111111111'}})
@@ -264,6 +278,74 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(actions[2]['ConditionCheck']['Key']['pk'],{'S':'ENVIRONMENT'})
         self.assertEqual(actions[3]['ConditionCheck']['Key']['pk'],{'S':self.operation['pk']})
 
+    def test_detached_build_evidence_cannot_authorize_legacy_opening(self):
+        self.drain()
+        storage = art.Storage()
+        receipt = art.ba.publish(self.initial, self.value, dict(art.EXECUTION, job='publish'),
+                                 self.package, self.candidate, rc.digest(self.candidate), storage)
+        promotion = {'manifest': rm.json_bytes(storage.puts[1]['Body']), 'receipt': receipt}
+        self.target['broker_artifact'] = promotion
+        self.apps = rc.canonical({'schema_version': 1, 'targets': {'reports-dev': self.target}})
+        self.selected = self.select()
+        with self.assertRaisesRegex(rm.ManifestError, 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED'):
+            runner.deployment_binding(self.selected, self.memory.data, self.evidence('open'), 'token', self.github)
+        # Even a preconstructed binding matching this package must fail at the controller.
+        self.open_binding.update(application_target_sha256=rc.digest(self.target), promotion_sha256=rc.digest(promotion),
+                                 package=receipt['package'])
+        self.memory.calls.clear()
+        result = self.execute('open')
+        self.assertEqual(result['reason'], 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED')
+        self.assertEqual(self.memory.data['gate']['state'], 'CLOSED')
+        self.assertFalse(self.memory.calls)
+
+    def approved_catalog(self):
+        gate = self.memory.data['gate']
+        return {
+            'pk': 'catalog:v1:current', 'record_type': 'APPROVED_CATALOG', 'schema_version': 1,
+            'state': 'APPROVED', 'gate_revision': gate['revision'] + 1,
+            'initialization_id': gate['initialization_id'], 'execution_ledger_arn': gate['execution_ledger_arn'],
+            'admission_generation': self.open_binding['admission_generation'],
+            'catalog_json': rc.canonical(self.value['catalog']).decode(),
+            'catalog_sha256': rc.digest(self.value['catalog']), 'approval_sha256': rc.digest(self.open_binding),
+            'proof_sha256': rc.digest(self.operation['binding']['jobs']),
+        }
+
+    def test_open_condition_checks_separate_catalog_approval_in_gate_transaction(self):
+        self.drain()
+        catalog = self.memory.data['catalog'] = self.approved_catalog()
+        result = self.execute('open')
+        self.assertEqual(result['status'], 'COMMITTED', result)
+        actions = self.memory.calls[-1]
+        checks = [a['ConditionCheck'] for a in actions if 'ConditionCheck' in a
+                  and a['ConditionCheck']['TableName'] == self.tables['gate']['table_arn']]
+        self.assertEqual([c['Key'] for c in checks], [{'pk': core.typed(catalog['pk'])}])
+        # Memory records requests but does not evaluate DynamoDB conditions.
+        fields = checked_fields(checks[0])
+        for field in ('state', 'catalog_sha256', 'admission_generation', 'approval_sha256', 'gate_revision'):
+            self.assertEqual(fields.get(field), core.typed(catalog[field]), field)
+
+    def test_open_rejects_missing_withdrawn_or_substituted_catalog_before_write(self):
+        self.drain()
+        catalog = self.approved_catalog()
+        closed = deepcopy(self.memory.data['gate'])
+        changed = deepcopy(self.value['catalog'])
+        changed['jobs']['archive']['binding']['task_definition_arn'] += '9'
+        for change, row in (
+            ('missing', None),
+            ('withdrawn', dict(catalog, state='WITHDRAWN')),
+            ('same bytes, different approval', dict(catalog, approval_sha256='0'*64)),
+            ('different initialization', dict(catalog, initialization_id='1'*64)),
+            ('changed content and digest', dict(catalog, catalog_json=rc.canonical(changed).decode(),
+                                                catalog_sha256=rc.digest(changed))),
+        ):
+            with self.subTest(change=change):
+                self.memory.data.update(gate=deepcopy(closed), catalog=row)
+                self.memory.calls.clear()
+                result = self.execute('open')
+                self.assertEqual(result['status'], 'REJECTED', result)
+                self.assertEqual(self.memory.data['gate'], closed)
+                self.assertFalse(self.memory.calls)
+
     def test_open_rejects_active_release_or_changed_epoch(self):
         self.drain();before=deepcopy(self.memory.data['environment'])
         for changes in [{'active_operation_id':'d'*64},{'eligibility_epoch':99}]:
@@ -331,6 +413,39 @@ class ControlTests(unittest.TestCase):
                 policy=runner.session_policy(self.selected,command,mutation=True,identifier=self.operation['operation_id'])
                 self.assertLessEqual(len(rc.canonical(policy)),2048)
                 if command!='initialize-closed':self.assertTrue(any(s.get('Action')=='dynamodb:PutItem' and s['Effect']=='Deny' for s in policy['Statement']))
+
+    def test_open_inspection_can_read_current_catalog_while_close_stays_gate_only(self):
+        keys = core.keys(self.target)
+        operation = self.operation['operation_id']
+        for command, expected in (
+            ('close', {keys['gate']}),
+            ('open', {keys['gate'], keys['accounting'], 'ENVIRONMENT', 'OPERATION#' + operation, 'catalog:v1:current'}),
+        ):
+            with self.subTest(command=command):
+                policy = runner.session_policy(self.selected, command, identifier=operation)
+                deny, = [s for s in policy['Statement'] if s['Effect'] == 'Deny' and s.get('Action') == 'dynamodb:GetItem']
+                self.assertEqual(set(deny['Condition']['ForAnyValue:StringNotEquals']['dynamodb:LeadingKeys']), expected)
+
+    def test_open_snapshot_includes_catalog_and_release_records_but_close_is_independent(self):
+        self.ddb.meta.region_name = self.target['region']
+        self.ddb.meta.config.retries = {'total_max_attempts': 1}
+        self.ddb.transact_get_items.side_effect = lambda TransactItems: {'Responses': [{} for _ in TransactItems]}
+        store = core.DynamoStore(self.ddb, self.target, self.tables)
+        keys = core.keys(self.target)
+        gate = self.tables['gate']['table_arn']
+        history = self.target['coordination']['table_arn']
+        for command, extra in (
+            ('close', []),
+            ('open', [(gate, 'catalog:v1:current'), (self.tables['ledger']['table_arn'], keys['accounting']),
+                      (history, 'ENVIRONMENT'), (history, self.operation['pk'])]),
+        ):
+            with self.subTest(command=command):
+                self.ddb.reset_mock()
+                store.read(command, self.operation['operation_id'])
+                self.ddb.transact_get_items.assert_called_once()
+                actions = self.ddb.transact_get_items.call_args.kwargs['TransactItems']
+                self.assertCountEqual([(a['Get']['TableName'], a['Get']['Key']['pk']['S']) for a in actions],
+                                      [(gate, keys['gate']), *extra])
 
     def test_evidence_substitution_expiry_and_unqualified_open_reject(self):
         self.drain()
@@ -421,6 +536,116 @@ class ControlTests(unittest.TestCase):
         self.assertIn('inline-session-policy: ${{ steps.select.outputs.read_policy }}',text)
         self.assertIn('inline-session-policy: ${{ steps.select.outputs.mutation_policy }}',text)
         self.assertEqual(json.loads((ROOT/'.github/job-admission/targets.json').read_text()),{'schema_version':1,'targets':{}})
+
+
+class CatalogAdmissionTests(unittest.TestCase):
+    """Drive the Lambda entry point with matching release fixtures and scripted I/O."""
+
+    def setUp(self):
+        control = ControlTests()
+        control.setUp()
+        self.addCleanup(control.doCleanups)
+        control.drain()
+        self.catalog = control.approved_catalog()
+        self.gate = dict(control.memory.data['gate'], state='OPEN', closure=None,
+                         revision=self.catalog['gate_revision'], approval_binding=control.open_binding,
+                         admission_generation=self.catalog['admission_generation'],
+                         catalog_sha256=self.catalog['catalog_sha256'])
+        core.validate_gate(self.gate, control.target, control.tables)
+        runtime = control.value['runtime']
+        self.table = runtime['requests']['gate_table_arn']
+        self.rows = {(self.table, row['pk']): row for row in (self.gate, self.catalog)}
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / 'runtime.json').write_bytes(rc.canonical(runtime))
+        self.packaged = root / 'catalog.json'
+        self.enterContext(patch.object(broker, '_PACKAGE_ROOT', root))
+        self.ddb = Mock(spec=['get_item', 'transact_get_items', 'transact_write_items'])
+        self.ddb.get_item.side_effect = self.read
+        self.ddb.transact_get_items.side_effect = lambda TransactItems: {
+            'ResponseMetadata': {'HTTPStatusCode': 200, 'RetryAttempts': 0},
+            'Responses': [self.read(**item['Get']) for item in TransactItems]}
+        # Stop at the admission boundary. No mock write ever grants execution.
+        self.ddb.transact_write_items.side_effect = TimeoutError('simulated uncertain reservation')
+        session = self.enterContext(patch.object(broker, '_sdk_session')).return_value
+        session.client.side_effect = lambda service, **kwargs: {'dynamodb': self.ddb}[service]
+        self.context = SimpleNamespace(aws_request_id='invocation-1', invoked_function_arn=runtime['function_arn'],
+                                       get_remaining_time_in_millis=lambda: 60000)
+        sender = control.value['catalog']['producers'][0]['role_ids'][0]
+        body = {'schema_version': 2, 'job_key': 'archive', 'request_key': 'request-001',
+                'admission_generation': self.catalog['admission_generation']}
+        self.event = {'Records': [{'eventSource': 'aws:sqs', 'eventSourceARN': runtime['request_queue_arn'],
+                                   'awsRegion': 'us-east-1', 'attributes': {'SenderId': sender + ':test'},
+                                   'body': json.dumps(body)}]}
+
+    def read(self, **request):
+        row = self.rows.get((request['TableName'], request['Key']['pk']['S']))
+        return {'Item': core.typed(row)['M']} if row else {}
+
+    def invoke(self):
+        with self.assertRaises(broker.RetryDelivery) as retry:
+            broker.lambda_handler(self.event, self.context)
+        return retry.exception.result.reason
+
+    def test_approved_current_catalog_reaches_reservation_without_packaged_catalog(self):
+        reason = self.invoke()
+        self.assertEqual(self.ddb.transact_write_items.call_count, 1, reason)
+        actions = self.ddb.transact_write_items.call_args.kwargs['TransactItems']
+        request, = [a['Put']['Item'] for a in actions if 'Put' in a]
+        self.assertEqual(request['catalog_sha256'], core.typed(self.catalog['catalog_sha256']))
+        expected = json.loads(self.catalog['catalog_json'])['jobs']['archive']['binding']['task_definition_arn']
+        self.assertEqual(json.loads(request['run_task_request_json']['S'])['taskDefinition'], expected)
+
+    def test_packaged_copy_cannot_replace_missing_withdrawn_or_changed_authority(self):
+        self.packaged.write_text(self.catalog['catalog_json'])
+        for change, row in (
+            ('missing', None),
+            ('withdrawn', dict(self.catalog, state='WITHDRAWN')),
+            ('stale review', dict(self.catalog, approval_sha256='0'*64)),
+            ('altered bytes', dict(self.catalog, catalog_json=self.catalog['catalog_json'] + ' ')),
+        ):
+            with self.subTest(change=change):
+                self.ddb.reset_mock()
+                self.rows[self.table, self.catalog['pk']] = row
+                self.invoke()
+                self.assertEqual(self.ddb.transact_write_items.call_count, 0, change)
+
+    def test_reservation_rechecks_gate_and_independent_catalog_together(self):
+        self.packaged.write_text(self.catalog['catalog_json'])
+        reason = self.invoke()
+        self.assertEqual(self.ddb.transact_write_items.call_count, 1, reason)
+        actions = self.ddb.transact_write_items.call_args.kwargs['TransactItems']
+        checks = {c['Key']['pk']['S']: checked_fields(c) for action in actions
+                  if (c := action.get('ConditionCheck')) and c['TableName'] == self.table}
+        self.assertEqual(set(checks), {self.gate['pk'], self.catalog['pk']})
+        for row, fields in ((self.gate, ('revision', 'approval_binding')),
+                            (self.catalog, ('gate_revision', 'approval_sha256', 'catalog_json'))):
+            for field in ('state', 'catalog_sha256', 'admission_generation', 'initialization_id',
+                          'execution_ledger_arn', *fields):
+                self.assertEqual(checks[row['pk']].get(field), core.typed(row[field]), field)
+
+    def test_duplicate_lookup_rechecks_withdrawal_alongside_gate_and_request(self):
+        self.packaged.write_text(self.catalog['catalog_json'])
+
+        def collision(**transaction):
+            actions = transaction['TransactItems']
+            put, = [a['Put'] for a in actions if 'Put' in a]
+            self.catalog['state'] = 'WITHDRAWN'
+            self.rows[put['TableName'], put['Item']['pk']['S']] = {
+                k: rc._plain(TypeDeserializer().deserialize(v)) for k, v in put['Item'].items()}
+            raise ClientError({
+                'Error': {'Code': 'TransactionCanceledException'},
+                'ResponseMetadata': {'HTTPStatusCode': 400, 'RetryAttempts': 0},
+                'CancellationReasons': [{'Code': 'ConditionalCheckFailed' if 'Put' in a else 'None'} for a in actions],
+            }, 'TransactWriteItems')
+
+        self.ddb.transact_write_items.side_effect = collision
+        reason = self.invoke()
+        self.ddb.transact_write_items.assert_called_once()
+        lookup = self.ddb.transact_get_items.call_args.kwargs['TransactItems']
+        self.assertCountEqual([(a['Get']['TableName'], a['Get']['Key']['pk']['S']) for a in lookup], self.rows)
+        self.assertEqual(reason, 'ADMISSION_REJECTED:GATE_NOT_ELIGIBLE')
 
 
 if __name__=='__main__':unittest.main()

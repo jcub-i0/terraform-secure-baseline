@@ -1,7 +1,8 @@
 """Broker orchestration and Lambda bootstrap; activation requires protected AWS delivery.
 
-The platform-approved ZIP contains this module, requirements-sdk.txt's installed
-dependencies, runtime.json and catalog.json. runtime.json supplies schema_version
+The platform-approved ZIP contains this module, installed SDK dependencies and
+runtime.json. Only legacy builds include catalog.json. Request processing fails
+closed without that file pending independent catalog loading. runtime.json supplies schema_version
 1, application_id, environment, the unqualified function_arn, ledger_table_arn,
 request_queue_arn, completion_queue_arn (null until provisioned), and a requests
 object containing gate_table_arn and catalog_approvals. The latter has the same

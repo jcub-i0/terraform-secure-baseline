@@ -110,6 +110,11 @@ deleted. Recreated/restored tables, lost history or orphan records require separ
 protected recovery; this controller does not zero or reconstruct accounting.
 Independent writer fencing must persist through the checks and transaction.
 
+Opening currently requires a legacy schema-v1 broker manifest. A schema-v2
+manifest contains build evidence only. Both the review adapter and the gate
+controller reject opening with that format pending independent catalog approval.
+Restrictive transitions remain available.
+
 Opening reads the completed successful application OPERATION and verifies its
 GitHub Apply/outcome provenance. The protected application target configuration at
 that deployment's exact workflow SHA must equal the currently approved target,

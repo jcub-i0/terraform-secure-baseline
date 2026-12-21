@@ -181,6 +181,8 @@ def deployment_binding(selected, snapshot, evidence, token, fetch=plan.github_re
     """
     target = selected['resolved']['configuration']
     promotion = artifact.validate_promotion(target)
+    # Detached build evidence cannot authorize execution of a release catalog.
+    rm.require(promotion['manifest']['schema_version'] == 1, 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED')
     operation = snapshot['operation']
     rm.require(operation is not None, 'DEPLOYMENT_HISTORY_MISSING')
     verifier = rc.Coordinator(rc.MemoryStore(), rc.TrustedContext(rm.scope(target), target['coordination']['parameter_name'], frozenset()), lambda _: None)

@@ -291,7 +291,7 @@ The single-message adapter returns a serializable result only for `ACK`; otherwi
 
 ### Runtime Bootstrap and Packaged Configuration
 
-`broker.lambda_handler` reads fixed `runtime.json` and, for requests only, `catalog.json` beside `broker.py` in the deployment ZIP. Events cannot choose configuration paths. The protected artifact process must supply both files; Terraform does not generate them or build the ZIP.
+`broker.lambda_handler` reads fixed `runtime.json` beside `broker.py`. Its current request path also requires the legacy packaged `catalog.json`. [Schema-v2 broker builds](../../.github/broker-artifacts/README.md#reusing-a-promoted-zip) omit that file, so requests fail closed before reservation until independent catalog loading is implemented. Keep delivery disabled. Events cannot choose configuration paths. Terraform does not generate these files or build the ZIP.
 
 The `runtime.json` configuration contains:
 

@@ -59,10 +59,12 @@ resource identity, network approvals and producer ownership. A matching digest i
 not proof of live AWS configuration. References are not fetched automatically.
 Do not include PII, credentials, secret values, plan contents or raw state.
 
-The builder installs only hash-locked binary SDK wheels, packages approved Python
-source and exact generated `runtime.json`/`catalog.json` bytes, and emits a
-candidate manifest. It has no AWS/OIDC authority. A separate job verifies the
-exact build-artifact handoff before using publisher credentials.
+The builder packages approved Python source, hash-locked binary SDK dependencies
+and canonical `runtime.json`. The ZIP excludes `catalog.json`. The schema-v2
+manifest retains the reviewed `build_catalog`, its canonical SHA-256 and the
+complete recipe digest as build evidence. Publication and Apply reconstruct
+and validate that recipe against the ZIP. The runtime never consumes the
+manifest as an approved catalog. The builder has no AWS/OIDC authority.
 
 ## Publication and protected promotion
 
@@ -87,12 +89,26 @@ Before a fresh application release, authorized platform review must:
    identity/boundary grants and the bucket/key reader restrictions.
 3. Put `{ "manifest": <published manifest>, "receipt": <publication receipt> }`
    in the protected application target's optional `broker_artifact` field.
-4. Use a fresh reviewed application Plan/Apply. The application source revision,
-   foundation publication/epoch and admission generation must still match. The
-   runner checks package bytes and deployed/planned job/producer identities;
-   unknown or changed identities require a new candidate. Scheduler role IDs are
-   checked against Terraform outputs; externally owned on-demand role IDs still
-   require current protected review/qualification.
+4. Use a fresh reviewed application Plan/Apply. The runner checks package bytes
+   and deployed/planned job and producer identities. Scheduler role IDs are
+   checked against Terraform outputs. Externally owned on-demand role IDs still
+   require current protected review and qualification.
+
+### Reusing a promoted ZIP
+
+For v2, keep the exact approved object version when only application source or
+the drained closure changes. The foundation publication and eligibility epoch,
+application scope, job policy, table incarnations and initialization must still
+match. Plan requires the original drained proof or a later closure with a higher
+gate revision, and the generation derived from the current proof. The release
+manifest binds the current source and proof independently of the package build.
+Changing worker revisions leaves ZIP bytes stable. Deployment verification still
+checks the original inventory until launcher selection is integrated.
+
+**Keep delivery disabled.** The current gate controller rejects opening with
+a v2 artifact. Independent catalog authorization and request-time loading are
+still pending. Legacy v1 ZIPs retain their embedded catalog and exact source,
+foundation and generation checks. The two formats cannot be interchanged.
 
 Application inputs cannot select their own package. An approved package may create
 the Lambda and its mappings, but concurrency remains zero, mappings and schedules

@@ -127,6 +127,49 @@ class JobReleaseTests(unittest.TestCase):
         self.assertEqual(self.execute('reserve')['status'], 'REJECTED')
         self.assertIsNone(self.store.records['ENVIRONMENT']['active_operation_id'])
 
+    def test_superseded_success_cannot_reopen_the_same_drained_closure(self):
+        # Both releases use the same source, catalog and closure. Only the
+        # accepted operation and saved plan change. Keep the first review.
+        release = old.CoordinatorTests()
+        release.setUp()
+        release.store = self.store
+        release.binding = deepcopy(self.f.operation['binding'])
+        release.binding['jobs'] = deepcopy(self.proofs)
+
+        def execute(command, **kwargs):
+            coordinator = release.coordinator(evidence=kwargs.get('evidence'))
+            coordinator.job_reader = self.reader
+            return coordinator.execute(command, binding=release.binding, **kwargs)
+
+        def succeed():
+            self.assertEqual(execute('reserve')['status'], 'COMMITTED')
+            claim = execute('claim-execution')
+            self.assertEqual(claim['status'], 'EXECUTION_GRANTED')
+            result = execute('record-outcome', execution_claim_id=claim['execution_claim_id'],
+                             evidence=release.evidence(claim))
+            self.assertEqual(result['outcome'], 'SUCCEEDED')
+            self.f.memory.data['environment'] = deepcopy(self.store.records['ENVIRONMENT'])
+            return self.store.records['OPERATION#' + claim['operation_id']]
+
+        first = succeed()
+        self.f.operation = self.f.memory.data['operation'] = first
+        self.f.open_binding = control.runner.deployment_binding(
+            self.selected, self.f.memory.data, self.f.evidence('open'), 'token', self.f.github)
+        self.f.memory.data['catalog'] = self.f.approved_catalog()
+        with patch.object(self.f, 'memory', deepcopy(self.f.memory)):
+            self.assertEqual(self.f.execute('open')['status'], 'COMMITTED')
+        release.binding['executor']['run_id'] = '457'
+        release.binding['artifact'].update(version_id='second-plan', plan_sha256='9'*64, bundle_sha256='8'*64)
+        second = succeed()
+        self.assertNotEqual(first['operation_id'], second['operation_id'])
+        self.assertEqual(first['binding']['jobs'], second['binding']['jobs'])
+        self.assertEqual(first['binding_sha256'], self.f.open_binding['deployment_binding_sha256'])
+        self.f.memory.calls.clear()
+        result = self.f.execute('open')
+        self.assertEqual(result['status'], 'REJECTED', result)
+        self.assertEqual(self.f.memory.data['gate']['state'], 'CLOSED')
+        self.assertFalse(self.f.memory.calls)
+
     def test_accounting_race_prevents_execution_and_preserves_reservation(self):
         self.execute('reserve')
         self.store.before_commit = lambda: self.f.memory.data['accounting'].update(unresolved_launches=1)

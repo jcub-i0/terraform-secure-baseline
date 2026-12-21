@@ -99,8 +99,9 @@ After initial foundation/application provisioning, run `initialize-closed`,
 `mark-fenced`, and `mark-drained`; change release policy to `DRAINED` and use the
 status generation. Deploy the disabled application to establish the resource
 inventory under that closure, publish/promote its broker package, then deploy the
-promoted package under the same closure. Only that accepted deployment can support
-a later protected open. Bootstrap success alone cannot approve publication/opening.
+promoted package under the same closure. Follow the [package reuse rules](../broker-artifacts/README.md#reusing-a-promoted-zip)
+for later releases. Schema-v2 packages must remain closed pending independent
+catalog authorization. Bootstrap success alone cannot approve publication/opening.
 
 These conditions cover tracked job obligations. Independent fencing, drift,
 service quiescence, effective IAM and runtime behavior still need live qualification.

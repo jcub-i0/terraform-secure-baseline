@@ -228,6 +228,8 @@ class Controller:
         require('broker_artifact' in target and rc.digest(target) == binding['application_target_sha256']
                 and rc.digest(target['broker_artifact']) == binding['promotion_sha256'], 'APPROVED_TARGET_CHANGED')
         promotion = target['broker_artifact']
+        version = promotion['manifest'].get('schema_version')
+        require(type(version) is int and version == 1, 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED')
         require(binding['package'] == promotion['receipt']['package']
                 and binding['catalog_sha256'] == promotion['manifest']['catalog_sha256']
                 and binding['admission_generation'] == promotion['manifest']['admission_generation'], 'APPROVED_PACKAGE_CHANGED')
