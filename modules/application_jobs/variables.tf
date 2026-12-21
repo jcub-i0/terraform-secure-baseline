@@ -125,6 +125,25 @@ variable "jobs" {
   }
 }
 
+variable "approved_launcher_task_definition_arns" {
+  description = "Exact approved task revision ARN for every current job. Null lets launchers follow registered revisions."
+  type        = map(string)
+  default     = null
+
+  validation {
+    condition     = var.approved_launcher_task_definition_arns == null ? true : keys(var.approved_launcher_task_definition_arns) == keys(var.jobs)
+    error_message = "Launcher approvals must cover every current job and no other keys."
+  }
+
+  validation {
+    condition = var.approved_launcher_task_definition_arns == null ? true : alltrue([
+      for key, arn in var.approved_launcher_task_definition_arns :
+      try(regex("^(.+):[1-9][0-9]*$", arn)[0] == "${local.job_family_arn_prefix}${key}", false)
+    ])
+    error_message = "Each launcher approval must identify an exact positive revision of its own job family in the deployment account, partition and Region."
+  }
+}
+
 variable "schedules" {
   description = "Optional schedules targeting declared jobs. Delivery is always disabled in this checkpoint."
   type = map(object({
