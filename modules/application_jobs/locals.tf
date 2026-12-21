@@ -31,14 +31,14 @@ locals {
     "arn:${data.aws_partition.current.partition}:logs:${var.primary_region}:${var.account_id}:log-group:/aws/ecs/${local.name_prefix}/jobs/${job_key}"
   }
 
-  completion_family_arns = setunion(
-    toset([
-      for task in values(module.ecs_task.task_definitions) :
-      replace(task.arn, "/:[0-9]+$/", "")
-    ]),
-    toset([
-      for job_key in var.retained_completion_job_keys :
-      "arn:${data.aws_partition.current.partition}:ecs:${var.primary_region}:${var.account_id}:task-definition/${local.name_prefix}-job-${job_key}"
-    ])
-  )
+  # Match ecs_task's family naming even while ECS has yet to assign a revision.
+  job_family_arn_prefix = "arn:${data.aws_partition.current.partition}:ecs:${var.primary_region}:${var.account_id}:task-definition/${local.name_prefix}-job-"
+  completion_family_arns = toset([
+    for key in setunion(toset(keys(var.jobs)), var.retained_completion_job_keys) :
+    "${local.job_family_arn_prefix}${key}"
+  ])
+
+  launcher_task_definition_arns = var.approved_launcher_task_definition_arns == null ? {
+    for key, task in module.ecs_task.task_definitions : key => task.arn
+  } : var.approved_launcher_task_definition_arns
 }

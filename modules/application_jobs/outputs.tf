@@ -31,6 +31,11 @@ output "jobs" {
   }
 }
 
+output "launcher_task_definition_arns" {
+  description = "Task revisions selected for launcher policies, keyed by job. These can differ from the registered definitions in jobs."
+  value       = local.launcher_task_definition_arns
+}
+
 output "broker" {
   description = "Application-owned broker infrastructure. An optional approved package creates only disabled runtime infrastructure."
   value = {

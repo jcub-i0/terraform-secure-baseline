@@ -50,6 +50,37 @@ variable "retain_task_definitions" {
   nullable    = false
 }
 
+variable "approved_service_task_definition_arns" {
+  description = "Exact approved task revision ARN for every service. Null lets services follow registered revisions."
+  type        = map(string)
+  default     = null
+
+  validation {
+    condition     = var.approved_service_task_definition_arns == null || var.retain_task_definitions
+    error_message = "Enable retain_task_definitions and verify retention in state before selecting service revisions."
+  }
+
+  validation {
+    condition     = var.approved_service_task_definition_arns == null ? true : keys(var.approved_service_task_definition_arns) == keys(var.services)
+    error_message = "Service approvals must cover every configured service and no other keys."
+  }
+
+  validation {
+    # Compare the family literally so caller-supplied names cannot change the pattern.
+    condition = var.approved_service_task_definition_arns == null ? true : try(
+      can(regex("^arn:(aws|aws-us-gov|aws-cn):ecs:[a-z0-9-]+:[0-9]{12}:cluster/[A-Za-z0-9_-]+$", var.cluster_arn)) &&
+      split(":", var.cluster_arn)[3] == var.primary_region &&
+      alltrue([
+        for key, arn in var.approved_service_task_definition_arns :
+        regex("^(.+:task-definition/[A-Za-z0-9_-]+):[1-9][0-9]*$", arn)[0] ==
+        "${split(":cluster/", var.cluster_arn)[0]}:task-definition/${var.name_prefix}-${key}"
+      ]),
+      false
+    )
+    error_message = "Each service approval must identify an exact positive revision of its own family in the cluster's partition, account and configured Region."
+  }
+}
+
 variable "services" {
   description = "ECS/Fargate services keyed by stable service name"
 

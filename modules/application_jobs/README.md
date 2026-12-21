@@ -22,6 +22,7 @@ before selecting a package; live qualification is required before activation.
 | `expected_publication` | Independently approved parameter name, ARN, version, value SHA-256, and foundation revision |
 | `runtime_permissions_boundary_arns` | Account-bootstrap output map keyed by exact runtime role name |
 | `jobs` | Required nonempty map of job configurations |
+| `approved_launcher_task_definition_arns` | Optional map of exact approved revision ARNs for all current jobs. Defaults to `null`. |
 | `schedules` | Optional map targeting declared job keys; defaults to `{}` |
 | `broker_lambda_package` | Optional approved S3 `{bucket, key, version_id}`; defaults to null and never enables delivery |
 | `admission_generation` | Protected catalog generation; required when schedules are configured |
@@ -63,6 +64,28 @@ topic. See [broker observability](../ecs_job_broker/README.md#job-observability)
 for thresholds and interpretation; alarms do not establish application success
 or authorize recovery.
 
+## Registering and promoting worker revisions
+
+Omitting `approved_launcher_task_definition_arns` or setting it to `null` keeps
+each launcher on the task definition registered by this module. A protected
+caller can instead pin every launcher to a previously approved revision.
+Supply exactly the keys in `jobs`. Each value must be the full ARN of a positive
+revision of `<name_prefix>-job-<job_key>` in this deployment. Retained completion
+families do not receive launcher permissions.
+
+For example, keep the launcher on revision 17 while registering revision 18.
+The registered inventory then reports 18, and the launcher still permits 17.
+After verifying the new definition, change only the approved selection in a
+separately reviewed plan. Completion filters cover current and retained families
+even while the new revision is unknown.
+
+Before adoption, verify the current launcher policies and pin those exact
+revisions without changing the images. Review the plan for unexpected changes.
+The module checks ARN scope and inventory coverage. Protected automation must
+verify the approval, image digests, roles and catalog, and reject missing or
+unknown selections once enrolled. Keep these controls outside developer release
+inputs. Selecting a revision leaves admission and delivery controls unchanged.
+
 ## Outputs
 
 | Output | Contents |
@@ -70,7 +93,8 @@ or authorize recovery.
 | `name_prefix` | Derived application naming scope |
 | `foundation_publication` | Observed publication identity, including `terraform_value_sha256` |
 | `foundation`, `job_infrastructure` | Reviewed shared references, selected gate, and four job keys |
-| `jobs` | Per-job task definition, execution/task/launcher roles, and log group |
+| `jobs` | Per-job registered task definition, execution/task/launcher roles, and log group |
+| `launcher_task_definition_arns` | Task revision selected for each launcher policy |
 | `broker` | Optional Lambda identity, execution role, request queue, processing DLQ, ledger, logs, completion transport, and `observability` namespace/alarm references |
 | `scheduler` | Group, disabled schedules, and execution roles with IAM unique IDs |
 
@@ -89,6 +113,10 @@ Native plan-only tests cover composition, disabled delivery, first plans with
 unknown resource identities, and security-relevant input relationships. AWS reads
 are overridden; tests do not create AWS resources. Effective IAM/KMS permissions,
 delivery, lifecycle coordination, and application behavior require live qualification.
+
+After initializing this module with the backend disabled, run
+`python3 scripts/tests/test-job-revision-registration.py -v` from the repository
+root to inspect the rendered launcher policies and completion patterns.
 
 Optional `evidence_capture` forwards the account-bootstrap capture destination to
 the broker and exposes it in the `broker` and standalone `evidence_capture` outputs. Its prefix must belong to this

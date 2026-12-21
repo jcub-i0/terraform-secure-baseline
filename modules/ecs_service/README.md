@@ -66,6 +66,7 @@ Application Auto Scaling creates and manages the CloudWatch alarms associated wi
 | `cloudwatch_retention_days` | `number` | Yes | — | Retention period for ECS CloudWatch log groups. |
 | `platform_version` | `string` | No | `"LATEST"` | AWS Fargate platform version used by ECS services. |
 | `retain_task_definitions` | `bool` | No | `false` | Keep prior revisions registered on replacement or removal. Enable and verify in state before changing the image in a protected release. Cleanup is separately authorized. |
+| `approved_service_task_definition_arns` | `map(string)` | No | `null` | Exact revision to serve for every configured service. Requires `retain_task_definitions = true`. |
 | `services` | `map(object(...))` | No | `{}` | Deployable ECS/Fargate services keyed by stable service name. |
 | `logs_cmk_arn` | `string` | Yes | — | ARN of the customer-managed KMS key used to encrypt ECS CloudWatch log groups. |
 | `execution_policy_ids` | `map(string)` | No | `{}` | ECS task execution IAM policy IDs keyed by service name and used as launch-readiness dependencies. |
@@ -572,6 +573,32 @@ The Application Load Balancer, target groups, listeners, listener rules, and ARN
 
 ## Deployment Behavior
 
+### Staged revision selection
+
+By default both service types follow the registered task definitions. An
+omitted or null `approved_service_task_definition_arns` preserves that behavior
+even when retention is enabled. A supplied map must cover exactly the keys in
+`services`. Each value must identify a positive revision of
+`<name_prefix>-<service_key>` by full ARN in the cluster's partition, account
+and configured Region.
+
+1. Enable retention separately and confirm it in state before replacing any
+   revision. Verify the current serving ARNs and pin them in a plan that leaves
+   the workloads unchanged.
+2. Register new images while keeping the approved map unchanged. Review the
+   plan for other service changes that could trigger a rollout.
+3. Verify the registered definitions and migration outcome. Promote by updating
+   the approved map in a fresh plan. A rollback requires a verified, compatible
+   retained revision and a new approval.
+
+The protected caller must verify approval provenance, task contents and live
+service state. Reject missing or unknown selections after enrollment. Removing
+the map restores automatic selection. Terraform continues managing the service
+task definition, and Application Auto Scaling keeps ownership of autoscaled
+desired counts.
+
+### Deployment health
+
 Both fixed-count and autoscaled ECS services apply the configured deployment-health settings directly to the ECS service:
 
 ```hcl
@@ -671,7 +698,12 @@ name
 
 ### `task_definition_arns`
 
-ECS task-definition ARNs keyed by service name.
+Registered ECS task-definition ARNs keyed by service name.
+
+### `service_task_definition_arns`
+
+Task-definition ARNs selected for fixed-count and autoscaled services. Verify
+the live deployment separately before accepting a rollout.
 
 ### `services`
 
