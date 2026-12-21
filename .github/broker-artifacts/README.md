@@ -88,7 +88,8 @@ Before a fresh application release, authorized platform review must:
    foundation Lambda environment key separately. Bootstrap updates the existing
    identity/boundary grants and the bucket/key reader restrictions.
 3. Put `{ "manifest": <published manifest>, "receipt": <publication receipt> }`
-   in the protected application target's optional `broker_artifact` field.
+   in the protected application target's optional `broker_artifact` field. For a
+   v2 manifest, review and supply the launcher selection below in the same target.
 4. Use a fresh reviewed application Plan/Apply. The runner checks package bytes
    and deployed/planned job and producer identities. Scheduler role IDs are
    checked against Terraform outputs. Externally owned on-demand role IDs still
@@ -102,8 +103,35 @@ application scope, job policy, table incarnations and initialization must still
 match. Plan requires the original drained proof or a later closure with a higher
 gate revision, and the generation derived from the current proof. The release
 manifest binds the current source and proof independently of the package build.
-Changing worker revisions leaves ZIP bytes stable. Deployment verification still
-checks the original inventory until launcher selection is integrated.
+Changing worker revisions leaves ZIP bytes stable.
+
+### Selecting launcher revisions
+
+For a v2 package, add this field **beside** `broker_artifact` in the protected
+application-release target. Keep it out of application-supplied inputs.
+
+```json
+{
+  "approved_launcher_task_definition_arns": {
+    "archive": "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-dev-reports-job-archive:17",
+    "report": "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-dev-reports-job-report:17"
+  }
+}
+```
+
+Pin each current job to its independently reviewed, exact revision. Exclude
+retired families. Keep the selection unchanged while registering a new worker.
+After verifying the registered definition, image digests, roles and runtime
+settings, promote it by changing that job's pin in a fresh reviewed release.
+To roll back, select a retained, verified revision and repeat the review.
+Both operations reuse the approved ZIP version and change the saved-plan inputs.
+
+Plan, saved-plan verification and applied-state acceptance check the launcher
+output and rendered inline policy against the protected selection, cluster and
+approved roles. Terraform may mark the new registration ARN unknown during Plan.
+The applied state must contain an exact revision in the same family. A newly
+registered revision grants no automatic launcher permission. Legacy packages
+keep their original registration checks and omit the selection field.
 
 **Keep delivery disabled.** The current gate controller rejects opening with
 a v2 artifact. Independent catalog authorization and request-time loading are

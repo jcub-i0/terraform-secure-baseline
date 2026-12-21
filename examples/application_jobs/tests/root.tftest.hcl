@@ -150,3 +150,29 @@ run "approved_package_preserves_disabled_delivery" {
     error_message = "A protected package can create the broker without changing runtime delivery controls."
   }
 }
+
+run "protected_launcher_stays_pinned_during_registration" {
+  command = plan
+  variables {
+    approved_launcher_task_definition_arns = {
+      report = "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-staging-reports-job-report:17"
+    }
+  }
+  assert {
+    condition     = output.launcher_task_definition_arns == var.approved_launcher_task_definition_arns
+    error_message = "The protected selection must remain known while the new task ARN is unknown."
+  }
+}
+
+run "unselected_launcher_follows_registration" {
+  command = plan
+  override_resource {
+    target          = module.application_jobs.module.ecs_task.aws_ecs_task_definition.jobs["report"]
+    override_during = plan
+    values          = { arn = "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-staging-reports-job-report:18" }
+  }
+  assert {
+    condition     = output.launcher_task_definition_arns.report == output.jobs.report.task_definition.arn
+    error_message = "Omitting the selection must keep legacy registration behavior."
+  }
+}

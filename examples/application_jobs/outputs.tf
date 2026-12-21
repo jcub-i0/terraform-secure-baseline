@@ -23,6 +23,11 @@ output "jobs" {
   value       = module.application_jobs.jobs
 }
 
+output "launcher_task_definition_arns" {
+  description = "Exact task revisions selected for launcher policies, independently of newly registered job definitions."
+  value       = module.application_jobs.launcher_task_definition_arns
+}
+
 output "broker" {
   description = "Application-owned broker infrastructure with runtime delivery disabled."
   value       = module.application_jobs.broker

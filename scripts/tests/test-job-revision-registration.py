@@ -8,10 +8,15 @@ needed. The approved plan is the reference for both stages of registration.
 import json
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 
 
 MODULE = Path(__file__).resolve().parents[2] / "modules/application_jobs"
+sys.path.insert(0, str(MODULE.parents[1] / "scripts/deployment"))
+import job_launchers
+import release_manifest as rm
+
 TASK = 'module.ecs_task.aws_ecs_task_definition.jobs["report"]'
 LAUNCHER = 'module.ecs_job_broker.aws_iam_role_policy.job_launch["report"]'
 RULE = "module.ecs_job_broker.aws_cloudwatch_event_rule.broker_completion[0]"
@@ -34,6 +39,7 @@ def registration_plans():
                     for resource in event["test_plan"]["resource_changes"]
                     if resource["address"] in (TASK, LAUNCHER, RULE)
                 }
+                plans[event["@testrun"]]["outputs"] = event["test_plan"]["output_changes"]
     if process.returncode:
         raise RuntimeError("Terraform test failed: " + "\n".join(errors))
     return plans
@@ -90,6 +96,31 @@ class JobRevisionRegistration(unittest.TestCase):
             "Registering revision 18 must not replace the launcher's approval for revision 17.",
         )
         self.assertEqual(policy, json.loads(self.approved[LAUNCHER]["after"]["policy"]))
+
+    def test_protected_verifier_reads_rendered_job_outputs_and_inline_policies(self):
+        # Terraform test emits change objects, including partially known outputs.
+        # Project the same attributes read by the release runner from show -json.
+        role = "arn:aws:iam::123456789012:role/unit-staging-reports-report-"
+        binding = {"task_definition_arn": FAMILY + "report:17", "launcher_role_arn": role + "launcher",
+                   "execution_role_arn": role + "ecs-execution", "task_role_arn": role + "ecs-task"}
+        manifest = {"inventory": {"jobs": {"report": binding}}, "build_catalog": {
+            "cluster_arn": "arn:aws:ecs:us-east-1:123456789012:cluster/unit-staging-ecs"}}
+        for plan, revision in ((self.pending, "17"), (self.registered, "17"),
+                               (self.promoted, "18"), (self.rollback, "17")):
+            selection = {"report": FAMILY + "report:" + revision}
+            target = {job_launchers.SELECTION: selection, "broker_artifact": {"manifest": manifest}}
+            prepared = {"resolved": {"configuration": target}, "inputs": {job_launchers.SELECTION: selection}}
+            changes = plan["outputs"]
+            values = {"outputs": {"foundation": {"value": changes["foundation"]["after"]},
+                                  "launcher_task_definition_arns": {
+                "value": changes["launcher_task_definition_arns"]["after"]}},
+                "root_module": {"resources": [{"type": "aws_iam_role_policy", "name": "job_launch",
+                                               "index": "report", "values": plan[LAUNCHER]["after"]}]}}
+            job_launchers.verify(values, prepared, output_changes=changes)
+            if plan is self.promoted:
+                with self.assertRaisesRegex(rm.ManifestError, "LAUNCHER_POLICY_CHANGED"):
+                    values["root_module"]["resources"][0]["values"] = self.registered[LAUNCHER]["after"]
+                    job_launchers.verify(values, prepared, output_changes=changes)
 
     def test_resolved_revision_preserves_the_completion_pattern(self):
         self.assertEqual(json.loads(self.registered[RULE]["after"]["event_pattern"]),

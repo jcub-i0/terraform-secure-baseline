@@ -16,6 +16,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import application_release_apply as apply
 import application_release_plan as plan
 import broker_artifact as broker
+import job_launchers
 import foundation_release as foundation
 import lifecycle_workflow as workflow
 import release_coordinator as rc
@@ -63,6 +64,7 @@ def prepare(selected, packet, checkout):
         if 'broker_artifact' in target:
             promoted = broker.validate_promotion(target)
             common['broker_lambda_package'] = {k: promoted['receipt']['package'][k] for k in ('bucket', 'key', 'version_id')}
+            common.update(job_launchers.protected_inputs(target, inputs['jobs']))
     inputs.update(common)
     return root, inputs, {k: v for k, v in target['backend'].items() if k != 'workspace'}
 

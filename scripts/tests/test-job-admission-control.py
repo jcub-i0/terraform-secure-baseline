@@ -285,6 +285,8 @@ class ControlTests(unittest.TestCase):
                                  self.package, self.candidate, rc.digest(self.candidate), storage)
         promotion = {'manifest': rm.json_bytes(storage.puts[1]['Body']), 'receipt': receipt}
         self.target['broker_artifact'] = promotion
+        self.target['approved_launcher_task_definition_arns'] = {
+            key: job['task_definition_arn'] for key, job in self.value['inventory']['jobs'].items()}
         self.apps = rc.canonical({'schema_version': 1, 'targets': {'reports-dev': self.target}})
         self.selected = self.select()
         with self.assertRaisesRegex(rm.ManifestError, 'INDEPENDENT_CATALOG_APPROVAL_REQUIRED'):

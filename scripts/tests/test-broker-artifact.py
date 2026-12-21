@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 import boto3
@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'scripts/deployment'))
 import broker_artifact as ba
 import job_admission as admission
+import job_launchers
+import lifecycle_plan
 import release_coordinator as rc
 import release_manifest as rm
 
@@ -47,6 +49,8 @@ def inputs():
     binding['foundation']={'eligibility_epoch':4,'publication':mf.status(target)['publication']}
     operation={'binding':binding,'state':'COMPLETED','outcome':'SUCCEEDED','operation_id':rc.operation_id(binding),'binding_sha256':rc.digest(binding)}
     prefix='arn:aws:';regional='us-east-1:123456789012';name='unit-dev-reports'
+    for key, job in catalog['jobs'].items():
+        job['binding']['task_definition_arn'] = f'{prefix}ecs:{regional}:task-definition/{name}-job-{key}:17'
     runtime={'schema_version':1,'application_id':'reports','environment':'dev',
              'function_arn':f'{prefix}lambda:{regional}:function:{name}-job-broker',
              'ledger_table_arn':f'{prefix}dynamodb:{regional}:table/{name}-job-execution-ledger',
@@ -115,6 +119,8 @@ class BrokerArtifactTests(unittest.TestCase):
     def promote(self):
         receipt=self.publish();manifest=rm.json_bytes(self.storage.puts[1]['Body'])
         target=deepcopy(self.selected['application']);target['broker_artifact']={'receipt':receipt,'manifest':manifest}
+        target['approved_launcher_task_definition_arns'] = {
+            key: job['task_definition_arn'] for key, job in self.value['inventory']['jobs'].items()}
         return target
 
     def deployed(self,target):
@@ -137,7 +143,26 @@ class BrokerArtifactTests(unittest.TestCase):
                    {'type':'aws_sqs_queue','values':{'arn':runtime['request_queue_arn']}},
                    {'type':'aws_sqs_queue','values':{'arn':runtime['completion_queue_arn']}},
                    {'type':'aws_dynamodb_table','values':{'arn':runtime['ledger_table_arn']}}]
-        return {'outputs':{k:{'value':v} for k,v in outputs.items()},'root_module':{'resources':resources}},{'inputs':inputs}
+        if 'approved_launcher_task_definition_arns' in target:
+            selected = target['approved_launcher_task_definition_arns']
+            inputs['approved_launcher_task_definition_arns'] = deepcopy(selected)
+            outputs['launcher_task_definition_arns'] = deepcopy(selected)
+            for key, binding in self.value['inventory']['jobs'].items():
+                task = outputs['jobs'][key]['task_definition']
+                task.update(family=task['arn'].split('/')[-1].split(':')[0],
+                            execution_role_arn=binding['execution_role_arn'], task_role_arn=binding['task_role_arn'])
+                policy = {'Version': '2012-10-17', 'Statement': [
+                    {'Effect': 'Allow', 'Action': 'ecs:RunTask', 'Resource': selected[key],
+                     'Condition': {'ArnEquals': {'ecs:cluster': self.value['catalog']['cluster_arn']}}},
+                    {'Effect': 'Allow', 'Action': 'iam:PassRole',
+                     'Resource': [binding['execution_role_arn'], binding['task_role_arn']],
+                     'Condition': {'StringEquals': {'iam:PassedToService': 'ecs-tasks.amazonaws.com'}}},
+                ]}
+                resources.append({'type': 'aws_iam_role_policy', 'name': 'job_launch', 'index': key,
+                                  'values': {'role': binding['launcher_role_arn'].split('/')[-1],
+                                             'policy': json.dumps(policy)}})
+        return ({'outputs': {k: {'value': v} for k, v in outputs.items()}, 'root_module': {'resources': resources}},
+                {'inputs': inputs, 'resolved': {'configuration': target}})
 
     def capture_destination(self):
         target = self.selected['application']
@@ -337,7 +362,9 @@ class BrokerArtifactTests(unittest.TestCase):
         return rm.prepare_plan(
             {'id': 'reports-dev', 'configuration': target, 'sha256': rc.digest(target), 'mode': 'apply'},
             source=source, execution=mf.EXECUTION, coordinator_status=status,
-            application_inputs=rc.canonical({'jobs': {}, 'admission_generation': generation}),
+            application_inputs=rc.canonical({'jobs': {k: {} for k in self.value['inventory']['jobs']},
+                                             'on_demand_producer_role_arns': list(self.value['inventory']['producer_roles']),
+                                             'admission_generation': generation}),
             lockfile=mf.LOCKFILE, terraform_version=target['terraform_version'])
 
     def test_promoted_version_materializes_protected_inputs(self):
@@ -347,6 +374,79 @@ class BrokerArtifactTests(unittest.TestCase):
         self.assertEqual(prepared['inputs']['broker_lambda_package']['version_id'],'1')
         self.assertNotIn('build_catalog', prepared['inputs'])
         self.assertNotIn('catalog', prepared['inputs'])
+        self.assertEqual(prepared['inputs'][job_launchers.SELECTION], target[job_launchers.SELECTION])
+
+    def test_detached_target_requires_complete_job_scoped_pins(self):
+        target = self.promote()
+        pins = target[job_launchers.SELECTION]
+        arn = pins['report']
+        for label, selection in (
+            ('missing', None), ('empty', {}), ('partial', {'report': arn}),
+            ('retained', dict(pins, retired=arn)), ('null revision', dict(pins, report=None)),
+            ('other job', dict(pins, report=pins['archive'])),
+            ('other account', dict(pins, report=arn.replace('123456789012', '222222222222'))),
+            ('other region', dict(pins, report=arn.replace('us-east-1', 'us-west-2'))),
+            ('other app', dict(pins, report=arn.replace('reports-job', 'billing-job'))),
+            ('wildcard', dict(pins, report=arn.replace(':17', ':*'))),
+            ('zero', dict(pins, report=arn.replace(':17', ':0'))),
+        ):
+            with self.subTest(label=label), self.assertRaises(rm.ManifestError):
+                rm._target(dict(target, approved_launcher_task_definition_arns=selection))
+        del target[job_launchers.SELECTION]
+        with self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_SELECTION_REQUIRED'):
+            rm._target(target)
+        with self.assertRaisesRegex(rm.ManifestError, 'INVALID_TARGET'):
+            rm._target(dict(self.selected['application'], approved_launcher_task_definition_arns=pins))
+
+    def test_protected_selection_is_scoped_to_deployment_and_the_exact_job_set(self):
+        target = self.promote()
+        pins = target[job_launchers.SELECTION]
+        pins['report'] = pins['report'].rsplit(':', 1)[0] + ':18'
+        registry = rc.canonical({'schema_version': 1, 'targets': {'reports-dev': target}})
+        self.assertEqual(ba.select(REGISTRY, registry, 'reports-dev', EXECUTION), self.selected)
+        for jobs in ({'report': {}}, {**dict.fromkeys(pins, {}), 'extra': {}}):
+            with self.subTest(jobs=jobs), self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_JOB_COVERAGE_CHANGED'):
+                job_launchers.protected_inputs(target, jobs)
+
+    def test_promote_and_rollback_bind_the_plan_without_changing_the_package(self):
+        target = self.promote()
+        status = dict(mf.status(target), jobs=self.value['source_release']['binding']['jobs'])
+        plans = []
+        for revision in ('17', '18', '17'):
+            current = deepcopy(target)
+            pins = current[job_launchers.SELECTION]
+            pins['report'] = pins['report'].rsplit(':', 1)[0] + ':' + revision
+            prepared = self.protected_plan(current, status, self.value['catalog']['admission_generation'])
+            values, _ = self.deployed(current)
+            values['outputs']['jobs']['value']['report']['task_definition']['arn'] = pins['report'].rsplit(':', 1)[0] + ':18'
+            ba.check_deployment(values, prepared, ba.fetch_promoted(current, self.storage), applied=True)
+            self.assertEqual(prepared['inputs'][job_launchers.SELECTION], pins)
+            plans.append(prepared)
+        self.assertEqual(plans[0], plans[2])
+        self.assertEqual(plans[0]['inputs']['broker_lambda_package'], plans[1]['inputs']['broker_lambda_package'])
+        for key in ('target_sha256', 'inputs_sha256'):
+            self.assertNotEqual(plans[0]['context'][key], plans[1]['context'][key])
+        self.assertEqual(len(self.storage.puts), 2)
+
+    def test_retirement_preparation_preserves_protected_pins(self):
+        target = self.promote()
+        selected = {'resolved': {'id': 'foundation'}, 'applications': {'reports-dev': target},
+                    'retirement': {'applications': {'reports-dev': {}}}}
+        packet = {'request': {'workload': 'reports-dev'}, 'source': mf.SOURCE,
+                  'evidence': {'assessment': {'expected_publication': {}}}}
+        checkout = Path(self.directory.name) / 'checkout'
+        root = checkout / mf.SOURCE['root']
+        root.mkdir(parents=True)
+        path = root / lifecycle_plan.plan.INPUT_SOURCE
+        source = {'jobs': {k: {} for k in target[job_launchers.SELECTION]}}
+        path.write_bytes(rc.canonical(source))
+        with patch.object(lifecycle_plan.plan, 'git_head', return_value=mf.SOURCE['revision']), \
+                patch.object(lifecycle_plan.plan, 'git_clean', return_value=True):
+            _, inputs, _ = lifecycle_plan.prepare(selected, packet, checkout)
+            self.assertEqual(inputs[job_launchers.SELECTION], target[job_launchers.SELECTION])
+            path.write_bytes(rc.canonical({**source, job_launchers.SELECTION: None}))
+            with self.assertRaisesRegex(rm.ManifestError, 'PROTECTED_INPUT_OVERRIDE'):
+                lifecycle_plan.prepare(selected, packet, checkout)
 
     def test_application_cannot_supply_its_own_package(self):
         target=self.selected['application']
@@ -447,6 +547,7 @@ class BrokerArtifactTests(unittest.TestCase):
 
     def test_apply_does_not_accept_zip_under_wrong_format(self):
         target = self.promote()
+        del target['approved_launcher_task_definition_arns']
         promotion = target['broker_artifact']
         manifest = promotion['manifest']
         manifest['schema_version'] = 1
@@ -455,8 +556,12 @@ class BrokerArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(rm.ManifestError, 'PACKAGE_LAYOUT_CHANGED'):
             ba.fetch_promoted(target, self.storage)
 
-    def test_planned_identity_change_blocks_package_deployment(self):
-        target=self.promote();values,prepared=self.deployed(target);ba.check_deployment(values,prepared,self.value)
+    def test_legacy_registration_and_network_must_still_match(self):
+        promotion = legacy_promotion(self.value, self.package, self.candidate, self.selected, self.storage)
+        target = dict(self.selected['application'], broker_artifact=promotion)
+        values,prepared=self.deployed(target);ba.check_deployment(values,prepared,self.value)
+        with self.assertRaisesRegex(rm.ManifestError, 'INVALID_LEGACY_PROMOTION'):
+            ba.validate_promotion(dict(target, approved_launcher_task_definition_arns={}))
         values['outputs']['jobs']['value']['archive']['task_definition']['arn']+='9'
         with self.assertRaises(ValueError):ba.check_deployment(values,prepared,self.value)
         values,prepared=self.deployed(target)
@@ -472,8 +577,7 @@ class BrokerArtifactTests(unittest.TestCase):
 
     def selected_launchers(self):
         values, prepared = self.deployed(self.promote())
-        selected = {key: job['task_definition_arn'] for key, job in self.value['inventory']['jobs'].items()}
-        values['outputs']['launcher_task_definition_arns'] = {'value': selected}
+        selected = values['outputs']['launcher_task_definition_arns']['value']
         return values, prepared, selected
 
     def test_registration_can_advance_while_launcher_holds_approved_revision(self):
@@ -483,10 +587,8 @@ class BrokerArtifactTests(unittest.TestCase):
             with self.subTest(registered=arn):
                 task['arn'] = arn
                 self.assertNotEqual(task['arn'], selected['report'])
-                try:
-                    ba.check_deployment(values, prepared, self.value)
-                except rm.ManifestError as error:
-                    self.fail(f'Registration changed while the approved launcher stayed at :17: {error}')
+                changes = {'jobs': {'after_unknown': {'report': {'task_definition': {'arn': arn is None}}}}}
+                ba.check_deployment(values, prepared, self.value, output_changes=changes)
 
     def test_approved_selection_cannot_mask_role_substitution(self):
         values, prepared, _ = self.selected_launchers()
@@ -495,6 +597,71 @@ class BrokerArtifactTests(unittest.TestCase):
             changed['outputs']['jobs']['value']['report'][role]['arn'] += '-changed'
             with self.subTest(role=role), self.assertRaises(rm.ManifestError):
                 ba.check_deployment(changed, prepared, self.value)
+
+    def test_partial_plan_must_retain_known_roles_and_resolve_registration_after_apply(self):
+        values, prepared, _ = self.selected_launchers()
+        jobs = values['outputs']['jobs'].pop('value')
+        task = jobs['report']['task_definition']
+        del task['arn']
+        changes = {'jobs': {'after': jobs, 'after_unknown': {'report': {'task_definition': {'arn': True}}}}}
+        ba.check_deployment(values, prepared, self.value, output_changes=changes)
+        with self.assertRaisesRegex(rm.ManifestError, 'REGISTERED_JOB_REVISION_UNKNOWN'):
+            ba.check_deployment(values, prepared, self.value, output_changes={'jobs': {'after': jobs}})
+        with self.assertRaises(rm.ManifestError):
+            ba.check_deployment(values, prepared, self.value, output_changes=changes, applied=True)
+        del jobs['report']['launcher_role']['arn']
+        with self.assertRaises(rm.ManifestError):
+            ba.check_deployment(values, prepared, self.value, output_changes=changes)
+
+    def test_registered_identity_must_resolve_within_the_same_family_and_roles(self):
+        values, prepared, selected = self.selected_launchers()
+        for field, change in (('arn', None), ('arn', selected['archive']), ('arn', selected['report'] + ':*'),
+                              ('family', 'other'), ('task_role_arn', 'other'), ('execution_role_arn', 'other')):
+            changed = deepcopy(values)
+            changed['outputs']['jobs']['value']['report']['task_definition'][field] = change
+            with self.subTest(field=field, change=change), self.assertRaises(rm.ManifestError):
+                ba.check_deployment(changed, prepared, self.value, applied=True)
+
+    def test_protected_selection_never_falls_back_to_registered_task(self):
+        values, prepared, _ = self.selected_launchers()
+        for container, key in ((values['outputs'], 'launcher_task_definition_arns'),
+                               (prepared['inputs'], job_launchers.SELECTION)):
+            saved = container.pop(key)
+            with self.subTest(key=key), self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_SELECTION_CHANGED'):
+                ba.check_deployment(values, prepared, self.value)
+            container[key] = saved
+
+    def test_correct_output_cannot_hide_unknown_or_broadened_launcher_policy(self):
+        values, prepared, _ = self.selected_launchers()
+        resources = values['root_module']['resources']
+        launcher = resources[-1]['values']
+        original = json.loads(launcher['policy'])
+        for index, updates in (
+            (0, {'Resource': '*'}), (0, {'Action': ['ecs:RunTask', 'ecs:StopTask']}),
+            (0, {'Condition': {}}), (1, {'Resource': '*'}), (1, {'Condition': {}}),
+            (1, {'NotResource': '*'}),
+        ):
+            changed = deepcopy(original)
+            changed['Statement'][index].update(updates)
+            launcher['policy'] = json.dumps(changed)
+            with self.subTest(change=updates, index=index), self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_POLICY_CHANGED'):
+                ba.check_deployment(values, prepared, self.value)
+        launcher['policy'] = None
+        with self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_POLICY_UNKNOWN'):
+            ba.check_deployment(values, prepared, self.value)
+        launcher.update(role='other-role', policy=json.dumps(original))
+        with self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_POLICY_COVERAGE_CHANGED'):
+            ba.check_deployment(values, prepared, self.value)
+        resources.pop()
+        with self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_POLICY_COVERAGE_CHANGED'):
+            ba.check_deployment(values, prepared, self.value)
+
+    def test_second_inline_grant_on_an_approved_launcher_is_rejected(self):
+        values, prepared, _ = self.selected_launchers()
+        resources = values['root_module']['resources']
+        resources.append(dict(resources[-1], name='another_policy'))
+        with self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_POLICY_COVERAGE_CHANGED'):
+            ba.check_deployment(values, prepared, self.value)
 
     def test_matching_registration_cannot_mask_changed_or_incomplete_launcher_selection(self):
         values, prepared, selected = self.selected_launchers()

@@ -236,7 +236,12 @@ def run_plan(selected, source, status, execution, checkout, work, env, helper, r
             run(['terraform', f'-chdir={root}', 'show', '-json', str(work / rm.PLAN_FILE)], env=child_env,
                 stdin=subprocess.DEVNULL, stdout=output, stderr=log, check=True)
         from job_release import plan_inventory
-        plan_inventory(rm.json_bytes(regular_bytes(work / 'planned.json')), prepared, foundation=False)
+        planned = rm.json_bytes(regular_bytes(work / 'planned.json'))
+        plan_inventory(planned, prepared, foundation=False)
+        target = prepared['resolved']['configuration']
+        if 'broker_artifact' in target and target['broker_artifact']['manifest']['schema_version'] == 2:
+            import job_launchers
+            job_launchers.verify(planned['planned_values'], prepared, output_changes=planned.get('output_changes'))
     rm.require(regular_bytes(root / rm.LOCK_FILE) == regular_bytes(work / rm.LOCK_FILE), "LOCKFILE_CHANGED")
     _, after = prepare(selected, source, status, execution, checkout)
     rm.require(rc.canonical(after) == rc.canonical(prepared), "PLAN_INPUTS_CHANGED")

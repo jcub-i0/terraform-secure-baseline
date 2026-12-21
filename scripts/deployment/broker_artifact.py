@@ -19,6 +19,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 import application_release_plan as plan
 import application_release_apply as apply
+import job_launchers
 import release_manifest as rm
 import release_coordinator as rc
 
@@ -52,6 +53,7 @@ def select(raw, applications, identifier, execution):
     # A promoted version is a consumer selection, not publisher authority.
     application = deepcopy(target)
     application.pop('broker_artifact', None)
+    application.pop(job_launchers.SELECTION, None)
     ref = target['execution']['workflow_ref'].split('@', 1)[1]
     rm.require(execution['run_attempt'] == 1 and execution['repository'] == target['execution']['repository']
                and execution['workflow_ref'] == f"{execution['repository']}/.github/workflows/broker-artifact.yml@{ref}"
@@ -273,10 +275,14 @@ def validate_promotion(target):
     rm.require(all(rc.is_digest(manifest[k]) for k in ('runtime_sha256','catalog_sha256','sdk_lock_sha256','release_sha256')),
                'INVALID_PROMOTED_DIGEST')
     if version == 1:
-        rm.require('build_catalog' not in manifest and rc.text(manifest.get('admission_generation')),
+        rm.require(job_launchers.SELECTION not in target
+                   and 'build_catalog' not in manifest and rc.text(manifest.get('admission_generation')),
                    'INVALID_LEGACY_PROMOTION')
     else:
-        _build_catalog(manifest)
+        catalog = _build_catalog(manifest)
+        inventory = manifest['inventory']['jobs']
+        rm.require(inventory == {k: job['binding'] for k, job in catalog['jobs'].items()}, 'JOB_IDENTITIES_CHANGED')
+        job_launchers.validate_selection(target, inventory)
     binding = manifest['source_release']['binding']
     rm.require(manifest['source_release']['state'] == 'COMPLETED' and manifest['source_release']['outcome'] == 'SUCCEEDED'
                and binding['scope'] == rm.scope(target) and binding['kind'] == 'application'
@@ -348,15 +354,23 @@ def _package_recipe(selected, manifest, body):
     return recipe(selected, rc.canonical(value))
 
 
-def check_deployment(values, prepared, value):
+def check_deployment(values, prepared, value, *, output_changes=None, applied=False):
     # A new Lambda makes the aggregate broker output unknown during Plan.
     # Require only established inventory outputs; inspect queue/ledger resources
     # directly and check the new function's known configuration below.
-    outputs = {k:values['outputs'][k]['value'] for k in ('jobs','scheduler','job_infrastructure','foundation')}
-    jobs = outputs['jobs']
-    bindings = {k:{'task_definition_arn':j['task_definition']['arn'], 'execution_role_arn':j['execution_role']['arn'],
-                   'task_role_arn':j['task_role']['arn'], 'launcher_role_arn':j['launcher_role']['arn']} for k,j in jobs.items()}
-    rm.require(bindings == value['inventory']['jobs'], 'PLANNED_JOB_IDENTITIES_CHANGED')
+    outputs = {k:values['outputs'][k]['value'] for k in ('scheduler','job_infrastructure','foundation')}
+    manifest = prepared['resolved']['configuration']['broker_artifact']['manifest']
+    if manifest['schema_version'] == 2:
+        rm.require(manifest['inventory'] == value['inventory'], 'PLANNED_JOB_IDENTITIES_CHANGED')
+        job_launchers.verify(values, prepared, output_changes=output_changes, applied=applied)
+    else:
+        jobs = values['outputs']['jobs']['value']
+        bindings = {k:{'task_definition_arn':j['task_definition']['arn'], 'execution_role_arn':j['execution_role']['arn'],
+                       'task_role_arn':j['task_role']['arn'], 'launcher_role_arn':j['launcher_role']['arn']} for k,j in jobs.items()}
+        rm.require(bindings == value['inventory']['jobs'], 'PLANNED_JOB_IDENTITIES_CHANGED')
+        if 'launcher_task_definition_arns' in values['outputs']:
+            rm.require(values['outputs']['launcher_task_definition_arns'].get('value') ==
+                       {k: b['task_definition_arn'] for k, b in bindings.items()}, 'LAUNCHER_SELECTION_CHANGED')
     roles = outputs['scheduler']['execution_roles']
     producers = value['inventory']['producer_roles']
     rm.require(all(producers.get(role['arn']) == role['unique_id'] for role in roles.values())

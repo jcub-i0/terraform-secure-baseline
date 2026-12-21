@@ -87,7 +87,8 @@ def scope(target):
 
 
 def _target(target):
-    fields({k:v for k,v in target.items() if k != "broker_artifact"}, "application_id cloud_name environment account_id region source backend execution "
+    broker_fields = {"broker_artifact", "approved_launcher_task_definition_arns"} if "broker_artifact" in target else set()
+    fields({k:v for k,v in target.items() if k not in broker_fields}, "application_id cloud_name environment account_id region source backend execution "
            "coordination artifacts runtime_permissions_boundary_arns terraform_version allowed_modes", "INVALID_TARGET")
     if "broker_artifact" in target:
         from broker_artifact import validate_promotion
@@ -217,9 +218,11 @@ def prepare_plan(resolved, *, source, execution, coordinator_status, application
         check_application_inputs(target, jobs, inputs)
     if "broker_artifact" in target:
         from broker_artifact import promoted_inputs
+        from job_launchers import protected_inputs
         inputs["broker_lambda_package"] = promoted_inputs(
             target, source, foundation, inputs.get("admission_generation"),
             target_id=resolved["id"], proof=jobs[0] if jobs else None)
+        inputs.update(protected_inputs(target, inputs["jobs"]))
     context = {"jobs_sha256": digest(jobs), "target_id": resolved["id"], "target_sha256": resolved["sha256"], "source": deepcopy(source),
                "foundation": foundation, "inputs_sha256": sha256(canonical(inputs)), "lockfile_sha256": sha256(lockfile),
                "workflow_sha": execution["workflow_sha"], "plan_job": policy["plan_job"], "apply_job": policy["apply_job"]}

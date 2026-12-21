@@ -23,7 +23,15 @@ Use the following independently reviewed inputs for the same application/environ
 | Plan/Apply role selection | `application_deployment_roles[application]` from account-bootstrap |
 | Runtime boundary map | `application_runtime_permissions_boundary_arns[application]` from account-bootstrap |
 | Expected publication identity and digest | Protected approval metadata, independently of the SSM value being checked |
+| `approved_launcher_task_definition_arns` for a v2 broker | [Protected application target](../../.github/broker-artifacts/README.md#selecting-launcher-revisions) |
 | Job images, commands, permissions, and schedules | Reviewed application configuration |
+
+The `jobs` output describes registered tasks. The separate
+`launcher_task_definition_arns` output reports the revisions selected for the
+launcher policies. A protected release can register a new image while keeping
+launchers pinned to approved revisions. Without a selection, the underlying
+module follows registration. The protected v2 release workflow requires a
+complete selection and rejects application-supplied overrides.
 
 Bootstrap outputs are handed off as reviewed configuration; the application root
 does not read bootstrap or foundation Terraform state. Referenced boundary policies,
