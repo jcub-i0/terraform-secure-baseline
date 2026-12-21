@@ -20,12 +20,13 @@ output "log_groups" {
 }
 
 output "task_definition_arns" {
-  description = "ECS task definition ARNs keyed by service name"
+  description = "Registered ECS task definition ARNs keyed by service name"
+  value       = local.registered_task_definition_arns
+}
 
-  value = {
-    for service_name, task_definition in aws_ecs_task_definition.task_definitions :
-    service_name => task_definition.arn
-  }
+output "service_task_definition_arns" {
+  description = "Task revisions selected for fixed-count and autoscaled ECS services, keyed by service name."
+  value       = local.service_task_definition_arns
 }
 
 output "services" {
