@@ -63,12 +63,15 @@ def approval_record(value):
 
 
 def release_catalog(target, gate, release):
+    return catalog_for_generation(target, next_generation(gate), release)
+
+
+def catalog_for_generation(target, generation_id, release):
     """Only generation and selected revisions can vary within a v2 package."""
     from broker_artifact import promoted_inputs
     from job_launchers import SELECTION
 
     manifest = target['broker_artifact']['manifest']
-    generation_id = next_generation(gate)
     try:
         promoted_inputs(target, {'revision': release['source_revision']}, release['foundation'],
                         generation_id, target_id=release['target_id'], proof=release['jobs'][0])

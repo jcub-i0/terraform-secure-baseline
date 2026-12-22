@@ -188,6 +188,7 @@ jobs:
             scripts/tests/test-job-admission-control.py \
             scripts/tests/test-job-release.py \
             scripts/tests/test-job-revision-registration.py \
+            scripts/tests/test-launcher-mediation.py \
             scripts/tests/test-job-recovery.py \
             scripts/tests/test-job-fencing.py \
             -v 2>&1 | tee test-evidence/release-contracts.log

@@ -492,6 +492,39 @@ the registered task family, role bindings and rendered launcher permissions
 during Plan, before Apply and after deployment. Read the
 [input, ownership and promotion contract](../../.github/broker-artifacts/README.md).
 
+### Protected launcher request mediation
+
+`launcher_mediation.py` handles a single proposed IAM `PutRolePolicy` exchange.
+Ordinary Apply still refuses launcher updates. The mediator has no listener,
+deployment workflow or Terraform subprocess. A protected host must isolate it
+from the application, Terraform, providers and backend credentials.
+
+Only the IAM Query body may come from the provider. The host supplies the
+remaining inputs through independent trusted channels.
+
+- Authenticate the parent run and the commit-pinned reusable Promotion workflow
+  and Environment. Obtain a separate `promote-launcher` approval. Its reference
+  identifies the exact decision bytes, binding the executor, manifest, reviewed
+  plan JSON, prior registration if present, controls and expiry in Unix seconds.
+  Render the JSON from the verified saved plan outside the credential holder.
+- Supply the reviewed coordinator snapshot and independently observe the current
+  approved binding, target, backend lock owner, state version, lineage, serial,
+  digest, catalog and exclusive writer fence. Keep the fence in force throughout
+  execution and reconciliation. IAM cannot condition this write on the previous
+  policy or a stable role ID. A read immediately before the write cannot exclude
+  a competing writer.
+- Use separate Plan credentials for IAM reads. Acquire Promotion credentials
+  only after the mediator consumes a fresh claim and rechecks the controls.
+  Never send either session to the provider. The mediator checks both identities
+  with STS and rebuilds the one permitted request from the reviewed plan.
+
+`WRITE_VERIFIED` means IAM acknowledged one write and independent readback
+matched. The coordinator still owns the release in `EXECUTION_CLAIMED`. State
+persistence, stage outcome and independent release acceptance remain separate.
+An uncertain claim or any failure after claiming returns `RECOVERY_REQUIRED`.
+Inspect the durable records and reconcile under a fence. Never replay the
+request or infer success from a provider exit code.
+
 ### Protected job-admission control
 
 `job_admission.py` implements conditional gate/accounting transitions;
