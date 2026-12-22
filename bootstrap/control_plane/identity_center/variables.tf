@@ -52,3 +52,9 @@ variable "identity_center_secops" {
     error_message = "The Security-Operations account ID must contain exactly 12 digits."
   }
 }
+
+variable "enable_account_admin" {
+  description = "Determines whether account administrator access is deployed to the configured workload accounts"
+  type        = bool
+  default     = false
+}

@@ -412,7 +412,7 @@ The control-plane `account` stack creates `GitHub OIDC` roles for managing contr
 
 By default, the `account` stack's `enable_github_oidc` variable is set to `false` to preserve simplicity during initial deployments. If you wish to enable `GitHub OIDC`, set `enable_github_oidc` to `true`, along with other variables that `enable_github_oidc` depends on.
 
-For more information regarding the `account` stack and `GitHub OIDC` integration, refer to the `README.md` documents, located at `bootstrap/<env>/account/README.md` and `modules/github_oidc/README.md`.
+For more information regarding the `account` stack and `GitHub OIDC` integration, refer to the `README.md` documents, located at `bootstrap/<env>/account/README.md` and `modules/platform_github_iam/README.md`.
 
 From the repository root:
 
@@ -706,7 +706,7 @@ image_publisher_role_github_arn
 
 The Plan and Apply role ARNs belong in the corresponding GitHub Environments. The Image Publisher role ARN belongs in the matching `*-plan` environment because `Deploy Application` uses that environment only to resolve configuration before its publisher job assumes the branch-trusted role.
 
-For more detail, see `bootstrap/<env>/account/README.md` and `modules/github_oidc/README.md`.
+For more detail, see `bootstrap/<env>/account/README.md` and `modules/platform_github_iam/README.md`.
 
 # Phase 9 - Configure GitHub Environment Variables (Skip if not using `GitHub OIDC`)
 
@@ -1262,20 +1262,23 @@ Saved Terraform plan files may contain sensitive configuration values. Store loc
 
 The Identity Center stack is deployed from the control plane and manages workforce access to both workload accounts and the centralized security-operations account.
 
-It uses two consolidated Terraform inputs:
+The stack requires two Terraform inputs.
 
 ```text
 identity_center_workloads
 identity_center_secops
 ```
 
-The workload map contains `dev`, `staging`, and `prod`. Each workload receives `SecOps-Operator` access for the approved rollback workflow. The security-operations object enables `SecOps-Administrator`. Customers provision additional workforce identities and permission sets outside this stack.
+The workload map contains `dev`, `staging`, and `prod`. Each workload receives `SecOps-Operator` access for the approved rollback workflow. The security-operations object enables `SecOps-Administrator`. Customers manage users and group membership.
 
-For GitHub Actions, the matching control-plane environment variables are:
+The optional `enable_account_admin` flag defaults to `false`. Set it to `true` in private inputs to grant or retain [workload administration](../bootstrap/control_plane/identity_center/README.md#enable_account_admin). Each configured workload then receives a separate administrator group with account-wide `AdministratorAccess` and one-hour sessions. Omitting or disabling a previously enabled flag plans removal of that access.
+
+For the standalone Plan workflow, keep the `control-plane-plan` GitHub Environment variables consistent with the deployment inputs. `ENABLE_ACCOUNT_ADMIN` falls back to `false` when unset.
 
 ```text
 IDENTITY_CENTER_WORKLOADS
 IDENTITY_CENTER_SECOPS
+ENABLE_ACCOUNT_ADMIN
 ```
 
 For local deployment, create `bootstrap/control_plane/identity_center/terraform.tfvars` from its example only when no local file already exists. Review `cloud_name` (default `tf-secure-baseline`) and set it explicitly if needed to match the workload roots; populate the workload account IDs and Regions and the security-operations account ID. Review rather than overwrite an existing configuration.
@@ -1696,7 +1699,7 @@ Keep shared identity and governance available while dependent operations require
 
 - [Baseline defaults](../baseline/locals.tf) and [canonical validation](../baseline/variables.tf)
 - [Workload example inputs](../environments/prod/variables.tf) and [toolchain constraints](../environments/prod/providers.tf)
-- [GitHub OIDC trust](../modules/github_oidc/main.tf)
+- [GitHub OIDC trust](../modules/platform_github_iam/main.tf)
 - [Terraform Apply](../.github/workflows/terraform-apply.yml) and [Terraform Destroy](../.github/workflows/terraform-destroy.yml)
 - [Bootstrap scripts](../scripts/bootstrap/README.md) and [deployment scripts](../scripts/deployment/README.md)
 - [State module](../modules/state/README.md), [storage module](../modules/storage/README.md), and [Backup](../modules/backup/README.md)

@@ -5,8 +5,8 @@ locals {
 # GLOBAL RESOURCES
 data "aws_caller_identity" "current" {}
 
-module "github_oidc" {
-  source = "../../../modules/github_oidc"
+module "platform_github_iam" {
+  source = "../../../modules/platform_github_iam"
   count  = var.enable_github_oidc ? 1 : 0
 
   cloud_name   = var.cloud_name

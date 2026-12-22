@@ -1015,4 +1015,4 @@ The goal is to provide a strong security foundation that can be understood, oper
 
 ## Implementation references
 
-At the commit being reviewed, see the [baseline inputs](../baseline/variables.tf), [profile/topology/lifecycle derivation](../baseline/locals.tf), [GitHub OIDC policies](../modules/github_oidc/main.tf), [state safeguards](../modules/state/main.tf), [storage limitations](../modules/storage/main.tf), [production root inputs](../environments/prod/variables.tf), and [Destroy workflow](../.github/workflows/terraform-destroy.yml). These qualify the design goals; they do not establish completed operating-effectiveness tests.
+At the commit being reviewed, see the [baseline inputs](../baseline/variables.tf), [profile/topology/lifecycle derivation](../baseline/locals.tf), [GitHub OIDC policies](../modules/platform_github_iam/main.tf), [state safeguards](../modules/state/main.tf), [storage limitations](../modules/storage/main.tf), [production root inputs](../environments/prod/variables.tf), and [Destroy workflow](../.github/workflows/terraform-destroy.yml). These qualify the design goals; they do not establish completed operating-effectiveness tests.

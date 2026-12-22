@@ -142,7 +142,7 @@ REQUIRE_STATE_STACK_REMOTE=true \
 
 Supply the approved publisher branch expectations when they differ from the normal `main` default. Keep strict CMK checks enabled for qualification; stale workload-created CMK references should be reconciled rather than waived to obtain a pass.
 
-Supported workload targets are `dev`, `staging`, and `prod`. See each `bootstrap/<env>/account/README.md` and `modules/github_oidc/README.md` for the role-specific inputs and outputs.
+Supported workload targets are `dev`, `staging`, and `prod`. See each `bootstrap/<env>/account/README.md` and `modules/platform_github_iam/README.md` for the role-specific inputs and outputs.
 
 ## Repository Behavior
 

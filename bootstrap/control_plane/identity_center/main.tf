@@ -8,6 +8,9 @@ module "identity_center_workload" {
   account_id  = each.value.account_id
   environment = each.key
 
+  enable_account_admin     = var.enable_account_admin
+  account_admin_group_name = "${title(each.key)}-Administrators"
+
   enable_secops_operator     = true
   secops_operator_group_name = "SecOps-Operator-${title(each.key)}"
 

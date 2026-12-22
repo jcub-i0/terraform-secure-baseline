@@ -96,7 +96,7 @@ and application behavior.
 ### Governance and identity
 
 - AWS Organizations OU separation for `Security`, `Workloads/NonProd`, and `Workloads/Prod`
-- Centralized IAM Identity Center management of workload `SecOps-Operator` and security-operations `SecOps-Administrator`; additional workforce access is customer-owned
+- Centralized IAM Identity Center access for workload `SecOps-Operator` and optional `AccountAdministrator` groups, with customer-managed membership
 - Dedicated `SecOps-Administrator` access for security operations
 - Environment-specific workload access boundaries
 - GitHub Actions OIDC federation for Terraform and application publication

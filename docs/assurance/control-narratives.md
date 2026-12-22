@@ -268,7 +268,7 @@ Workload bootstrap validation can also verify the enabled Image Publisher role's
 This model reduces exposure to static credentials, limits the blast radius of any one CI job, preserves a reviewable chain from image digest to release PR to exact Terraform plan, and supports separation of duties between artifact publication and infrastructure deployment.
 
 **Privilege and approval limits:** The
-[OIDC module](../../modules/github_oidc/main.tf) attaches `ReadOnlyAccess` plus a
+[platform GitHub IAM module](../../modules/platform_github_iam/main.tf) attaches `ReadOnlyAccess` plus a
 custom state/secret policy to Plan and `AdministratorAccess` to Apply. Apply is
 not a least-privilege role, and Plan is not strictly read-only. The Image
 Publisher's repository prefix is not an IAM restriction to the one service

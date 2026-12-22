@@ -641,6 +641,7 @@ The access model separates operational duties:
 | Role | Purpose |
 |-----|---------|
 | SecOps-Operator | Submit approved rollback events in a workload account |
+| AccountAdministrator (optional) | Account-wide `AdministratorAccess` in each configured workload account, with one-hour sessions |
 | SecOps-Administrator | Administrative access to the centralized security-operations account |
 | Break-glass admin | Emergency administrative access |
 
