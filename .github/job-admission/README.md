@@ -115,9 +115,9 @@ Independent writer fencing must persist through the checks and transaction.
 
 Every new opening requires a separately approved item at `catalog:v1:current`
 in the application's existing gate table. Neither the coordinator nor the gate
-controller can write it. This checkpoint implements verification only. A
-separately authorized writer, its fencing and broker request-time enforcement
-still require qualification. Keep workflows and delivery disabled.
+controller can write it. The broker verifies this same approval during admission.
+The independent writer and its fencing remain separate work. Keep workflows
+and delivery disabled pending live qualification.
 
 1. Establish the current deployment. The coordinator records the latest execution
    claim for each affected application in `ENVIRONMENT.job_execution_claims`.
@@ -138,10 +138,18 @@ still require qualification. Keep workflows and delivery disabled.
    initialization ID, ledger ARN, **next** gate revision, admission generation,
    `catalog_json` and its SHA-256. The `approval_sha256` and `proof_sha256`
    fields hash the canonical approval binding and deployment's full `jobs` list.
+   The binding itself includes `proof_sha256` so the broker can verify it against
+   the open gate without access to release history.
 4. Inspection and mutation independently read and verify the approval. The final
    gate transaction compares the entire expected item, including the catalog
    bytes. Missing, withdrawn, stale or substituted approvals block opening.
    A bare manifest, prepared record or review packet grants no admission.
+5. The [broker](../../modules/ecs_job_broker/README.md#admission-transaction-preparation)
+   checks the gate and catalog again in the reservation transaction and in any
+   duplicate lookup. Older bindings without a proof digest can still be inspected
+   and closed. The updated broker requires a fresh reviewed opening before use.
+   Withdrawal blocks new reservations. Use the existing closure and fencing
+   procedure to address any already admitted attempts.
 
 Opening reads the completed successful application OPERATION and verifies its
 GitHub Apply/outcome provenance. The protected application target configuration at

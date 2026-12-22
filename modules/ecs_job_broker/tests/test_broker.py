@@ -27,12 +27,11 @@ class BrokerTests(unittest.TestCase):
         self.producer = self.fixture.role_id
         self.body = deepcopy(self.fixture.body)
         self.task = "arn:aws:ecs:us-east-1:123456789012:task/shared/" + "a" * 32
-        self.item = self.lookup = self.gate = None
+        self.item = self.lookup = None
+        self.gate, self.catalog = self.fixture.approval_items()
         self.ledger = Mock(spec=["transact_write_items", "transact_get_items", "get_item"])
         self.ledger.transact_write_items.side_effect = self.commit
-        self.ledger.transact_get_items.side_effect = lambda **_: acknowledged() | {
-            "Responses": [{"Item": deepcopy(self.gate)}, {"Item": deepcopy(self.item)}],
-        }
+        self.ledger.transact_get_items.side_effect = self.snapshot
         self.ledger.get_item.side_effect = self.read
         self.ecs = Mock(spec=["run_task", "meta"])
         self.ecs.meta = SimpleNamespace(config=SimpleNamespace(retries={"total_max_attempts": 1}))
@@ -48,7 +47,6 @@ class BrokerTests(unittest.TestCase):
         ))
         self.runtime = {
             "application_id": "example-app", "environment": "test",
-            "catalog_json": json.dumps(self.fixture.document),
             "catalog_approvals": self.fixture.approvals,
             "gate_table_arn": self.fixture.context["gate_table_arn"],
             "ledger_table_arn": self.fixture.context["ledger_table_arn"],
@@ -72,22 +70,23 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(raised.exception.result.disposition, Disposition.RETRY)
         return raised.exception.result
 
-    def set_gate(self, action):
-        values = action["ExpressionAttributeValues"]
-        self.gate = deepcopy(action["Key"]) | {
-            name: deepcopy(values[alias]) for name, alias in (
-                ("schema_version", ":version"), ("record_type", ":kind"), ("state", ":open"),
-                ("admission_generation", ":generation"), ("catalog_sha256", ":digest"),
-                ("execution_ledger_arn", ":ledger"),
-            )
-        }
+    def snapshot(self, *, TransactItems):
+        rows = {(self.runtime["gate_table_arn"], item["pk"]["S"]): item
+                for item in (self.gate, self.catalog) if item}
+        if self.item:
+            rows[self.runtime["ledger_table_arn"], self.item["pk"]["S"]] = self.item
+        result = []
+        for action in TransactItems:
+            request = action["Get"]
+            item = rows.get((request["TableName"], request["Key"]["pk"]["S"]))
+            result.append({"Item": deepcopy(item)} if item else {})
+        return acknowledged() | {"Responses": result}
 
     def commit(self, **transaction):
         # Record the submitted snapshots for the next scripted read. We do not
         # evaluate DynamoDB expressions, contention, accounting or SDK retries.
         actions = transaction["TransactItems"]
         if "ConditionCheck" in actions[0]:
-            self.set_gate(actions[0]["ConditionCheck"])
             self.item = deepcopy(actions[1]["Put"]["Item"])
         else:
             values = actions[0]["Update"]["ExpressionAttributeValues"]
@@ -102,9 +101,8 @@ class BrokerTests(unittest.TestCase):
         return acknowledged()
 
     def collide(self, **transaction):
-        self.set_gate(transaction["TransactItems"][0]["ConditionCheck"])
         raise ServiceError("TransactionCanceledException", reasons=[
-            "None", "ConditionalCheckFailed", "None", "None",
+            "None", "ConditionalCheckFailed", "None", "None", "None",
         ])
 
     def read(self, **request):
@@ -131,7 +129,7 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(first["reason"], "LAUNCH_ACCEPTED_RECORDING_CONFIRMED")
         self.assertEqual(self.item["status"], {"S": "LAUNCH_ACCEPTED"})
         admission, claim, recording = [c.kwargs for c in self.ledger.transact_write_items.call_args_list]
-        self.assertEqual([len(t["TransactItems"]) for t in (admission, claim, recording)], [4, 3, 4])
+        self.assertEqual([len(t["TransactItems"]) for t in (admission, claim, recording)], [5, 3, 4])
         self.factory.assert_called_once_with(self.fixture.document["jobs"]["archive"]["binding"]["launcher_role_arn"])
         self.ecs.run_task.assert_called_once_with(**json.loads(self.item["run_task_request_json"]["S"]))
         self.assertEqual(self.lookup["request_pk"], self.item["pk"])
@@ -172,7 +170,7 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(self.handle()["reason"], "DUPLICATE_RESOLVED")
         self.ecs.run_task.assert_called_once()
 
-    def test_request_denials_fail_delivery_without_aws_calls(self):
+    def test_request_denials_only_read_approval_without_reserving(self):
         original = deepcopy(self.body)
         for body, producer, reason in (
             ("invalid request object", self.producer, "REQUEST_REJECTED"),
@@ -184,15 +182,19 @@ class BrokerTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.body, self.producer = body, producer
                 self.assertEqual(self.retry().reason, reason)
-        self.assertEqual(self.ledger.mock_calls, [])
+        self.assertEqual(self.ledger.transact_get_items.call_count, 5)
+        self.ledger.transact_write_items.assert_not_called()
+        self.ledger.get_item.assert_not_called()
         self.factory.assert_not_called()
 
     def test_catalog_and_scope_faults_fail_delivery_before_admission(self):
-        self.assertEqual(self.retry(catalog_json="invalid json").reason, "INVALID_CATALOG")
-        self.assertEqual(self.retry(application_id="other-app").reason, "CATALOG_SCOPE_MISMATCH")
-        self.assertEqual(self.retry(environment="other-env").reason, "CATALOG_SCOPE_MISMATCH")
+        self.gate, self.catalog = self.fixture.approval_items(raw="invalid json")
+        self.assertEqual(self.retry().reason, "INVALID_CATALOG")
+        self.gate, self.catalog = self.fixture.approval_items()
+        self.assertEqual(self.retry(application_id="other-app").reason, "INVALID_CATALOG")
+        self.assertEqual(self.retry(environment="other-env").reason, "INVALID_CATALOG")
         self.assertEqual(self.retry(catalog_approvals=None).reason, "PROCESSING_ERROR")
-        self.assertEqual(self.ledger.mock_calls, [])
+        self.ledger.transact_write_items.assert_not_called()
         self.factory.assert_not_called()
 
     def test_sqs_shaped_event_cannot_bypass_rejected_delivery_authentication(self):
@@ -224,7 +226,7 @@ class BrokerTests(unittest.TestCase):
         self.completion("RUNNING")
         self.ledger.reset_mock()
         self.factory.reset_mock()
-        broken_config = {"catalog_json": "invalid", "catalog_approvals": None,
+        broken_config = {"catalog_approvals": None,
                          "gate_table_arn": None, "launcher_client_factory": None}
         self.assertIn("IGNORED", self.handle(**broken_config)["reason"])
         self.assertEqual(self.ledger.mock_calls, [])
@@ -234,9 +236,9 @@ class BrokerTests(unittest.TestCase):
 
     def test_admission_faults_retry_without_dispatch_or_outer_submission_retry(self):
         for failure in (
-            ServiceError("TransactionCanceledException", reasons=["ConditionalCheckFailed", "None", "None", "None"]),
-            ServiceError("TransactionCanceledException", reasons=["None", "None", "ConditionalCheckFailed", "None"]),
-            ServiceError("TransactionCanceledException", reasons=["None", "None", "None", "ConditionalCheckFailed"]),
+            ServiceError("TransactionCanceledException", reasons=["ConditionalCheckFailed", "None", "None", "None", "None"]),
+            ServiceError("TransactionCanceledException", reasons=["None", "None", "ConditionalCheckFailed", "None", "None"]),
+            ServiceError("TransactionCanceledException", reasons=["None", "None", "None", "ConditionalCheckFailed", "None"]),
             ServiceError("AccessDeniedException"), ServiceError("ValidationException"),
             ServiceError("ThrottlingException"), TimeoutError("private timeout"),
         ):
@@ -245,7 +247,7 @@ class BrokerTests(unittest.TestCase):
                 self.ledger.transact_write_items.side_effect = failure
                 self.assertTrue(self.retry().reason.startswith("ADMISSION_"))
                 self.ledger.transact_write_items.assert_called_once()
-                self.ledger.transact_get_items.assert_not_called()
+                self.ledger.transact_get_items.assert_called_once()
         self.factory.assert_not_called()
         self.ecs.run_task.assert_not_called()
 
@@ -579,6 +581,8 @@ class RuntimeBootstrapTests(unittest.TestCase):
     def test_completion_route_does_not_load_request_catalog_gate_or_credentials(self):
         self.invoke()
         self.flow.completion()
+        self.flow.ledger.transact_get_items.reset_mock()
+        self.flow.gate = self.flow.catalog = None
         self.session.client.reset_mock()
         self.sts.assume_role.reset_mock()
         del self.config["requests"]
@@ -588,6 +592,7 @@ class RuntimeBootstrapTests(unittest.TestCase):
         self.assertEqual(result["disposition"], "ACK")
         self.assertEqual(self.flow.item["status"], {"S": "TASK_STOPPED"})
         self.assertEqual([c.args[0] for c in self.session.client.call_args_list], ["dynamodb"])
+        self.flow.ledger.transact_get_items.assert_not_called()
         self.sts.assume_role.assert_not_called()
         self.flow.ecs.run_task.assert_called_once()
 
@@ -623,12 +628,13 @@ class RuntimeBootstrapTests(unittest.TestCase):
                 self.assertEqual(self.retry().result.reason, "BOOTSTRAP_FAILED")
         self.sdk.assert_not_called()
 
-    def test_packaged_catalog_keeps_exact_bytes_and_independent_approvals(self):
+    def test_live_catalog_keeps_exact_bytes_and_independent_approvals(self):
         raw = json.dumps(self.flow.fixture.document, indent=2).replace("\n", "\r\n").encode("utf-8")
-        (self.package / "catalog.json").write_bytes(raw)
+        self.flow.gate, self.flow.catalog = self.flow.fixture.approval_items(raw=raw.decode("utf-8"))
+        (self.package / "catalog.json").write_text("invalid legacy copy")
         self.invoke()
         values = self.flow.ledger.transact_write_items.call_args_list[0].kwargs["TransactItems"][0]["ConditionCheck"]["ExpressionAttributeValues"]
-        self.assertEqual(values[":digest"], {"S": hashlib.sha256(raw).hexdigest()})
+        self.assertEqual(values[":catalog_sha256"], {"S": hashlib.sha256(raw).hexdigest()})
         self.config["requests"]["catalog_approvals"]["approved_private_subnet_ids"] = ["subnet-99999999"]
         self.write_config()
         self.assertEqual(self.retry().result.reason, "INVALID_CATALOG")
@@ -665,6 +671,31 @@ class RuntimeBootstrapTests(unittest.TestCase):
                 self.assertEqual(self.retry().result.reason, "BUDGET_EXHAUSTED")
         self.flow.ledger.transact_write_items.assert_not_called()
         self.sts.assume_role.assert_not_called()
+
+    def test_catalog_read_cannot_consume_the_admission_budget(self):
+        def slow_snapshot(**request):
+            self.remaining = 49999
+            return self.flow.snapshot(**request)
+        self.flow.ledger.transact_get_items.side_effect = slow_snapshot
+        self.assertEqual(self.retry().result.reason, "BUDGET_EXHAUSTED")
+        self.flow.ledger.transact_get_items.assert_called_once()
+        self.flow.ledger.transact_write_items.assert_not_called()
+        self.sts.assume_role.assert_not_called()
+
+    def test_failed_or_partial_catalog_snapshot_never_falls_back_to_package(self):
+        client = self.flow.ledger
+        good = [{"Item": self.flow.gate}, {"Item": self.flow.catalog}]
+        for response in (TimeoutError("private catalog details"), {}, {"Responses": good},
+                         acknowledged() | {"Responses": good[:1]},
+                         acknowledged() | {"Responses": good[::-1]},
+                         acknowledged() | {"Responses": good + [{}]}):
+            client.reset_mock()
+            client.transact_get_items.side_effect = [response]
+            error = self.retry()
+            self.assertNotIn("private", "".join(traceback.format_exception(error)))
+            client.transact_get_items.assert_called_once()
+            client.transact_write_items.assert_not_called()
+            self.sts.assume_role.assert_not_called()
 
     def test_budget_loss_between_launch_stages_preserves_state_without_extra_calls(self):
         for stage, expected_state, writes, launches in (
@@ -705,7 +736,9 @@ class RuntimeBootstrapTests(unittest.TestCase):
             return self.flow.collide(**transaction)
         self.flow.ledger.transact_write_items.side_effect = collide
         self.assertEqual(self.retry().result.reason, "BUDGET_EXHAUSTED")
-        self.flow.ledger.transact_get_items.assert_not_called()
+        # Each delivery reads the two approval records. No three-item duplicate lookup follows.
+        self.assertEqual([len(c.kwargs["TransactItems"]) for c in
+                          self.flow.ledger.transact_get_items.call_args_list], [2, 2])
         self.flow.ecs.run_task.assert_called_once()
 
     def test_completion_budget_loss_does_not_release_reservation(self):
@@ -743,6 +776,10 @@ class RuntimeBootstrapTests(unittest.TestCase):
             clients[service] = sdk_client
             stub = Stubber(sdk_client)
             if service == "dynamodb":
+                reads = [{"Get": {"TableName": self.config["requests"]["gate_table_arn"],
+                                  "Key": {"pk": item["pk"]}}} for item in (self.flow.gate, self.flow.catalog)]
+                stub.add_response("transact_get_items", self.flow.snapshot(TransactItems=reads),
+                                  {"TransactItems": reads})
                 for _ in range(3):
                     stub.add_response("transact_write_items", acknowledged(),
                                       {"TransactItems": ANY, "ClientRequestToken": ANY})

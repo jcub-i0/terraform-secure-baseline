@@ -8,8 +8,11 @@ from admission import (
     ExistingRequestDisposition,
     InvalidLedgerRecord,
     PreparedAdmission,
+    _key,
     classify_existing_request,
 )
+from catalog import InvalidCatalog
+from catalog_approval import CATALOG_KEY, approval_check, verify_approval
 
 
 class AdmissionOutcome(Enum):
@@ -56,7 +59,7 @@ class AdmissionResult:
     aws_request_id: str | None = None
     sdk_retry_attempts: int | None = None
     error_code: str | None = None
-    # Positions: gate, request, slot, accounting. No service messages or items.
+    # Positions: gate, request, slot, accounting, catalog. No messages or items.
     cancellation_codes: tuple[str, ...] | None = None
     lookup_request_id: str | None = None
     lookup_error_code: str | None = None
@@ -102,9 +105,30 @@ def _error_code(error) -> str:
     return code if isinstance(code, str) else type(error).__name__
 
 
+def read_approved_catalog(*, client, application_id, environment, gate_table_arn,
+                          ledger_table_arn, catalog_approvals, check_budget=None):
+    """Read both approval records in one transaction for each authenticated request."""
+    gate_key = _key("gate", application_id, environment)
+    if check_budget is not None:
+        check_budget(50000)
+    response = client.transact_get_items(TransactItems=[
+        {"Get": {"TableName": gate_table_arn, "Key": {"pk": {"S": key}}}}
+        for key in (gate_key, CATALOG_KEY)
+    ])
+    records = _mapping(response).get("Responses")
+    if (_metadata(response).get("HTTPStatusCode") != 200 or not isinstance(records, list)
+            or len(records) != 2 or any(not isinstance(_mapping(record).get("Item"), dict) for record in records)):
+        raise InvalidCatalog("Catalog approval unavailable.")
+    return verify_approval(
+        records[0]["Item"], records[1]["Item"], gate_key=gate_key,
+        gate_table_arn=gate_table_arn, ledger_table_arn=ledger_table_arn,
+        application_id=application_id, environment=environment, catalog_approvals=catalog_approvals,
+    )
+
+
 def _cancellation_codes(response) -> tuple[str, ...] | None:
     reasons = _mapping(response).get("CancellationReasons")
-    if not isinstance(reasons, list) or len(reasons) != 4:
+    if not isinstance(reasons, list) or len(reasons) != 5:
         return None
     codes = tuple(_mapping(reason).get("Code") for reason in reasons)
     return codes if all(isinstance(code, str) for code in codes) else None
@@ -118,7 +142,7 @@ def _cancellation_reason(codes) -> AdmissionReason:
         return AdmissionReason.CONFIGURATION_ERROR
     if codes[3] == "ConditionalCheckFailed":
         return AdmissionReason.ACCOUNTING_CONDITION_FAILED
-    if codes[0] == "ConditionalCheckFailed":
+    if codes[0] == "ConditionalCheckFailed" or codes[4] == "ConditionalCheckFailed":
         return AdmissionReason.GATE_NOT_ELIGIBLE
     if any(code not in {"None", "ConditionalCheckFailed", "TransactionConflict",
                         "ProvisionedThroughputExceeded", "ThrottlingError"}
@@ -184,8 +208,9 @@ def execute_admission(
     and lifecycle integration must be approved before actual AWS execution.
     """
     transaction = prepared.transaction_request()
-    gate = transaction["TransactItems"][0]["ConditionCheck"]
-    request = transaction["TransactItems"][1]["Put"]
+    gate_action, request_action, _, _, catalog_action = transaction["TransactItems"]
+    gate, catalog = gate_action["ConditionCheck"], catalog_action["ConditionCheck"]
+    request = request_action["Put"]
     if not owner_invocation_id or request["Item"]["owner_invocation_id"] != {
         "S": owner_invocation_id
     }:
@@ -234,6 +259,7 @@ def execute_admission(
             {"Get": {
                 "TableName": request["TableName"], "Key": {"pk": request["Item"]["pk"]},
             }},
+            {"Get": {"TableName": catalog["TableName"], "Key": catalog["Key"]}},
         ])
     except Exception as error:
         return result(
@@ -245,20 +271,17 @@ def execute_admission(
     evidence["lookup_request_id"] = _request_id(lookup)
     responses = _mapping(lookup).get("Responses")
     if (_metadata(lookup).get("HTTPStatusCode") != 200
-            or not isinstance(responses, list) or len(responses) != 2):
+            or not isinstance(responses, list) or len(responses) != 3):
         return result(AdmissionOutcome.REJECTED, AdmissionReason.UNEXPECTED_RESPONSE,
                       failure, **evidence)
 
-    current_gate = _mapping(_mapping(responses[0]).get("Item"))
-    expected = gate["ExpressionAttributeValues"]
-    gate_fields = {
-        "schema_version": ":version", "record_type": ":kind", "state": ":open",
-        "admission_generation": ":generation", "catalog_sha256": ":digest",
-        "execution_ledger_arn": ":ledger",
-    }
-    if any(current_gate.get(key) != expected[value] for key, value in gate_fields.items()):
-        return result(AdmissionOutcome.REJECTED, AdmissionReason.GATE_NOT_ELIGIBLE,
-                      failure, **evidence)
+    # Compare the same complete conditions used at reservation. A new valid
+    # approval cannot replace the snapshot under which this attempt was prepared.
+    for record, check in ((responses[0], gate_action), (responses[2], catalog_action)):
+        item = _mapping(_mapping(record).get("Item"))
+        if "pk" not in item or approval_check(gate["TableName"], item) != check:
+            return result(AdmissionOutcome.REJECTED, AdmissionReason.GATE_NOT_ELIGIBLE,
+                          failure, **evidence)
 
     original = _mapping(responses[1]).get("Item")
     try:

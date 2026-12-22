@@ -254,6 +254,7 @@ class BrokerArtifactTests(unittest.TestCase):
         with ZipFile(BytesIO(self.package)) as archive:
             self.assertEqual(archive.read('runtime.json'), rc.canonical(self.value['runtime']))
             self.assertIn('broker.py', archive.namelist())
+            self.assertIn('catalog_approval.py', archive.namelist())
             self.assertNotIn('catalog.json', archive.namelist())
 
     def next_closure(self):

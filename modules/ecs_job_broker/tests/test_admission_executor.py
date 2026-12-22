@@ -56,21 +56,15 @@ class AdmissionExecutorTests(unittest.TestCase):
     def collision(self, *, slot_unavailable=True):
         self.cancel([
             "None", "ConditionalCheckFailed",
-            "ConditionalCheckFailed" if slot_unavailable else "None", "None",
+            "ConditionalCheckFailed" if slot_unavailable else "None", "None", "None",
         ])
-        gate_action = self.prepared.transaction_request()["TransactItems"][0]["ConditionCheck"]
-        values = gate_action["ExpressionAttributeValues"]
-        gate = deepcopy(gate_action["Key"]) | {
-            "schema_version": values[":version"], "record_type": values[":kind"],
-            "state": values[":open"], "admission_generation": values[":generation"],
-            "catalog_sha256": values[":digest"], "execution_ledger_arn": values[":ledger"],
-        }
+        gate, catalog = self.fixture.approval_items()
         original = self.fixture.request_item(
             self.fixture.prepare(owner_invocation_id="previous-invocation")
         )
         self.client.transact_get_items.return_value = {
             "ResponseMetadata": {"HTTPStatusCode": 200, "RequestId": "read-request-id"},
-            "Responses": [{"Item": gate}, {"Item": original}],
+            "Responses": [{"Item": gate}, {"Item": original}, {"Item": catalog}],
         }
         return gate, original
 
@@ -130,6 +124,10 @@ class AdmissionExecutorTests(unittest.TestCase):
                             "TableName": self.fixture.context["ledger_table_arn"],
                             "Key": {"pk": {"S": self.prepared.request_pk}},
                         }},
+                        {"Get": {
+                            "TableName": self.fixture.context["gate_table_arn"],
+                            "Key": {"pk": {"S": "catalog:v1:current"}},
+                        }},
                     ]),
                 ])
                 original["status"] = {"S": "LATER_STATE"}
@@ -168,12 +166,13 @@ class AdmissionExecutorTests(unittest.TestCase):
 
     def test_cancellation_distinguishes_gate_slot_accounting_and_service_conditions(self):
         cases = [
-            (["ConditionalCheckFailed", "None", "None", "None"], Reason.GATE_NOT_ELIGIBLE),
-            (["None", "None", "ConditionalCheckFailed", "None"], Reason.SLOT_UNAVAILABLE),
-            (["None", "None", "None", "ConditionalCheckFailed"], Reason.ACCOUNTING_CONDITION_FAILED),
-            (["None", "TransactionConflict", "None", "None"], Reason.TRANSIENT_SERVICE_FAILURE),
-            (["ThrottlingError", "None", "None", "None"], Reason.TRANSIENT_SERVICE_FAILURE),
-            (["None", "None", "None", "ValidationError"], Reason.CONFIGURATION_ERROR),
+            (["None", "None", "None", "None", "ConditionalCheckFailed"], Reason.GATE_NOT_ELIGIBLE),
+            (["ConditionalCheckFailed", "None", "None", "None", "None"], Reason.GATE_NOT_ELIGIBLE),
+            (["None", "None", "ConditionalCheckFailed", "None", "None"], Reason.SLOT_UNAVAILABLE),
+            (["None", "None", "None", "ConditionalCheckFailed", "None"], Reason.ACCOUNTING_CONDITION_FAILED),
+            (["None", "TransactionConflict", "None", "None", "None"], Reason.TRANSIENT_SERVICE_FAILURE),
+            (["ThrottlingError", "None", "None", "None", "None"], Reason.TRANSIENT_SERVICE_FAILURE),
+            (["None", "None", "None", "ValidationError", "None"], Reason.CONFIGURATION_ERROR),
         ]
         for codes, reason in cases:
             with self.subTest(codes=codes):
@@ -185,16 +184,47 @@ class AdmissionExecutorTests(unittest.TestCase):
                 self.client.transact_write_items.assert_called_once()
                 self.client.transact_get_items.assert_not_called()
 
+    def test_duplicate_requires_the_exact_catalog_and_gate_snapshot(self):
+        for index, changes in (
+            (0, {"revision": {"N": "4"}}),
+            (0, {"approval_binding": {"M": {}}}),
+            (2, {"state": {"S": "WITHDRAWN"}}),
+            (2, {"catalog_json": {"S": "substituted"}}),
+            (2, {"proof_sha256": {"S": "0" * 64}}),
+            (2, None),
+        ):
+            with self.subTest(index=index, changes=changes):
+                self.collision()
+                records = self.client.transact_get_items.return_value["Responses"]
+                if changes is None:
+                    records[index] = {}
+                else:
+                    records[index]["Item"].update(changes)
+                result = self.execute()
+                self.assertEqual((result.outcome, result.reason), (Outcome.REJECTED, Reason.GATE_NOT_ELIGIBLE))
+                self.assertIsNone(result.original_request_json)
+
+    def test_catalog_race_with_collision_cannot_disclose_or_adopt_an_attempt(self):
+        for retries, outcome in ((0, Outcome.REJECTED), (1, Outcome.UNKNOWN)):
+            self.cancel(["None", "ConditionalCheckFailed", "None", "None", "ConditionalCheckFailed"],
+                        retries=retries)
+            result = self.execute()
+            self.assertEqual((result.outcome, result.reason), (outcome, Reason.GATE_NOT_ELIGIBLE))
+            self.assertIsNone(result.original_request_json)
+        self.client.transact_get_items.assert_not_called()
+
     def test_multiple_failures_do_not_hide_accounting_faults_or_return_duplicates(self):
         cases = [
-            (["ConditionalCheckFailed"] * 4, Reason.ACCOUNTING_CONDITION_FAILED),
-            (["ConditionalCheckFailed", "ConditionalCheckFailed", "None", "None"],
+            (["None", "ConditionalCheckFailed", "None", "None", "ConditionalCheckFailed"],
              Reason.GATE_NOT_ELIGIBLE),
-            (["None", "ConditionalCheckFailed", "None", "ValidationError"],
+            (["ConditionalCheckFailed"] * 5, Reason.ACCOUNTING_CONDITION_FAILED),
+            (["ConditionalCheckFailed", "ConditionalCheckFailed", "None", "None", "None"],
+             Reason.GATE_NOT_ELIGIBLE),
+            (["None", "ConditionalCheckFailed", "None", "ValidationError", "None"],
              Reason.CONFIGURATION_ERROR),
-            (["None", "ConditionalCheckFailed", "None", "TransactionConflict"],
+            (["None", "ConditionalCheckFailed", "None", "TransactionConflict", "None"],
              Reason.TRANSIENT_SERVICE_FAILURE),
-            (["None", "ConditionalCheckFailed", "None", "FutureReason"],
+            (["None", "ConditionalCheckFailed", "None", "FutureReason", "None"],
              Reason.TRANSACTION_CANCELED),
         ]
         for codes, reason in cases:
@@ -207,8 +237,8 @@ class AdmissionExecutorTests(unittest.TestCase):
 
     def test_incomplete_cancellation_details_do_not_invent_a_cause(self):
         for codes in (None, [], ["None", "ConditionalCheckFailed"],
-                      ["None", "ConditionalCheckFailed", None, "None"],
-                      ["None"] * 4):
+                      ["None", "ConditionalCheckFailed", None, "None", "None"],
+                      ["None", "ConditionalCheckFailed", "None", "None"], ["None"] * 5):
             with self.subTest(codes=codes):
                 self.cancel(codes)
                 result = self.execute()
@@ -235,9 +265,9 @@ class AdmissionExecutorTests(unittest.TestCase):
     def test_final_rejection_cannot_erase_uncertainty_from_sdk_retries(self):
         for code, codes, reason in (
             ("AccessDeniedException", None, Reason.PERMISSION_DENIED),
-            ("TransactionCanceledException", ["None", "ConditionalCheckFailed", "None", "None"],
+            ("TransactionCanceledException", ["None", "ConditionalCheckFailed", "None", "None", "None"],
              Reason.REQUEST_EXISTS),
-            ("TransactionCanceledException", ["None", "None", "None", "ConditionalCheckFailed"],
+            ("TransactionCanceledException", ["None", "None", "None", "ConditionalCheckFailed", "None"],
              Reason.ACCOUNTING_CONDITION_FAILED),
             ("ThrottlingException", None, Reason.TRANSIENT_SERVICE_FAILURE),
         ):

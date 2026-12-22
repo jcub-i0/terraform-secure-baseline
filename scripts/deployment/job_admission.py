@@ -16,15 +16,10 @@ import release_manifest as rm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'modules/ecs_job_broker/lambda'))
 from admission import _key
+from catalog_approval import CATALOG_KEY, GATE_FIELDS, valid_binding, valid_reference
 
 COMMANDS = {'status', 'initialize-closed', 'close', 'mark-fenced', 'mark-drained', 'open'}
-CATALOG_KEY = 'catalog:v1:current'
-GATE_FIELDS = set(('pk schema_version record_type state admission_generation catalog_sha256 execution_ledger_arn '
-                   'scope initialization_id tables revision approval_binding closure last_decision updated_at').split())
 ACCOUNTING_FIELDS = set('pk schema_version record_type scope initialization_id unresolved_launches occupied_slots'.split())
-APPROVAL_FIELDS = set(('foundation deployment_operation_id deployment_binding_sha256 deployment_workflow_sha '
-                       'source_revision application_target_sha256 promotion_sha256 package admission_generation '
-                       'catalog_sha256 qualification_reference').split())
 
 
 class Rejected(ValueError):
@@ -55,8 +50,7 @@ def keys(target):
 
 
 def reference(value):
-    require(isinstance(value, dict) and set(value) == {'uri', 'sha256'}
-            and rc.text(value['uri']) and rc.is_digest(value['sha256']), 'INVALID_EVIDENCE_REFERENCE')
+    require(valid_reference(value), 'INVALID_EVIDENCE_REFERENCE')
 
 
 def identity(value):
@@ -65,16 +59,7 @@ def identity(value):
 
 
 def approval_record(value):
-    require(isinstance(value, dict) and set(value) == APPROVAL_FIELDS, 'INVALID_APPROVAL_BINDING')
-    for key in ('deployment_operation_id', 'deployment_binding_sha256', 'application_target_sha256', 'promotion_sha256', 'catalog_sha256'):
-        require(rc.is_digest(value[key]), 'INVALID_APPROVAL_BINDING')
-    require(rc.is_digest(value['source_revision'], 40) and rc.is_digest(value['deployment_workflow_sha'], 40)
-            and rc.text(value['admission_generation']), 'INVALID_APPROVAL_BINDING')
-    package = value['package']
-    require(isinstance(package, dict) and set(package) == {'bucket', 'key', 'version_id', 'sha256'}
-            and all(rc.text(package[k]) for k in ('bucket', 'key', 'version_id'))
-            and package['version_id'] != 'null' and rc.is_digest(package['sha256']), 'INVALID_APPROVAL_BINDING')
-    reference(value['qualification_reference'])
+    require(valid_binding(value), 'INVALID_APPROVAL_BINDING')
 
 
 def release_catalog(target, gate, release):
@@ -134,7 +119,9 @@ def expected_approval(target, snapshot, verifier, identifier, qualification):
             'deployment_binding_sha256': operation['binding_sha256'], 'deployment_workflow_sha': executor['workflow_sha'],
             'source_revision': release['source_revision'], 'application_target_sha256': rc.digest(target),
             'promotion_sha256': rc.digest(promotion), 'package': promotion['receipt']['package'],
-            'admission_generation': generation_id, 'catalog_sha256': digest, 'qualification_reference': qualification}
+            'admission_generation': generation_id, 'catalog_sha256': digest, 'qualification_reference': qualification,
+            # The broker must compare the independently stored proof without reading release history.
+            'proof_sha256': rc.digest(release['jobs'])}
 
 
 def catalog_record(gate, binding, proofs, catalog_json):

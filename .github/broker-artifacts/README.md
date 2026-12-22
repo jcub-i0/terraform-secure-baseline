@@ -135,7 +135,10 @@ keep their original registration checks and omit the selection field.
 
 **Keep delivery disabled.** Both formats require [independent catalog approval](../job-admission/README.md#independent-catalog-approval)
 before opening. The gate controller checks the approval against the current
-deployment. Catalog publication and request-time enforcement remain unqualified.
+deployment. The updated broker verifies it at request time and ignores any
+embedded catalog. Existing ZIPs retain their original code. Promote the updated
+executable through the protected package procedure before relying on these checks.
+Independent publication and effective runtime enforcement still need qualification.
 Legacy v1 ZIPs retain their embedded catalog and exact source, foundation and
 generation checks. The two formats cannot be interchanged.
 

@@ -1,12 +1,13 @@
 """Prepare offline admission transactions; preparation grants no launch authority."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 import hashlib
 import json
 from uuid import uuid4
 
-from catalog import JobCatalog, resolve_request
+from catalog import resolve_request
+from catalog_approval import ApprovedCatalog, approval_check
 
 
 class InvalidLedgerRecord(ValueError):
@@ -23,8 +24,8 @@ class ExistingRequestDisposition(Enum):
 class PreparedAdmission:
     request_pk: str
     attempt_id: str
-    intent_json: str
-    transaction_json: str
+    intent_json: str = field(repr=False)
+    transaction_json: str = field(repr=False)
 
     def transaction_request(self) -> dict:
         """Return a fresh low-level DynamoDB request, without submitting it."""
@@ -44,13 +45,11 @@ def _key(kind: str, *scope: str) -> str:
 def prepare_admission(
     body: str,
     *,
-    catalog: JobCatalog,
+    approval: ApprovedCatalog,
     producer_role_id: str,
     owner_invocation_id: str,
-    gate_table_arn: str,
-    ledger_table_arn: str,
 ) -> PreparedAdmission:
-    """Resolve a request and freeze one four-record admission operation.
+    """Resolve a request and freeze one five-record admission operation.
 
     Identity, artifact approval, and table references must come from protected
     caller context. The catalog digest comes from load_catalog's input text.
@@ -58,6 +57,8 @@ def prepare_admission(
     errors, or authorize dispatch. The caller must retain this preparation for
     retries of the same operation; a new delivery gets a new attempt/token.
     """
+    catalog = approval.catalog
+    gate_table_arn, ledger_table_arn = approval.gate_table_arn, approval.ledger_table_arn
     if any(not isinstance(value, str) or not value or value != value.strip()
            for value in (owner_invocation_id, gate_table_arn, ledger_table_arn)):
         raise ValueError("Missing or invalid protected admission context.")
@@ -69,6 +70,7 @@ def prepare_admission(
     )
     request, job = resolved.request, resolved.job
     scope = (catalog.application_id, catalog.environment)
+    gate, row = approval.items()
     attempt_id = uuid4().hex
     run_task = {
         "cluster": job.binding.cluster_arn,
@@ -127,27 +129,7 @@ def prepare_admission(
     transaction = {
         "ClientRequestToken": attempt_id,
         "TransactItems": [
-            {"ConditionCheck": {
-                "TableName": gate_table_arn,
-                "Key": {"pk": {"S": _key("gate", *scope)}},
-                "ConditionExpression": (
-                    "#version = :version AND #kind = :kind AND #state = :open "
-                    "AND #generation = :generation AND #digest = :digest "
-                    "AND #ledger = :ledger"
-                ),
-                "ExpressionAttributeNames": {
-                    "#version": "schema_version", "#kind": "record_type",
-                    "#state": "state", "#generation": "admission_generation",
-                    "#digest": "catalog_sha256", "#ledger": "execution_ledger_arn",
-                },
-                "ExpressionAttributeValues": {
-                    ":version": {"N": "1"}, ":kind": {"S": "GATE"},
-                    ":open": {"S": "OPEN"},
-                    ":generation": {"S": catalog.admission_generation},
-                    ":digest": {"S": catalog.source_sha256},
-                    ":ledger": {"S": ledger_table_arn},
-                },
-            }},
+            approval_check(gate_table_arn, gate),
             {"Put": {
                 "TableName": ledger_table_arn,
                 "Item": request_item,
@@ -183,20 +165,24 @@ def prepare_admission(
                 "Key": {"pk": {"S": _key("accounting", *scope)}},
                 "ConditionExpression": (
                     "attribute_exists(#pk) AND #version = :version "
-                    "AND #kind = :kind AND #pending >= :zero "
+                    "AND #kind = :kind AND #init = :init AND #scope = :scope "
+                    "AND #pending >= :zero "
                     "AND #occupied >= #pending"
                 ),
                 "UpdateExpression": "ADD #pending :one, #occupied :one",
                 "ExpressionAttributeNames": {
                     "#pk": "pk", "#version": "schema_version",
                     "#kind": "record_type", "#pending": "unresolved_launches",
+                    "#init": "initialization_id", "#scope": "scope",
                     "#occupied": "occupied_slots",
                 },
                 "ExpressionAttributeValues": {
                     ":version": {"N": "1"}, ":kind": {"S": "ACCOUNTING"},
                     ":zero": {"N": "0"}, ":one": {"N": "1"},
+                    ":init": gate["initialization_id"], ":scope": gate["scope"],
                 },
             }},
+            approval_check(gate_table_arn, row),
         ],
     }
     return PreparedAdmission(

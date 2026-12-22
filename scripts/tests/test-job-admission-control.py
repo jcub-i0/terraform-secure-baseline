@@ -284,6 +284,15 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(actions[3]['ConditionCheck']['Key']['pk'],{'S':self.operation['pk']})
         self.assertEqual(actions[4]['ConditionCheck']['Key']['pk'],{'S':'catalog:v1:current'})
 
+    def test_open_binds_proof_but_historical_gate_can_still_close(self):
+        self.drain()
+        self.assertEqual(self.execute('open')['status'], 'COMMITTED')
+        binding = self.memory.data['gate']['approval_binding']
+        self.assertEqual(binding.pop('proof_sha256'), rc.digest(self.operation['binding']['jobs']))
+        del self.memory.data['catalog']
+        self.assertEqual(self.execute('status')['status'], 'OBSERVED')
+        self.assertEqual(self.execute('close')['status'], 'COMMITTED')
+
     def test_detached_build_evidence_cannot_authorize_legacy_opening(self):
         self.drain()
         self.memory.data.pop('catalog')
@@ -334,27 +343,35 @@ class ControlTests(unittest.TestCase):
         fields = checked_fields(checks[0])
         self.assertEqual(fields, {key: core.typed(value) for key, value in catalog.items()})
 
-    def test_detached_catalog_promotion_and_rollback_reuse_one_package(self):
-        self.drain()
-        self.assertEqual(self.execute('open')['status'], 'COMMITTED')
+    def promote_detached(self):
         storage = art.Storage()
         receipt = art.ba.publish(self.initial, self.value, dict(art.EXECUTION, job='publish'),
                                  self.package, self.candidate, rc.digest(self.candidate), storage)
         self.target['broker_artifact'] = {'manifest': rm.json_bytes(storage.puts[1]['Body']), 'receipt': receipt}
+        return receipt
+
+    def deploy_revision(self, run, revision, job_key):
+        for command in ('close', 'mark-fenced', 'mark-drained'):
+            self.assertEqual(self.execute(command)['status'], 'COMMITTED')
+        catalog = deepcopy(self.value['catalog'])
+        catalog['admission_generation'] = core.next_generation(self.memory.data['gate'])
+        binding = catalog['jobs'][job_key]['binding']
+        binding['task_definition_arn'] = binding['task_definition_arn'].rsplit(':', 1)[0] + ':' + revision
+        self.target['approved_launcher_task_definition_arns'] = {
+            k: job['binding']['task_definition_arn'] for k, job in catalog['jobs'].items()}
+        self.apps = rc.canonical({'schema_version': 1, 'targets': {'reports-dev': self.target}})
+        self.selected = self.select()
+        self.operation = self.accepted_operation(run)
+        self.operation['binding']['source_revision'] = rc.digest(run)[:40]
+        self.record_deployment(catalog)
+        return catalog
+
+    def test_detached_catalog_promotion_and_rollback_reuse_one_package(self):
+        self.drain()
+        self.assertEqual(self.execute('open')['status'], 'COMMITTED')
+        receipt = self.promote_detached()
         for run, revision in [('457', '18'), ('458', '17')]:
-            for command in ('close', 'mark-fenced', 'mark-drained'):
-                self.assertEqual(self.execute(command)['status'], 'COMMITTED')
-            catalog = deepcopy(self.value['catalog'])
-            catalog['admission_generation'] = core.next_generation(self.memory.data['gate'])
-            binding = catalog['jobs']['report']['binding']
-            binding['task_definition_arn'] = binding['task_definition_arn'].rsplit(':', 1)[0] + ':' + revision
-            self.target['approved_launcher_task_definition_arns'] = {
-                k: job['binding']['task_definition_arn'] for k, job in catalog['jobs'].items()}
-            self.apps = rc.canonical({'schema_version': 1, 'targets': {'reports-dev': self.target}})
-            self.selected = self.select()
-            self.operation = self.accepted_operation(run)
-            self.operation['binding']['source_revision'] = rc.digest(run)[:40]
-            self.record_deployment(catalog)
+            catalog = self.deploy_revision(run, revision, 'report')
             self.assertEqual(self.open_binding['package'], receipt['package'])
             self.assertEqual(self.open_binding['catalog_sha256'], rc.digest(catalog))
             # Even a self-consistent replacement row and approval cannot choose
@@ -650,11 +667,12 @@ class CatalogAdmissionTests(unittest.TestCase):
         control.setUp()
         self.addCleanup(control.doCleanups)
         control.drain()
-        self.catalog = control.approved_catalog()
-        self.gate = dict(control.memory.data['gate'], state='OPEN', closure=None,
-                         revision=self.catalog['gate_revision'], approval_binding=control.open_binding,
-                         admission_generation=self.catalog['admission_generation'],
-                         catalog_sha256=self.catalog['catalog_sha256'])
+        self.assertEqual(control.execute('open')['status'], 'COMMITTED')
+        control.promote_detached()
+        control.deploy_revision('457', '18', 'archive')
+        self.assertEqual(control.mutate('open')['result']['status'], 'COMMITTED')
+        self.catalog = control.memory.data['catalog']
+        self.gate = control.memory.data['gate']
         core.validate_gate(self.gate, control.target, control.tables)
         runtime = control.value['runtime']
         self.table = runtime['requests']['gate_table_arn']
@@ -699,6 +717,7 @@ class CatalogAdmissionTests(unittest.TestCase):
         request, = [a['Put']['Item'] for a in actions if 'Put' in a]
         self.assertEqual(request['catalog_sha256'], core.typed(self.catalog['catalog_sha256']))
         expected = json.loads(self.catalog['catalog_json'])['jobs']['archive']['binding']['task_definition_arn']
+        self.assertTrue(expected.endswith(':18'))  # The package build inventory still names :17.
         self.assertEqual(json.loads(request['run_task_request_json']['S'])['taskDefinition'], expected)
 
     def test_packaged_copy_cannot_replace_missing_withdrawn_or_changed_authority(self):
@@ -707,6 +726,12 @@ class CatalogAdmissionTests(unittest.TestCase):
             ('missing', None),
             ('withdrawn', dict(self.catalog, state='WITHDRAWN')),
             ('stale review', dict(self.catalog, approval_sha256='0'*64)),
+            ('unrelated proof', dict(self.catalog, proof_sha256='1'*64)),
+            ('different gate revision', dict(self.catalog, gate_revision=self.gate['revision'] + 1)),
+            ('different ledger', dict(self.catalog, execution_ledger_arn=self.table)),
+            ('different initialization', dict(self.catalog, initialization_id='a'*64)),
+            ('unknown field', dict(self.catalog, extra=True)),
+            ('invalid version', dict(self.catalog, schema_version=True)),
             ('altered bytes', dict(self.catalog, catalog_json=self.catalog['catalog_json'] + ' ')),
         ):
             with self.subTest(change=change):
@@ -714,6 +739,36 @@ class CatalogAdmissionTests(unittest.TestCase):
                 self.rows[self.table, self.catalog['pk']] = row
                 self.invoke()
                 self.assertEqual(self.ddb.transact_write_items.call_count, 0, change)
+
+    def test_incomplete_or_unbound_gate_cannot_authorize_even_with_matching_row(self):
+        for mutation in ('closed', 'foreign scope', 'wrong table', 'missing proof', 'missing deployment', 'null package'):
+            with self.subTest(mutation=mutation):
+                self.ddb.reset_mock()
+                gate = deepcopy(self.gate)
+                binding = gate['approval_binding']
+                if mutation == 'closed':
+                    gate.update(state='CLOSED', closure={'id': 'b'*64, 'phase': 'DRAINED'})
+                elif mutation == 'foreign scope':
+                    gate['scope']['account_id'] = '000000000000'
+                elif mutation == 'wrong table':
+                    gate['tables']['gate']['table_arn'] += '-other'
+                elif mutation == 'missing proof':
+                    del binding['proof_sha256']
+                elif mutation == 'missing deployment':
+                    del binding['deployment_operation_id']
+                else:
+                    binding['package']['version_id'] = 'null'
+                self.rows[self.table, gate['pk']] = gate
+                self.rows[self.table, self.catalog['pk']] = dict(self.catalog, approval_sha256=rc.digest(binding))
+                self.assertEqual(self.invoke(), 'INVALID_CATALOG')
+                self.ddb.transact_write_items.assert_not_called()
+
+    def test_authenticated_redelivery_always_rereads_approval_without_cached_fallback(self):
+        self.assertIn('ADMISSION_UNKNOWN', self.invoke())
+        self.catalog['state'] = 'WITHDRAWN'
+        self.assertEqual(self.invoke(), 'INVALID_CATALOG')
+        self.assertEqual(self.ddb.transact_get_items.call_count, 2)
+        self.ddb.transact_write_items.assert_called_once()
 
     def test_reservation_rechecks_gate_and_independent_catalog_together(self):
         self.packaged.write_text(self.catalog['catalog_json'])
