@@ -159,7 +159,8 @@ class BrokerArtifactTests(unittest.TestCase):
                      'Condition': {'StringEquals': {'iam:PassedToService': 'ecs-tasks.amazonaws.com'}}},
                 ]}
                 resources.append({'type': 'aws_iam_role_policy', 'name': 'job_launch', 'index': key,
-                                  'values': {'role': binding['launcher_role_arn'].split('/')[-1],
+                                  'address': f'aws_iam_role_policy.job_launch["{key}"]',
+                                  'values': {'name': key + '-job-launch', 'role': binding['launcher_role_arn'].split('/')[-1],
                                              'policy': json.dumps(policy)}})
         return ({'outputs': {k: {'value': v} for k, v in outputs.items()}, 'root_module': {'resources': resources}},
                 {'inputs': inputs, 'resolved': {'configuration': target}})
@@ -663,6 +664,81 @@ class BrokerArtifactTests(unittest.TestCase):
         resources.append(dict(resources[-1], name='another_policy'))
         with self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_POLICY_COVERAGE_CHANGED'):
             ba.check_deployment(values, prepared, self.value)
+
+    def test_launcher_policy_targets_must_resolve_and_match_without_case_aliases(self):
+        values, prepared, _ = self.selected_launchers()
+        resources = values['root_module']['resources']
+        policy = resources[-1]['values']
+        role = policy['role']
+        policy['role'] = role.upper()
+        ba.check_deployment(values, prepared, self.value)
+        other = {'name': 'second', 'policy': policy['policy']}
+        resources.append({'type': 'aws_iam_role_policy', 'values': other})
+        for target in (None, '', role, role.upper()):
+            with self.subTest(target=target), self.assertRaises(rm.ManifestError):
+                if target is not None:
+                    other['role'] = target
+                ba.check_deployment(values, prepared, self.value)
+        other['role'] = 'unrelated-role'
+        ba.check_deployment(values, prepared, self.value)
+
+    def test_role_inline_policy_must_be_the_same_named_grant(self):
+        values, prepared, _ = self.selected_launchers()
+        resources = values['root_module']['resources']
+        policy = resources[-1]['values']
+        mirror = {k: policy[k] for k in ('name', 'policy')}
+        role = {'name': policy['role'].upper()}
+        resources.append({'type': 'aws_iam_role', 'values': role})
+        for applied in (False, True):
+            role['inline_policy'] = [dict(mirror, policy=json.dumps(json.loads(mirror['policy']), indent=2))]
+            ba.check_deployment(values, prepared, self.value, applied=applied)
+            for entries in ([dict(mirror, name='extra')], [mirror, mirror], [dict(mirror, policy=None)],
+                            [dict(mirror, policy=mirror['policy'].replace(':17"', ':18"'))]):
+                role['inline_policy'] = entries
+                with self.subTest(entries=entries, applied=applied), self.assertRaises(rm.ManifestError):
+                    ba.check_deployment(values, prepared, self.value, applied=applied)
+        role.pop('name')
+        with self.assertRaises(rm.ManifestError):
+            ba.check_deployment(values, prepared, self.value)
+        role['name'] = 'unrelated-role'
+        ba.check_deployment(values, prepared, self.value)
+
+    def test_only_a_proven_pre_update_mirror_survives_promotion_and_rollback(self):
+        values, prepared, _ = self.selected_launchers()
+        resources = values['root_module']['resources']
+        grant = resources[-1]
+        policy = grant['values']
+        mirror = {'name': policy['name'], 'policy': policy['policy'].replace(':17"', ':18"')}
+        role = {'name': policy['role'], 'inline_policy': [mirror]}
+        resources.append({'type': 'aws_iam_role', 'address': 'aws_iam_role.launcher', 'values': role})
+        role_change = {'address': 'aws_iam_role.launcher', 'type': 'aws_iam_role',
+                       'change': {'actions': ['no-op'], 'before': deepcopy(role), 'after': deepcopy(role)}}
+        change = {'address': grant['address'], 'type': grant['type'],
+                  'change': {'actions': ['update'], 'before': dict(policy, **mirror), 'after': deepcopy(policy)}}
+        for applied in (False, True):
+            for evidence in ([], [change], [role_change], [role_change, dict(change, address='other')]):
+                with self.subTest(applied=applied, evidence=len(evidence)), self.assertRaises(rm.ManifestError):
+                    ba.check_deployment(values, prepared, self.value, resource_changes=evidence, applied=applied)
+            ba.check_deployment(values, prepared, self.value, resource_changes=[role_change, change], applied=applied)
+        change['change']['before']['policy'] = policy['policy']
+        with self.assertRaises(rm.ManifestError):
+            ba.check_deployment(values, prepared, self.value, resource_changes=[role_change, change])
+
+    def test_unresolved_embedded_policy_cannot_disappear_from_planned_values(self):
+        values, prepared, _ = self.selected_launchers()
+        resources = values['root_module']['resources']
+        policy = resources[-1]['values']
+        role = {'name': policy['role']}
+        resources.append({'type': 'aws_iam_role', 'address': 'aws_iam_role.launcher', 'values': role})
+        unknown = {}
+        changes = [{'type': 'aws_iam_role', 'address': 'aws_iam_role.launcher', 'change': {'after_unknown': unknown}}]
+        for mask in (True, [{'policy': True}], [{'name': True}]):
+            unknown['inline_policy'] = mask
+            with self.subTest(mask=mask), self.assertRaisesRegex(rm.ManifestError, 'LAUNCHER_POLICY_UNKNOWN'):
+                ba.check_deployment(values, prepared, self.value, resource_changes=changes)
+        role['inline_policy'] = [{k: policy[k] for k in ('name', 'policy')}]
+        unknown['inline_policy'] = [{}]
+        ba.check_deployment(values, prepared, self.value, resource_changes=changes)
 
     def test_matching_registration_cannot_mask_changed_or_incomplete_launcher_selection(self):
         values, prepared, selected = self.selected_launchers()

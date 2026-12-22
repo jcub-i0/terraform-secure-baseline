@@ -40,6 +40,10 @@ def registration_plans():
                     if resource["address"] in (TASK, LAUNCHER, RULE)
                 }
                 plans[event["@testrun"]]["outputs"] = event["test_plan"]["output_changes"]
+                plans[event["@testrun"]]["iam"] = [
+                    r for r in event["test_plan"]["resource_changes"]
+                    if r["mode"] == "managed" and r["type"] in ("aws_iam_role", "aws_iam_role_policy")
+                ]
     if process.returncode:
         raise RuntimeError("Terraform test failed: " + "\n".join(errors))
     return plans
@@ -111,16 +115,18 @@ class JobRevisionRegistration(unittest.TestCase):
             target = {job_launchers.SELECTION: selection, "broker_artifact": {"manifest": manifest}}
             prepared = {"resolved": {"configuration": target}, "inputs": {job_launchers.SELECTION: selection}}
             changes = plan["outputs"]
+            resources = [{"address": r["address"], "type": r["type"], "values": r["change"]["after"]}
+                         for r in plan["iam"]]
             values = {"outputs": {"foundation": {"value": changes["foundation"]["after"]},
                                   "launcher_task_definition_arns": {
                 "value": changes["launcher_task_definition_arns"]["after"]}},
-                "root_module": {"resources": [{"type": "aws_iam_role_policy", "name": "job_launch",
-                                               "index": "report", "values": plan[LAUNCHER]["after"]}]}}
-            job_launchers.verify(values, prepared, output_changes=changes)
+                "root_module": {"resources": resources}}
+            job_launchers.verify(values, prepared, output_changes=changes, resource_changes=plan["iam"])
             if plan is self.promoted:
                 with self.assertRaisesRegex(rm.ManifestError, "LAUNCHER_POLICY_CHANGED"):
-                    values["root_module"]["resources"][0]["values"] = self.registered[LAUNCHER]["after"]
-                    job_launchers.verify(values, prepared, output_changes=changes)
+                    grant, = [r for r in resources if r["address"] == LAUNCHER]
+                    grant["values"] = self.registered[LAUNCHER]["after"]
+                    job_launchers.verify(values, prepared, output_changes=changes, resource_changes=plan["iam"])
 
     def test_resolved_revision_preserves_the_completion_pattern(self):
         self.assertEqual(json.loads(self.registered[RULE]["after"]["event_pattern"]),

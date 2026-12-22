@@ -354,7 +354,7 @@ def _package_recipe(selected, manifest, body):
     return recipe(selected, rc.canonical(value))
 
 
-def check_deployment(values, prepared, value, *, output_changes=None, applied=False):
+def check_deployment(values, prepared, value, *, output_changes=None, resource_changes=(), applied=False):
     # A new Lambda makes the aggregate broker output unknown during Plan.
     # Require only established inventory outputs; inspect queue/ledger resources
     # directly and check the new function's known configuration below.
@@ -362,7 +362,8 @@ def check_deployment(values, prepared, value, *, output_changes=None, applied=Fa
     manifest = prepared['resolved']['configuration']['broker_artifact']['manifest']
     if manifest['schema_version'] == 2:
         rm.require(manifest['inventory'] == value['inventory'], 'PLANNED_JOB_IDENTITIES_CHANGED')
-        job_launchers.verify(values, prepared, output_changes=output_changes, applied=applied)
+        job_launchers.verify(values, prepared, output_changes=output_changes,
+                             resource_changes=resource_changes, applied=applied)
     else:
         jobs = values['outputs']['jobs']['value']
         bindings = {k:{'task_definition_arn':j['task_definition']['arn'], 'execution_role_arn':j['execution_role']['arn'],

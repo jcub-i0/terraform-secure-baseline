@@ -293,6 +293,14 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.execute('status')['status'], 'OBSERVED')
         self.assertEqual(self.execute('close')['status'], 'COMMITTED')
 
+    def test_invalid_foundation_cannot_prevent_inspection_or_emergency_closure(self):
+        self.drain()
+        self.assertEqual(self.execute('open')['status'], 'COMMITTED')
+        self.memory.data['gate']['approval_binding']['foundation'] = None
+        del self.memory.data['catalog']
+        self.assertEqual(self.execute('status')['status'], 'OBSERVED')
+        self.assertEqual(self.execute('close')['status'], 'COMMITTED')
+
     def test_detached_build_evidence_cannot_authorize_legacy_opening(self):
         self.drain()
         self.memory.data.pop('catalog')
@@ -759,6 +767,27 @@ class CatalogAdmissionTests(unittest.TestCase):
                 else:
                     binding['package']['version_id'] = 'null'
                 self.rows[self.table, gate['pk']] = gate
+                self.rows[self.table, self.catalog['pk']] = dict(self.catalog, approval_sha256=rc.digest(binding))
+                self.assertEqual(self.invoke(), 'INVALID_CATALOG')
+                self.ddb.transact_write_items.assert_not_called()
+
+    def test_matching_catalog_digest_cannot_authorize_an_invalid_foundation(self):
+        foundation = self.gate['approval_binding']['foundation']
+        publication = foundation['publication']
+        invalid = [None, {}, dict(foundation, extra=True), dict(foundation, publication=None),
+                   dict(foundation, eligibility_epoch=0), dict(foundation, eligibility_epoch=True)]
+        for change in ({'version': 0}, {'version': True}, {'version': '1'}, {'extra': True},
+                       {'foundation_revision': 'a' * 39}, {'raw_value_sha256': 'b' * 63},
+                       {'terraform_value_sha256': 'g' * 64}, {'name': '/other'},
+                       {'arn': publication['arn'].replace('us-east-1', 'us-west-2')},
+                       {'arn': publication['arn'].replace('123456789012', '000000000000')},
+                       {'arn': publication['arn'].replace('arn:aws:', 'arn:aws-cn:')}):
+            invalid.append(dict(foundation, publication=dict(publication, **change)))
+        for i, value in enumerate(invalid):
+            with self.subTest(case=i):
+                self.ddb.reset_mock()
+                binding = dict(self.gate['approval_binding'], foundation=value)
+                self.rows[self.table, self.gate['pk']] = dict(self.gate, approval_binding=binding)
                 self.rows[self.table, self.catalog['pk']] = dict(self.catalog, approval_sha256=rc.digest(binding))
                 self.assertEqual(self.invoke(), 'INVALID_CATALOG')
                 self.ddb.transact_write_items.assert_not_called()

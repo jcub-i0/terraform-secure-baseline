@@ -133,6 +133,14 @@ The applied state must contain an exact revision in the same family. A newly
 registered revision grants no automatic launcher permission. Legacy packages
 keep their original registration checks and omit the selection field.
 
+For v2, every standalone inline policy must have a known target role during
+Plan. Role names are compared without regard to case. Each launcher must have
+one approved inline policy. Terraform can also report it on the role itself.
+The verifier accepts the same named grant or, during promotion and rollback,
+the previous revision only when the saved plan proves the role is unchanged
+and that exact policy is being updated in place. The standalone grant must
+always match the selected revision. Extra grants block the release.
+
 **Keep delivery disabled.** Both formats require [independent catalog approval](../job-admission/README.md#independent-catalog-approval)
 before opening. The gate controller checks the approval against the current
 deployment. The updated broker verifies it at request time and ignores any

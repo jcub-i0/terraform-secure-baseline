@@ -83,7 +83,12 @@ class AdmissionTests(unittest.TestCase):
                   for k in ("gate", "ledger")}
         reference = {"uri": "s3://evidence/révision", "sha256": "a" * 64}
         binding = {
-            "foundation": {"eligibility_epoch": 2, "publication": {"version": 1}},
+            "foundation": {"eligibility_epoch": 2, "publication": {
+                "name": "/unit/test/contracts/foundation/v1",
+                "arn": "arn:aws:ssm:us-east-1:123456789012:parameter/unit/test/contracts/foundation/v1",
+                "version": 1, "foundation_revision": "a" * 40,
+                "raw_value_sha256": "b" * 64, "terraform_value_sha256": "c" * 64,
+            }},
             "deployment_operation_id": "a" * 64, "deployment_binding_sha256": "b" * 64,
             "application_target_sha256": "c" * 64, "promotion_sha256": "d" * 64,
             "deployment_workflow_sha": "e" * 40, "source_revision": "f" * 40,

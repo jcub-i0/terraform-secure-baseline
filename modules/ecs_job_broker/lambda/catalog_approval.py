@@ -68,6 +68,30 @@ def valid_binding(value):
             and package["version_id"] != "null" and _is_digest(package["sha256"]))
 
 
+def _valid_foundation(foundation, gate_table_arn):
+    # Admission uses DynamoDB numbers. Keep this stricter than the historical
+    # storage contract so a bad publication never prevents emergency closure.
+    def positive_integer(value):
+        return isinstance(value, Decimal) and value >= 1 and value == value.to_integral_value()
+
+    if (not isinstance(foundation, dict) or set(foundation) != {"eligibility_epoch", "publication"}
+            or not positive_integer(foundation["eligibility_epoch"])):
+        return False
+    publication = foundation["publication"]
+    if not isinstance(publication, dict) or set(publication) != {
+        "name", "arn", "version", "foundation_revision", "raw_value_sha256", "terraform_value_sha256",
+    }:
+        return False
+    _, partition, _, region, account, _ = gate_table_arn.split(":", 5)
+    name = publication["name"]
+    return (isinstance(name, str) and re.fullmatch(r"/[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*", name) is not None
+            and publication["arn"] == f"arn:{partition}:ssm:{region}:{account}:parameter{name}"
+            and positive_integer(publication["version"])
+            and _is_digest(publication["foundation_revision"], 40)
+            and _is_digest(publication["raw_value_sha256"])
+            and _is_digest(publication["terraform_value_sha256"]))
+
+
 def approval_check(table, item):
     # The complete, validated low-level item is also the expected duplicate
     # snapshot. Use aliases for all names, including DynamoDB reserved words.
@@ -130,7 +154,8 @@ def verify_approval(gate_item, catalog_item, *, gate_key, gate_table_arn, ledger
             or gate_item["revision"] != catalog_item["gate_revision"]
             or any(gate[key] != row[key] for key in (
                 "initialization_id", "execution_ledger_arn", "admission_generation", "catalog_sha256"))
-            or not valid_binding(binding) or row["approval_sha256"] != _digest(binding)
+            or not valid_binding(binding) or not _valid_foundation(binding["foundation"], gate_table_arn)
+            or row["approval_sha256"] != _digest(binding)
             or binding.get("proof_sha256") != row["proof_sha256"]
             or binding.get("catalog_sha256") != row["catalog_sha256"]
             or binding.get("admission_generation") != row["admission_generation"]):

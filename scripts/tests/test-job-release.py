@@ -463,6 +463,42 @@ class JobReleaseTests(unittest.TestCase):
         accounting = actions[-1]['ConditionCheck']
         self.assertIn('#pending = :zero AND #occupied = :zero', accounting['ConditionExpression'])
 
+    def test_ordinary_coordinator_sessions_exclude_catalog_access_and_fit_sts(self):
+        deny = {'Effect': 'Deny', 'Resource': '*', 'Action': ['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'],
+                'Condition': {'ForAnyValue:StringEquals': {'dynamodb:LeadingKeys': ['catalog:v1:current']}}}
+        for name, policy in (
+            ('application', plan.status_policy(dict(self.selected, job_targets=self.specs))),
+            ('foundation', jobs.status_policy(self.selected)),
+            ('lifecycle', jobs.status_policy(self.selected, lifecycle=True)),
+            ('coordinator', jobs.coordinator_policy()),
+        ):
+            with self.subTest(session=name):
+                self.assertLessEqual(len(rc.canonical(policy)), 2048)
+                self.assertIn(deny, policy['Statement'])
+                self.assertIn({'Effect': 'Allow', 'Action': '*', 'Resource': '*'}, policy['Statement'])
+                limits = [s['NotAction'] for s in policy['Statement'] if 'NotAction' in s]
+                if name == 'coordinator':
+                    self.assertEqual(limits, [])
+                else:
+                    reads = {'dynamodb:GetItem', 'dynamodb:DescribeTable', 'dynamodb:Scan',
+                             'kms:Decrypt', 'kms:DescribeKey', 'ssm:GetParameter'}
+                    if name == 'lifecycle':
+                        reads.add('s3:GetObjectVersion')
+                    self.assertEqual([set(actions) for actions in limits], [reads])
+
+    def test_all_ordinary_coordinator_workflow_steps_apply_session_limits(self):
+        for workflow, read, writes in (('application-release', 'status_policy', 2),
+                                       ('foundation-release', 'status_policy', 2),
+                                       ('lifecycle', 'read_policy', 1)):
+            text = (ROOT / '.github/workflows' / (workflow + '.yml')).read_text()
+            steps = [step for step in text.split('      - name: ') if 'role-to-assume:' in step
+                     and '.coordination.coordinator_role_arn' in step]
+            with self.subTest(workflow=workflow):
+                self.assertEqual(len(steps), writes + 1)
+                self.assertIn('inline-session-policy: ${{ steps.select.outputs.' + read + ' }}', steps[0])
+                for step in steps[1:]:
+                    self.assertIn('inline-session-policy: ${{ steps.select.outputs.coordinator_policy }}', step)
+
     def test_workflow_carries_foundation_snapshot_and_keeps_aws_disabled(self):
         text = (ROOT/'.github/workflows/foundation-release.yml').read_text()
         self.assertIn('  job-status:', text)

@@ -31,6 +31,13 @@ must be covered, including gates removed from configuration. Ordinary releases
 cannot delete or replace job tables; retirement/recovery needs its protected path.
 Foundation never reads application Terraform state.
 
+Application, foundation and lifecycle workflows restrict coordinator sessions
+for inspection, execution claims and outcome recording. These sessions deny
+reads and condition checks on `catalog:v1:current` across all gate tables.
+The [admission workflow](../job-admission/README.md#independent-catalog-approval)
+uses a separate session for opening a gate. Keep the session policies attached
+to their respective credential steps.
+
 ## Established releases
 
 1. Close admission; independently fence outstanding launch authority, resolve

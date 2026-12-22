@@ -166,14 +166,24 @@ def condition_reader(specs, client, scope, *, clock=None):
     return read
 
 
-def status_policy(selected):
-    # Reduce the bounded coordinator role to reads. Resources and item keys remain
-    # constrained by its account-owned identity policies; avoid an expanding STS
-    # inline allow-list that would duplicate them and exceed the session limit.
+def coordinator_policy():
+    # Only the admission workflow's dedicated open session needs the catalog.
+    # One deny covers every registered gate, including transactional reads.
     return {'Version': '2012-10-17', 'Statement': [
         {'Effect': 'Allow', 'Action': '*', 'Resource': '*'},
-        {'Effect': 'Deny', 'NotAction': ['dynamodb:GetItem', 'dynamodb:DescribeTable', 'dynamodb:Scan',
-          'kms:Decrypt', 'kms:DescribeKey', 'ssm:GetParameter'], 'Resource': '*'}]}
+        {'Effect': 'Deny', 'Action': ['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'], 'Resource': '*',
+         'Condition': {'ForAnyValue:StringEquals': {'dynamodb:LeadingKeys': [admission.CATALOG_KEY]}}}]}
+
+
+def status_policy(selected, *, lifecycle=False):
+    # Keep the read ceiling independent of the number of registered applications.
+    reads = ['dynamodb:GetItem', 'dynamodb:DescribeTable', 'dynamodb:Scan',
+             'kms:Decrypt', 'kms:DescribeKey', 'ssm:GetParameter']
+    if lifecycle:
+        reads.append('s3:GetObjectVersion')
+    policy = coordinator_policy()
+    policy['Statement'].insert(1, {'Effect': 'Deny', 'NotAction': reads, 'Resource': '*'})
+    return policy
 
 
 def check_application_inputs(target, requirements, inputs):

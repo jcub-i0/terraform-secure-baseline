@@ -110,7 +110,10 @@ resolved = resolve_request(
 For each authenticated request, `read_approved_catalog` reads the gate and
 `catalog:v1:current` in one DynamoDB transaction. It checks the protected scope,
 table references, initialization, open revision, generation, deployment approval,
-job proof and exact catalog bytes. The cluster, private subnets and security
+job proof and exact catalog bytes. The broker validates the foundation epoch,
+publication version, revision, both digests and the parameter ARN against
+the protected partition, account and Region. The gate controller checks the
+live publication when opening. The cluster, private subnets and security
 groups must also satisfy the independent approvals in `runtime.json`. There is no
 cached or packaged fallback. A standalone `load_catalog` result cannot establish
 approval for admission.

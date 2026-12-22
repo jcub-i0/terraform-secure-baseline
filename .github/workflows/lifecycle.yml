@@ -368,6 +368,7 @@ jobs:
           role-duration-seconds: 3600
           unset-current-credentials: true
           role-chaining: false
+          inline-session-policy: ${{ steps.select.outputs.coordinator_policy }}
       - name: Admit lifecycle decision
         id: admit
         env:

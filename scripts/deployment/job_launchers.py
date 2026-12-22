@@ -36,15 +36,18 @@ def protected_inputs(target, jobs):
     return {SELECTION: deepcopy(selected)}
 
 
-def _check_policy(policy, binding, revision, cluster):
+def _document(policy):
+    rm.require(isinstance(policy.get('policy'), str), 'LAUNCHER_POLICY_UNKNOWN')
+    return rm.json_bytes(policy['policy'].encode())
+
+
+def _policy_revision(document, binding, cluster):
     # Compare the two grants emitted by ecs_job_broker. Neither statement order
     # nor descriptive Sids determine authorization.
-    rm.require(isinstance(policy.get('policy'), str), 'LAUNCHER_POLICY_UNKNOWN')
-    document = rm.json_bytes(policy['policy'].encode())
     rm.require(isinstance(document, dict) and document.get('Version') == '2012-10-17'
                and isinstance(document.get('Statement'), list), 'LAUNCHER_POLICY_CHANGED')
     expected = {
-        'ecs:RunTask': ([revision], {'ArnEquals': {'ecs:cluster': cluster}}),
+        'ecs:RunTask': (None, {'ArnEquals': {'ecs:cluster': cluster}}),
         'iam:PassRole': ([binding['execution_role_arn'], binding['task_role_arn']],
                          {'StringEquals': {'iam:PassedToService': 'ecs-tasks.amazonaws.com'}}),
     }
@@ -59,12 +62,91 @@ def _check_policy(policy, binding, revision, cluster):
         arns, condition = expected.pop(action)
         actual = statement.get('Resource')
         actual = actual if isinstance(actual, list) else [actual]
-        rm.require(all(isinstance(arn, str) for arn in actual) and sorted(actual) == sorted(arns)
-                   and statement.get('Condition') == condition, 'LAUNCHER_POLICY_CHANGED')
+        rm.require(statement.get('Condition') == condition, 'LAUNCHER_POLICY_CHANGED')
+        if action == 'ecs:RunTask':
+            family = binding['task_definition_arn'].rsplit(':', 1)[0]
+            rm.require(len(actual) == 1 and _revision_of(actual[0], family), 'LAUNCHER_POLICY_CHANGED')
+            revision = actual[0]
+        else:
+            rm.require(all(isinstance(arn, str) for arn in actual) and sorted(actual) == sorted(arns),
+                       'LAUNCHER_POLICY_CHANGED')
     rm.require(not expected, 'LAUNCHER_POLICY_CHANGED')
+    return revision
 
 
-def verify(values, prepared, *, output_changes=None, applied=False):
+def _role_name(value):
+    rm.require(isinstance(value, str) and value and value == value.strip(), 'LAUNCHER_POLICY_TARGET_UNKNOWN')
+    return value.casefold()
+
+
+def _check_mirror(role, grant, changes, binding, cluster):
+    # aws_iam_role also reports inline policies managed by aws_iam_role_policy.
+    # A second name or document must never be treated as another harmless copy.
+    entries = role['values']['inline_policy']
+    current = grant['values']
+    rm.require(isinstance(entries, list) and len(entries) == 1 and isinstance(entries[0], dict)
+               and rm.text(current.get('name')) and entries[0].get('name') == current['name'],
+               'LAUNCHER_POLICY_COVERAGE_CHANGED')
+    document = _document(entries[0])
+    if _policy_revision(document, binding, cluster) == _policy_revision(_document(current), binding, cluster):
+        return
+
+    # During a promotion the unchanged role can still show the pre-update
+    # document, even in the state immediately after Apply. Require the saved
+    # plan to prove an in-place update of that very same named policy.
+    role_change = changes.get(role.get('address'), {})
+    update = changes.get(grant.get('address'), {})
+    before = update.get('before') or {}
+    after = update.get('after') or {}
+    rm.require(role_change.get('actions') == ['no-op']
+               and all((role_change.get(side) or {}).get('inline_policy') == entries for side in ('before', 'after'))
+               and update.get('actions') == ['update']
+               and before.get('name') == after.get('name') == current['name']
+               and _role_name(before.get('role')) == _role_name(after.get('role')) == _role_name(current['role'])
+               and _document(before) == document and _document(after) == _document(current),
+               'LAUNCHER_POLICY_CHANGED')
+
+
+def _has_unknowns(mask):
+    # Terraform retains containers such as [{}] for fully known nested blocks.
+    if isinstance(mask, dict):
+        return any(_has_unknowns(value) for value in mask.values())
+    if isinstance(mask, list):
+        return any(_has_unknowns(value) for value in mask)
+    return mask is not False
+
+
+def _launcher_policies(resources, inventory, resource_changes, cluster):
+    by_role = {_role_name(job['launcher_role_arn'].rsplit('/', 1)[-1]): key for key, job in inventory.items()}
+    changes = {r['address']: r['change'] for r in resource_changes
+               if r['type'] in ('aws_iam_role', 'aws_iam_role_policy')}
+    policies, mirrors = {}, {}
+    for resource in resources:
+        if resource.get('mode', 'managed') != 'managed' or resource['type'] not in ('aws_iam_role', 'aws_iam_role_policy'):
+            continue
+        values = resource['values']
+        if resource['type'] == 'aws_iam_role_policy':
+            # An unresolved target could add a second grant to any launcher.
+            key = by_role.get(_role_name(values.get('role')))
+            if key is not None:
+                rm.require(key not in policies, 'LAUNCHER_POLICY_COVERAGE_CHANGED')
+                policies[key] = resource
+        elif resource['type'] == 'aws_iam_role':
+            unknown = changes.get(resource.get('address'), {}).get('after_unknown', {})
+            pending = _has_unknowns(unknown.get('inline_policy', False))
+            if not pending and values.get('inline_policy') in (None, []):
+                continue
+            key = by_role.get(_role_name(values.get('name')))
+            if key is not None:
+                rm.require(not pending and key not in mirrors, 'LAUNCHER_POLICY_UNKNOWN')
+                mirrors[key] = resource
+    rm.require(policies.keys() == inventory.keys(), 'LAUNCHER_POLICY_COVERAGE_CHANGED')
+    for key, role in mirrors.items():
+        _check_mirror(role, policies[key], changes, inventory[key], cluster)
+    return policies
+
+
+def verify(values, prepared, *, output_changes=None, resource_changes=(), applied=False):
     """Verify approved grants separately from the revision being registered."""
     from application_release_apply import state_resources
 
@@ -86,19 +168,7 @@ def verify(values, prepared, *, output_changes=None, applied=False):
         jobs = change.get('after')
     rm.require(isinstance(jobs, dict) and jobs.keys() == selected.keys() == inventory.keys(),
                'PLANNED_JOB_IDENTITIES_CHANGED')
-    # Bind grants to the actual IAM role. The Terraform label and policy Sids
-    # are not authorization boundaries. Reject duplicate inline policies.
-    by_role = {job['launcher_role_arn'].rsplit('/', 1)[-1]: key for key, job in inventory.items()}
-    policies = {}
-    for resource in state_resources(values['root_module']):
-        if resource['type'] != 'aws_iam_role_policy':
-            continue
-        policy = resource['values']
-        key = by_role.get(policy.get('role'))
-        if key is not None:
-            rm.require(key not in policies, 'LAUNCHER_POLICY_COVERAGE_CHANGED')
-            policies[key] = policy
-    rm.require(policies.keys() == selected.keys(), 'LAUNCHER_POLICY_COVERAGE_CHANGED')
+    policies = _launcher_policies(state_resources(values['root_module']), inventory, resource_changes, cluster)
     for key, revision in selected.items():
         binding, job = inventory[key], jobs[key]
         task = job.get('task_definition') if isinstance(job, dict) else None
@@ -116,4 +186,5 @@ def verify(values, prepared, *, output_changes=None, applied=False):
                        'REGISTERED_JOB_REVISION_UNKNOWN')
         else:
             rm.require(_revision_of(registered, family), 'REGISTERED_JOB_REVISION_CHANGED')
-        _check_policy(policies[key], binding, revision, cluster)
+        rm.require(_policy_revision(_document(policies[key]['values']), binding, cluster) == revision,
+                   'LAUNCHER_POLICY_CHANGED')
