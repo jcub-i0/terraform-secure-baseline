@@ -354,16 +354,17 @@ def _package_recipe(selected, manifest, body):
     return recipe(selected, rc.canonical(value))
 
 
-def check_deployment(values, prepared, value, *, output_changes=None, resource_changes=(), applied=False):
+def check_deployment(values, prepared, value, *, output_changes=None, resource_changes=(), resource_drift=(), applied=False):
     # A new Lambda makes the aggregate broker output unknown during Plan.
     # Require only established inventory outputs; inspect queue/ledger resources
     # directly and check the new function's known configuration below.
     outputs = {k:values['outputs'][k]['value'] for k in ('scheduler','job_infrastructure','foundation')}
     manifest = prepared['resolved']['configuration']['broker_artifact']['manifest']
+    promotion = None
     if manifest['schema_version'] == 2:
         rm.require(manifest['inventory'] == value['inventory'], 'PLANNED_JOB_IDENTITIES_CHANGED')
-        job_launchers.verify(values, prepared, output_changes=output_changes,
-                             resource_changes=resource_changes, applied=applied)
+        promotion = job_launchers.verify(values, prepared, output_changes=output_changes,
+                                         resource_changes=resource_changes, resource_drift=resource_drift, applied=applied)
     else:
         jobs = values['outputs']['jobs']['value']
         bindings = {k:{'task_definition_arn':j['task_definition']['arn'], 'execution_role_arn':j['execution_role']['arn'],
@@ -398,6 +399,7 @@ def check_deployment(values, prepared, value, *, output_changes=None, resource_c
                and functions[0]['handler'] == 'broker.lambda_handler' and functions[0]['architectures'] == ['x86_64']
                and functions[0]['kms_key_arn'] == outputs['foundation']['security']['lambda_kms_key_arn'], 'PLANNED_BROKER_PACKAGE_CHANGED')
     apply.disabled_resources(resources)
+    return promotion
 
 
 def main():

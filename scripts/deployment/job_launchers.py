@@ -1,12 +1,14 @@
-"""Protected launcher selection and offline Terraform plan/state verification."""
+"""Protected launcher selection, reviewed Terraform updates and read-only IAM verification."""
 
 from copy import deepcopy
+from dataclasses import dataclass
 import re
 
 import release_manifest as rm
 
 
 SELECTION = 'approved_launcher_task_definition_arns'
+OUTPUT = 'launcher_task_definition_arns'
 
 
 def _revision_of(arn, family):
@@ -37,7 +39,7 @@ def protected_inputs(target, jobs):
 
 
 def _document(policy):
-    rm.require(isinstance(policy.get('policy'), str), 'LAUNCHER_POLICY_UNKNOWN')
+    rm.require(isinstance(policy, dict) and isinstance(policy.get('policy'), str), 'LAUNCHER_POLICY_UNKNOWN')
     return rm.json_bytes(policy['policy'].encode())
 
 
@@ -118,8 +120,12 @@ def _has_unknowns(mask):
 
 def _launcher_policies(resources, inventory, resource_changes, cluster):
     by_role = {_role_name(job['launcher_role_arn'].rsplit('/', 1)[-1]): key for key, job in inventory.items()}
-    changes = {r['address']: r['change'] for r in resource_changes
-               if r['type'] in ('aws_iam_role', 'aws_iam_role_policy')}
+    rm.require(len(by_role) == len(inventory), 'LAUNCHER_POLICY_COVERAGE_CHANGED')
+    changes = {}
+    for row in resource_changes:
+        if row.get('mode', 'managed') == 'managed' and row['type'] in ('aws_iam_role', 'aws_iam_role_policy'):
+            rm.require(row['address'] not in changes, 'LAUNCHER_POLICY_COVERAGE_CHANGED')
+            changes[row['address']] = row['change']
     policies, mirrors = {}, {}
     for resource in resources:
         if resource.get('mode', 'managed') != 'managed' or resource['type'] not in ('aws_iam_role', 'aws_iam_role_policy'):
@@ -141,13 +147,162 @@ def _launcher_policies(resources, inventory, resource_changes, cluster):
                 rm.require(not pending and key not in mirrors, 'LAUNCHER_POLICY_UNKNOWN')
                 mirrors[key] = resource
     rm.require(policies.keys() == inventory.keys(), 'LAUNCHER_POLICY_COVERAGE_CHANGED')
+    for row in resource_changes:
+        if row['type'] != 'aws_iam_role_policy' or row.get('mode', 'managed') != 'managed':
+            continue
+        # A deleted or retargeted grant can be absent from planned_values.
+        # Never let an alternate address write to the same launcher.
+        for side in ('before', 'after'):
+            image = row['change'].get(side)
+            if image and image.get('role') is not None:
+                key = by_role.get(_role_name(image['role']))
+                rm.require(key is None or policies[key].get('address') == row['address'],
+                           'LAUNCHER_POLICY_COVERAGE_CHANGED')
     for key, role in mirrors.items():
         _check_mirror(role, policies[key], changes, inventory[key], cluster)
-    return policies
+        # A converged copy must not erase evidence of a different pre-write
+        # grant. Check the role in the reviewed plan as well as the observation.
+        saved = changes.get(role.get('address'), {})
+        if saved.get('actions') == ['no-op'] and (saved.get('before') or {}).get('inline_policy'):
+            _check_mirror(dict(role, values=saved['before']), policies[key], changes, inventory[key], cluster)
+    return policies, mirrors, changes
 
 
-def verify(values, prepared, *, output_changes=None, resource_changes=(), applied=False):
-    """Verify approved grants separately from the revision being registered."""
+def _check_trust(document, broker_arn):
+    rm.require(isinstance(document, dict) and set(document) == {'Version', 'Statement'}
+               and document['Version'] == '2012-10-17' and isinstance(document['Statement'], list)
+               and len(document['Statement']) == 1, 'LAUNCHER_TRUST_CHANGED')
+    statement = document['Statement'][0]
+    rm.require(isinstance(statement, dict) and set(statement) <= {'Sid', 'Effect', 'Action', 'Principal'}
+               and statement.get('Effect') == 'Allow' and statement.get('Action') in ('sts:AssumeRole', ['sts:AssumeRole'])
+               and statement.get('Principal') in ({'AWS': broker_arn}, {'AWS': [broker_arn]}), 'LAUNCHER_TRUST_CHANGED')
+
+
+@dataclass(frozen=True)
+class LauncherPromotion:
+    """One reviewed effect. This carries neither credentials nor an execution grant."""
+
+    address: str
+    role_arn: str
+    role_id: str
+    boundary: str
+    broker_arn: str
+    policy_name: str
+    before: str
+    after: str
+
+    @property
+    def role_name(self):
+        return self.role_arn.rsplit('/', 1)[-1]
+
+    def verify_request(self, action, arguments):
+        """Compare the complete proposed IAM call with the saved policy update."""
+        rm.require(action == 'PutRolePolicy' and isinstance(arguments, dict)
+                   and set(arguments) == {'RoleName', 'PolicyName', 'PolicyDocument'}
+                   and arguments['RoleName'] == self.role_name and arguments['PolicyName'] == self.policy_name
+                   and isinstance(arguments['PolicyDocument'], str)
+                   and rm.json_bytes(arguments['PolicyDocument'].encode()) == rm.json_bytes(self.after.encode()),
+                   'LAUNCHER_REQUEST_CHANGED')
+
+    def verify_iam(self, reader, *, after):
+        """Use a separately authorized read-only client. Never infer a live read from state."""
+        rm.require(type(after) is bool, 'LAUNCHER_OBSERVATION_REQUIRED')
+        role = reader.get_role(RoleName=self.role_name).get('Role')
+        rm.require(isinstance(role, dict) and role.get('Arn') == self.role_arn and role.get('RoleName') == self.role_name
+                   and role.get('RoleId') == self.role_id and role.get('PermissionsBoundary') == {
+                       'PermissionsBoundaryType': 'Policy', 'PermissionsBoundaryArn': self.boundary},
+                   'LAUNCHER_ROLE_CHANGED')
+        _check_trust(role.get('AssumeRolePolicyDocument'), self.broker_arn)
+        inline = reader.list_role_policies(RoleName=self.role_name)
+        attached = reader.list_attached_role_policies(RoleName=self.role_name)
+        # Complete inventory is exactly one inline policy and zero attachments.
+        rm.require(inline.get('IsTruncated') is False and inline.get('PolicyNames') == [self.policy_name]
+                   and attached.get('IsTruncated') is False and attached.get('AttachedPolicies') == [],
+                   'LAUNCHER_POLICY_COVERAGE_CHANGED')
+        policy = reader.get_role_policy(RoleName=self.role_name, PolicyName=self.policy_name)
+        expected = self.after if after else self.before
+        rm.require(policy.get('RoleName') == self.role_name and policy.get('PolicyName') == self.policy_name
+                   and policy.get('PolicyDocument') == rm.json_bytes(expected.encode()), 'LAUNCHER_POLICY_CHANGED')
+
+
+def _check_promotion_scope(address, resource_changes, output_changes, drift):
+    for row in resource_changes:
+        if row.get('mode') == 'data':
+            rm.require(row['change'].get('actions') in (['read'], ['no-op']), 'LAUNCHER_PLAN_CHANGED')
+            continue
+        expected = ['update'] if row['address'] == address else ['no-op']
+        rm.require(row.get('mode', 'managed') == 'managed' and row['change'].get('actions') == expected
+                   and not row.get('previous_address') and not row.get('deposed')
+                   and row['change'].get('importing') is None, 'LAUNCHER_PLAN_CHANGED')
+    rm.require(all(change.get('actions') == ['no-op'] for name, change in (output_changes or {}).items()
+                   if name != OUTPUT), 'LAUNCHER_PLAN_CHANGED')
+    rm.require(not any(row.get('mode', 'managed') == 'managed' for row in drift), 'LAUNCHER_PLAN_DRIFT')
+
+
+def _promotion(target, policies, mirrors, changes, cluster, resource_changes, output_changes, drift, applied):
+    selected = target[SELECTION]
+    selection = (output_changes or {}).get(OUTPUT, {})
+    previous = selection.get('before')
+    # A first install creates the policy. Registration and ordinary releases
+    # leave the selected pins alone. Neither authorizes a privileged update.
+    updates = {key for key, grant in policies.items()
+               if changes.get(grant.get('address'), {}).get('actions') not in (None, ['no-op'], ['create'])}
+    if not updates and previous in (None, selected) and selection.get('actions') != ['update']:
+        return None
+    rm.require(len(updates) == 1, 'LAUNCHER_UPDATE_REQUIRED')
+    key, = updates
+    grant = policies[key]
+    role = mirrors.get(key)
+    rm.require(role is not None, 'LAUNCHER_ROLE_REQUIRED')
+    binding = target['broker_artifact']['manifest']['inventory']['jobs'][key]
+    update = changes[grant['address']]
+    parent = changes.get(role.get('address'), {})
+    rm.require(update.get('actions') == ['update'] and parent.get('actions') == ['no-op']
+               and not _has_unknowns(update.get('after_unknown', {}))
+               and not _has_unknowns(parent.get('after_unknown', {})), 'LAUNCHER_UPDATE_REQUIRED')
+    _check_promotion_scope(grant['address'], resource_changes, output_changes, drift)
+
+    before, after = update.get('before'), update.get('after')
+    old_policy, new_policy = _document(before), _document(after)
+    old = _policy_revision(old_policy, binding, cluster)
+    new = _policy_revision(new_policy, binding, cluster)
+    rm.require(set(old_policy) == set(new_policy) == {'Version', 'Statement'}
+               and old != new and new == selected[key] and before == dict(after, policy=before['policy']),
+               'LAUNCHER_POLICY_CHANGED')
+    if not applied or output_changes is not None:
+        rm.require(selection.get('actions') == ['update'] and not _has_unknowns(selection.get('after_unknown', {}))
+                   and previous == {**selected, key: old} and selection.get('after') == selected,
+                   'LAUNCHER_SELECTION_CHANGED')
+
+    arn = binding['launcher_role_arn']
+    name = arn.rsplit('/', 1)[-1]
+    boundary = target.get('runtime_permissions_boundary_arns', {}).get(name)
+    prefix = f"{target['cloud_name']}-{target['environment']}-{target['application_id']}"
+    broker = arn.split(':role/')[0] + ':role/' + prefix + '-job-broker-execution'
+    saved = parent.get('before')
+    rm.require(isinstance(saved, dict) and saved == parent.get('after') and rm.text(saved.get('unique_id'))
+               and rm.text(boundary) and saved.get('permissions_boundary') == boundary
+               and saved.get('name') == name and saved.get('arn') == arn and saved.get('managed_policy_arns') == []
+               and isinstance(saved.get('assume_role_policy'), str), 'LAUNCHER_ROLE_CHANGED')
+    _check_trust(rm.json_bytes(saved['assume_role_policy'].encode()), broker)
+    for field in ('name', 'arn', 'unique_id', 'permissions_boundary', 'assume_role_policy', 'managed_policy_arns'):
+        rm.require(role['values'].get(field) == saved[field], 'LAUNCHER_ROLE_CHANGED')
+    entries = saved.get('inline_policy')
+    rm.require(isinstance(entries, list) and len(entries) == 1 and isinstance(entries[0], dict)
+               and (applied or role['values'].get('inline_policy') == entries)
+               and entries[0].get('name') == before.get('name') == grant['values'].get('name')
+               and before.get('role') == grant['values'].get('role') == name
+               and _document(entries[0]) == old_policy and new_policy == _document(grant['values']),
+               'LAUNCHER_POLICY_CHANGED')
+    # Applied state can corroborate a reviewed update but cannot issue another
+    # request. Only the plan path above verifies the prior selection as authority.
+    if not applied:
+        return LauncherPromotion(grant['address'], arn, saved['unique_id'], boundary, broker,
+                                 after['name'], before['policy'], after['policy'])
+
+
+def verify(values, prepared, *, output_changes=None, resource_changes=(), resource_drift=(), applied=False):
+    """Check the inventory and return a request specification only for a promotion plan."""
     from application_release_apply import state_resources
 
     target = prepared['resolved']['configuration']
@@ -158,7 +313,7 @@ def verify(values, prepared, *, output_changes=None, resource_changes=(), applie
     cluster = outputs['foundation']['value']['ecs']['cluster_arn']
     rm.require(cluster == manifest['build_catalog']['cluster_arn'], 'PLANNED_FOUNDATION_NETWORK_CHANGED')
     rm.require(prepared['inputs'].get(SELECTION) == selected
-               and outputs.get('launcher_task_definition_arns', {}).get('value') == selected,
+               and outputs.get(OUTPUT, {}).get('value') == selected,
                'LAUNCHER_SELECTION_CHANGED')
     change = (output_changes or {}).get('jobs', {})
     jobs = outputs.get('jobs', {}).get('value')
@@ -168,7 +323,7 @@ def verify(values, prepared, *, output_changes=None, resource_changes=(), applie
         jobs = change.get('after')
     rm.require(isinstance(jobs, dict) and jobs.keys() == selected.keys() == inventory.keys(),
                'PLANNED_JOB_IDENTITIES_CHANGED')
-    policies = _launcher_policies(state_resources(values['root_module']), inventory, resource_changes, cluster)
+    policies, mirrors, changes = _launcher_policies(state_resources(values['root_module']), inventory, resource_changes, cluster)
     for key, revision in selected.items():
         binding, job = inventory[key], jobs[key]
         task = job.get('task_definition') if isinstance(job, dict) else None
@@ -188,3 +343,4 @@ def verify(values, prepared, *, output_changes=None, resource_changes=(), applie
             rm.require(_revision_of(registered, family), 'REGISTERED_JOB_REVISION_CHANGED')
         rm.require(_policy_revision(_document(policies[key]['values']), binding, cluster) == revision,
                    'LAUNCHER_POLICY_CHANGED')
+    return _promotion(target, policies, mirrors, changes, cluster, resource_changes, output_changes, resource_drift, applied)

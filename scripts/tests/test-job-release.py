@@ -143,6 +143,57 @@ class JobReleaseTests(unittest.TestCase):
                 self.assertEqual(self.execute('reserve')['reason'], 'INVALID_INPUT_OR_RECORD')
                 self.assertFalse(self.store.actions)
 
+    def record_launcher_stage(self, **outcome):
+        # Model an independently approved intermediate executor. A successful
+        # promotion still awaits release verification. Ordinary terminal Apply
+        # remains covered separately by the two-release test below.
+        self.binding['executor']['job'] = 'promote-launcher'
+        self.assertEqual(self.execute('reserve')['status'], 'COMMITTED')
+        claim = self.execute('claim-execution')
+        self.assertEqual(claim['status'], 'EXECUTION_GRANTED')
+        self.assertTrue(claim['execution_allowed'])
+        release = old.CoordinatorTests()
+        release.setUp()
+        release.binding = deepcopy(self.binding)
+        evidence = release.evidence(claim, **outcome)
+        coordinator = release.coordinator(store=self.store, evidence=evidence)
+        coordinator.job_reader = self.reader
+        result = coordinator.execute('record-outcome', binding=self.binding, evidence=evidence,
+                                     execution_claim_id=claim['execution_claim_id'])
+        self.assertEqual(result['status'], 'COMMITTED', result)
+        self.assertFalse(result['execution_allowed'])
+        return result
+
+    def competing_release(self):
+        # Same target, publication and drained closure, separately approved plan.
+        other = deepcopy(self.binding)
+        other['executor'].update(run_id='457', job='apply')
+        other['artifact'].update(version_id='second-plan', plan_sha256='9'*64, bundle_sha256='8'*64)
+        self.assertNotEqual(rc.operation_id(other), rc.operation_id(self.binding))
+        return self.execute('reserve', binding=other)
+
+    def test_launcher_stage_success_keeps_ownership_until_release_acceptance(self):
+        self.record_launcher_stage()
+        # Read through a fresh coordinator, independent of the write response.
+        status = self.execute('status')
+        self.assertEqual(status['status'], 'OBSERVED')
+        self.assertEqual(status['active_operation_id'], rc.operation_id(self.binding))
+        self.assertFalse(self.execute('claim-execution')['execution_allowed'])
+
+    def test_competing_plan_cannot_reserve_after_launcher_stage_success(self):
+        self.record_launcher_stage()
+        before = deepcopy(self.store.records)
+        other = self.competing_release()
+        self.assertEqual((other['status'], other['reason']), ('REJECTED', 'ENVIRONMENT_BUSY'))
+        self.assertEqual(self.store.records, before)
+
+    def test_uncertain_launcher_stage_keeps_owner_and_blocks_replay_and_competitors(self):
+        result = self.record_launcher_stage(execution_status='UNKNOWN', terraform_exit_code=None, acceptance='UNKNOWN')
+        self.assertEqual(result['state'], 'RECOVERY_REQUIRED')
+        self.assertEqual(self.store.records['ENVIRONMENT']['active_operation_id'], rc.operation_id(self.binding))
+        self.assertFalse(self.execute('claim-execution')['execution_allowed'])
+        self.assertEqual(self.competing_release()['reason'], 'ENVIRONMENT_BUSY')
+
     def test_superseded_success_cannot_reopen_the_same_drained_closure(self):
         # Both releases use the same source, catalog and closure. Only the
         # accepted operation and saved plan change. Keep the first review.

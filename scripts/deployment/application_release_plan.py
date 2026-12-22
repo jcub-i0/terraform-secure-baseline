@@ -242,7 +242,8 @@ def run_plan(selected, source, status, execution, checkout, work, env, helper, r
         if 'broker_artifact' in target and target['broker_artifact']['manifest']['schema_version'] == 2:
             import job_launchers
             job_launchers.verify(planned['planned_values'], prepared, output_changes=planned.get('output_changes'),
-                                 resource_changes=planned.get('resource_changes', []))
+                                 resource_changes=planned.get('resource_changes', []),
+                                 resource_drift=planned.get('resource_drift', []))
     rm.require(regular_bytes(root / rm.LOCK_FILE) == regular_bytes(work / rm.LOCK_FILE), "LOCKFILE_CHANGED")
     _, after = prepare(selected, source, status, execution, checkout)
     rm.require(rc.canonical(after) == rc.canonical(prepared), "PLAN_INPUTS_CHANGED")
