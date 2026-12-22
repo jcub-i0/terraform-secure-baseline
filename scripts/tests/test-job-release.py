@@ -143,22 +143,25 @@ class JobReleaseTests(unittest.TestCase):
                 self.assertEqual(self.execute('reserve')['reason'], 'INVALID_INPUT_OR_RECORD')
                 self.assertFalse(self.store.actions)
 
-    def record_launcher_stage(self, **outcome):
+    def record_launcher_stage(self, job='promote-launcher', **outcome):
         # Model an independently approved intermediate executor. A successful
         # promotion still awaits release verification. Ordinary terminal Apply
         # remains covered separately by the two-release test below.
-        self.binding['executor']['job'] = 'promote-launcher'
+        self.binding['executor']['job'] = job
         self.assertEqual(self.execute('reserve')['status'], 'COMMITTED')
         claim = self.execute('claim-execution')
         self.assertEqual(claim['status'], 'EXECUTION_GRANTED')
         self.assertTrue(claim['execution_allowed'])
+        return self.record_stage_outcome(self.binding, claim, **outcome)
+
+    def record_stage_outcome(self, binding, claim, **outcome):
         release = old.CoordinatorTests()
         release.setUp()
-        release.binding = deepcopy(self.binding)
+        release.binding = deepcopy(binding)
         evidence = release.evidence(claim, **outcome)
         coordinator = release.coordinator(store=self.store, evidence=evidence)
         coordinator.job_reader = self.reader
-        result = coordinator.execute('record-outcome', binding=self.binding, evidence=evidence,
+        result = coordinator.execute('record-outcome', binding=binding, evidence=evidence,
                                      execution_claim_id=claim['execution_claim_id'])
         self.assertEqual(result['status'], 'COMMITTED', result)
         self.assertFalse(result['execution_allowed'])
@@ -193,6 +196,294 @@ class JobReleaseTests(unittest.TestCase):
         self.assertEqual(self.store.records['ENVIRONMENT']['active_operation_id'], rc.operation_id(self.binding))
         self.assertFalse(self.execute('claim-execution')['execution_allowed'])
         self.assertEqual(self.competing_release()['reason'], 'ENVIRONMENT_BUSY')
+
+    def stage_snapshot(self):
+        environment, operation = self.store.read(['ENVIRONMENT', 'OPERATION#' + rc.operation_id(self.binding)])
+        return {'environment': environment, 'operation': operation}
+
+    def promotion_binding(self):
+        binding = deepcopy(self.binding)
+        binding['executor']['job'] = 'promote-launcher'
+        binding['approval'] = {'uri': 'protected://review/promotion', 'sha256': '6'*64}
+        binding['artifact'].update(version_id='promotion-version', plan_sha256='7'*64, bundle_sha256='8'*64)
+        return binding
+
+    def acceptance(self, snapshot):
+        operation = snapshot['operation']
+        return {'kind': 'release-acceptance', 'acceptance': 'PASSED',
+                'reference': {'uri': 'protected://review/acceptance', 'sha256': '9'*64},
+                'operation_id': operation['operation_id'], 'binding_sha256': operation['binding_sha256'],
+                'execution_claim_id': operation['execution_claim_id'],
+                'stages_sha256': rc.digest({'registration': operation['registration'], 'promotion': operation['evidence']})}
+
+    def stage_status(self):
+        context = rc.TrustedContext(old.SCOPE, old.PARAMETER, frozenset({'status'}))
+        controller = rc.Coordinator(self.store, context, lambda _: old.SSM)
+        return controller.execute('status', identifier=rc.operation_id(self.binding))
+
+    def stage_command(self, command, reviewed, *, binding=None, evidence=None, publication=old.SSM,
+                      commands=None, reader=True, claim=None):
+        binding = binding or reviewed['operation']['binding']
+        context = rc.TrustedContext(old.SCOPE, old.PARAMETER, frozenset(commands or {command}),
+                                    binding, evidence, rc.digest(reviewed))
+        controller = rc.Coordinator(self.store, context, lambda _: publication,
+                                    job_reader=self.reader if reader else None)
+        return controller.execute(command, binding=binding, evidence=evidence,
+                                  execution_claim_id=claim or reviewed['operation']['execution_claim_id'])
+
+    def test_registration_and_promotion_use_one_owner_and_two_fresh_claims_until_acceptance(self):
+        first = self.record_launcher_stage('register-worker')
+        prior = self.stage_snapshot()
+        self.assertEqual(first['state'], 'STAGE_SUCCEEDED')
+        promotion = self.promotion_binding()
+        claim = self.stage_command('claim-stage', prior, binding=promotion)
+        self.assertEqual(claim['status'], 'EXECUTION_GRANTED', claim)
+        self.assertTrue(claim['execution_allowed'])
+        self.assertEqual(claim['operation_id'], first['operation_id'])
+        self.assertNotEqual(claim['execution_claim_id'], first['execution_claim_id'])
+        self.assertEqual(claim['binding_sha256'], rc.digest(promotion))
+        self.assertEqual(self.stage_snapshot()['operation']['registration'], prior['operation'])
+        self.assertFalse(self.stage_command('claim-stage', prior, binding=promotion)['execution_allowed'])
+        self.assertFalse(self.execute('claim-execution', binding=promotion)['execution_allowed'])
+        self.record_stage_outcome(promotion, claim)
+        promoted = self.stage_snapshot()
+        self.assertEqual(promoted['environment']['active_operation_id'], first['operation_id'])
+        self.assertEqual(self.competing_release()['reason'], 'ENVIRONMENT_BUSY')
+        decision = self.acceptance(promoted)
+        accepted = self.stage_command('accept-release', promoted, evidence=decision)
+        self.assertEqual((accepted['state'], accepted['outcome']), ('COMPLETED', 'SUCCEEDED'))
+        self.assertFalse(accepted['execution_allowed'])
+        self.assertIsNone(accepted['active_operation_id'])
+        self.assertEqual(self.stage_snapshot()['operation']['release_acceptance'], decision)
+        self.assertEqual(self.stage_status()['outcome'], 'SUCCEEDED')
+        self.assertEqual(self.f.memory.data['gate']['state'], 'CLOSED')
+        self.assertEqual([len(checks) for checks in self.store.actions], [2]*6)
+        self.assertEqual(self.competing_release()['status'], 'COMMITTED')
+        owned = deepcopy(self.store.records)
+        self.assertNotEqual(self.stage_command('accept-release', promoted, evidence=decision)['status'], 'COMMITTED')
+        self.assertEqual(self.store.records, owned)
+
+    def test_accepted_history_requires_both_intact_stage_receipts(self):
+        self.record_launcher_stage('register-worker')
+        promotion = self.promotion_binding()
+        claim = self.stage_command('claim-stage', self.stage_snapshot(), binding=promotion)
+        self.record_stage_outcome(promotion, claim)
+        snapshot = self.stage_snapshot()
+        accepted = self.stage_command('accept-release', snapshot, evidence=self.acceptance(snapshot))
+        self.assertEqual(accepted['outcome'], 'SUCCEEDED')
+        record = self.stage_snapshot()['operation']
+        for field in ('registration', 'prior_evidence', 'promotion_evidence', 'release_acceptance', 'duplicate_claim'):
+            changed = deepcopy(record)
+            if field in ('registration', 'release_acceptance'):
+                changed[field] = None
+            elif field == 'duplicate_claim':
+                changed['registration']['execution_claim_id'] = changed['execution_claim_id']
+            else:
+                stage = changed['registration'] if field == 'prior_evidence' else changed
+                stage['evidence']['reference']['sha256'] = '0'*64
+            with self.subTest(field=field):
+                self.store.records[changed['pk']] = changed
+                result = self.stage_status()
+                self.assertEqual(result['reason'], 'INVALID_INPUT_OR_RECORD')
+                self.assertFalse(result['execution_allowed'])
+
+    def test_stage_requires_a_first_attempt_and_one_matching_drained_target(self):
+        self.binding['executor']['job'] = 'promote-launcher'
+        for change in ('attempt', 'target', 'jobs', 'mode', 'foundation'):
+            candidate = deepcopy(self.binding)
+            if change == 'attempt':
+                candidate['executor']['run_attempt'] = 2
+            elif change == 'target':
+                candidate['target_id'] = 'other-dev'
+            elif change == 'jobs':
+                candidate['jobs'] = []
+            elif change == 'mode':
+                candidate['mode'] = 'destroy'
+            else:
+                candidate.update(kind='foundation', foundation=None)
+            with self.subTest(change=change):
+                self.assertNotEqual(self.execute('reserve', binding=candidate)['status'], 'COMMITTED')
+        self.assertFalse(self.store.actions)
+
+    def test_stage_handoff_requires_fresh_approval_plan_artifact_and_unchanged_release(self):
+        self.record_launcher_stage('register-worker')
+        reviewed = self.stage_snapshot()
+        for field in ('approval', 'plan_sha256', 'bundle_sha256', 'version_id', 'bucket', 'source_revision',
+                      'backend', 'workflow_sha', 'closure_id', 'job'):
+            binding = self.promotion_binding()
+            if field == 'approval':
+                binding['approval'] = self.binding['approval']
+            elif field in ('plan_sha256', 'bundle_sha256', 'version_id'):
+                binding['artifact'][field] = self.binding['artifact'][field]
+            elif field == 'bucket':
+                binding['artifact']['bucket'] = 'other-plans'
+            elif field == 'source_revision':
+                binding[field] = '1'*40
+            elif field == 'backend':
+                binding[field]['key'] = 'other.tfstate'
+            elif field == 'closure_id':
+                binding['jobs'][0][field] = '1'*64
+            else:
+                binding['executor'][field] = 'apply' if field == 'job' else '1'*40
+            with self.subTest(field=field):
+                result = self.stage_command('claim-stage', reviewed, binding=binding)
+                self.assertFalse(result['execution_allowed'])
+                self.assertEqual(self.stage_snapshot(), reviewed)
+        result = self.stage_command('accept-release', reviewed, evidence=self.acceptance(reviewed))
+        self.assertNotEqual(result['status'], 'COMMITTED')
+        self.assertEqual(self.stage_snapshot(), reviewed)
+
+    def test_registration_cannot_be_claimed_twice_when_promotion_ack_is_lost(self):
+        self.record_launcher_stage('register-worker')
+        reviewed = self.stage_snapshot()
+        self.store.lose_ack = True
+        promotion = self.promotion_binding()
+        result = self.stage_command('claim-stage', reviewed, binding=promotion)
+        self.assertEqual(result['status'], 'UNCERTAIN')
+        self.assertFalse(result['execution_allowed'])
+        self.store.lose_ack = False
+        current = self.stage_snapshot()
+        self.assertEqual(current['operation']['state'], 'EXECUTION_CLAIMED')
+        for snapshot in (reviewed, current):
+            again = self.stage_command('claim-stage', snapshot, binding=promotion)
+            self.assertFalse(again['execution_allowed'])
+            self.assertEqual(rc.exit_code(again), 1)
+        self.assertFalse(self.execute('claim-execution', binding=promotion)['execution_allowed'])
+        self.assertEqual(len(self.store.actions), 4)
+
+    def test_competing_stage_claims_have_one_winner(self):
+        self.record_launcher_stage('register-worker')
+        reviewed = self.stage_snapshot()
+        other = self.promotion_binding()
+        other['artifact'].update(version_id='competing', plan_sha256='3'*64, bundle_sha256='4'*64)
+        other['approval']['sha256'] = '5'*64
+        def win():
+            self.store.before_commit = None
+            self.assertTrue(self.stage_command('claim-stage', reviewed, binding=other)['execution_allowed'])
+        self.store.before_commit = win
+        lost = self.stage_command('claim-stage', reviewed, binding=self.promotion_binding())
+        self.assertFalse(lost['execution_allowed'])
+        self.assertEqual(lost['reason'], 'CONDITIONAL_WRITE_REJECTED')
+        self.assertEqual(self.stage_snapshot()['operation']['binding'], other)
+
+    def test_stage_handoff_requires_reviewed_snapshot_and_atomic_drain(self):
+        self.record_launcher_stage('register-worker')
+        reviewed = self.stage_snapshot()
+        promotion = self.promotion_binding()
+        context = rc.TrustedContext(old.SCOPE, old.PARAMETER, frozenset({'claim-stage'}), promotion)
+        controller = rc.Coordinator(self.store, context, lambda _: old.SSM, job_reader=self.reader)
+        result = controller.execute('claim-stage', binding=promotion,
+                                    execution_claim_id=reviewed['operation']['execution_claim_id'])
+        self.assertFalse(result['execution_allowed'])
+        self.assertEqual(self.stage_snapshot(), reviewed)
+        self.store.before_commit = lambda: self.f.memory.data['gate'].update(state='OPEN')
+        result = self.stage_command('claim-stage', reviewed, binding=promotion)
+        self.assertEqual(result['reason'], 'CONDITIONAL_WRITE_REJECTED')
+        self.assertFalse(result['execution_allowed'])
+        self.assertEqual(self.stage_snapshot(), reviewed)
+
+    def test_acceptance_binds_independent_evidence_claim_snapshot_and_publication(self):
+        self.record_launcher_stage()
+        reviewed = self.stage_snapshot()
+        decision = self.acceptance(reviewed)
+        for field, value in (('stages_sha256', '0'*64), ('execution_claim_id', 'stale'),
+                             ('binding_sha256', '1'*64), ('operation_id', '2'*64),
+                             ('reference', reviewed['operation']['evidence']['reference']), ('acceptance', 'FAILED')):
+            with self.subTest(field=field):
+                bad = dict(decision, **{field: value})
+                self.assertNotEqual(self.stage_command('accept-release', reviewed, evidence=bad)['status'], 'COMMITTED')
+        for change in (dict(claim='stale'), dict(commands={'record-outcome'}), dict(reader=False),
+                       dict(publication=dict(old.SSM, Version=8))):
+            result = self.stage_command('accept-release', reviewed, evidence=decision, **change)
+            self.assertNotEqual(result['status'], 'COMMITTED')
+        stale = deepcopy(reviewed)
+        stale['environment']['revision'] -= 1
+        self.assertEqual(self.stage_command('accept-release', stale, evidence=decision)['reason'], 'REVIEWED_SNAPSHOT_CHANGED')
+        self.assertEqual(self.stage_snapshot(), reviewed)
+
+    def test_acceptance_rechecks_closure_and_accounting_in_owner_transaction(self):
+        self.record_launcher_stage()
+        reviewed = self.stage_snapshot()
+        self.store.before_commit = lambda: self.f.memory.data['accounting'].update(occupied_slots=1)
+        result = self.stage_command('accept-release', reviewed, evidence=self.acceptance(reviewed))
+        self.assertEqual(result['reason'], 'CONDITIONAL_WRITE_REJECTED')
+        self.assertEqual(self.stage_snapshot(), reviewed)
+        self.f.memory.data['accounting']['occupied_slots'] = 0
+        self.f.memory.data['gate']['closure']['id'] = '1'*64
+        result = self.stage_command('accept-release', reviewed, evidence=self.acceptance(reviewed))
+        self.assertEqual(result['reason'], 'JOB_PRECONDITIONS_NOT_SATISFIED')
+        self.assertEqual(self.stage_snapshot(), reviewed)
+
+    def test_direct_promotion_replay_and_lost_acceptance_ack_never_grant_execution(self):
+        self.record_launcher_stage()
+        reviewed = self.stage_snapshot()
+        evidence = reviewed['operation']['evidence']
+        replay = self.stage_command('record-outcome', reviewed, evidence=evidence)
+        self.assertEqual(replay['status'], 'ALREADY_RECORDED')
+        self.assertFalse(replay['execution_allowed'])
+        conflict = self.stage_command('record-outcome', reviewed, evidence=dict(evidence, acceptance='FAILED'))
+        self.assertEqual(conflict['reason'], 'OUTCOME_CONFLICT')
+        cancel = self.stage_command('cancel-before-execution', reviewed)
+        self.assertEqual(cancel['reason'], 'EXECUTION_MAY_HAVE_STARTED')
+        self.assertEqual(self.stage_snapshot(), reviewed)
+        self.store.lose_ack = True
+        decision = self.acceptance(reviewed)
+        lost = self.stage_command('accept-release', reviewed, evidence=decision)
+        self.assertEqual(lost['status'], 'UNCERTAIN')
+        self.assertFalse(lost['execution_allowed'])
+        self.store.lose_ack = False
+        status = self.stage_status()
+        self.assertEqual(status['outcome'], 'SUCCEEDED')
+        self.assertFalse(status['execution_allowed'])
+        self.assertIsNone(status['active_operation_id'])
+        self.assertFalse(self.execute('claim-execution')['execution_allowed'])
+        self.assertEqual(self.f.memory.data['gate']['state'], 'CLOSED')
+        self.assertEqual(len(self.store.actions), 4)
+
+    def test_uncertain_stage_requires_reviewed_recovery_and_cannot_be_accepted(self):
+        self.record_launcher_stage(execution_status='UNKNOWN', terraform_exit_code=None, acceptance='UNKNOWN')
+        reviewed = self.stage_snapshot()
+        denied = self.stage_command('accept-release', reviewed, evidence=self.acceptance(reviewed))
+        self.assertNotEqual(denied['status'], 'COMMITTED')
+        recovery = {'kind': 'recovery', 'operation_id': reviewed['operation']['operation_id'],
+                    'binding_sha256': reviewed['operation']['binding_sha256'], 'reference': old.REFERENCE,
+                    'foundation_disposition': 'PRESERVE', 'executor_fenced': True, 'effects_reconciled': True}
+        for field in ('executor_fenced', 'effects_reconciled'):
+            bad = dict(recovery, **{field: False})
+            self.assertNotEqual(self.stage_command('resolve', reviewed, evidence=bad)['status'], 'COMMITTED')
+        self.assertEqual(self.stage_snapshot(), reviewed)
+        resolved = self.stage_command('resolve', reviewed, evidence=recovery)
+        self.assertEqual(resolved['outcome'], 'RECOVERED')
+        self.assertIsNone(resolved['active_operation_id'])
+        self.assertFalse(self.execute('claim-execution')['execution_allowed'])
+
+    def test_operator_can_reconcile_unaccepted_promotion_only_with_maintained_fence(self):
+        self.record_launcher_stage()
+        ops = control.ops
+        operator = ops.OperatorTests()
+        operator.setUp()
+        self.addCleanup(operator.doCleanups)
+        operator.prepare('resolve')
+        operator.store = self.store
+        operator.identifier = rc.operation_id(self.binding)
+        reviewed = ops.runner.snapshot(operator.selected, self.store, operator.identifier)
+        operator.evidence.update(operation_id=operator.identifier, snapshot_sha256=rc.digest(reviewed))
+        table = ops.runner.table_identity(operator.selected, operator.ddb)
+        def candidate():
+            return ops.runner.make_candidate(operator.selected, operator.execution, 'resolve', operator.identifier,
+                                             operator.evidence_id, table, reviewed, operator.evidence, ops.NOW)
+        operator.evidence['assessment']['fence_maintained'] = False
+        with self.assertRaisesRegex(rm.ManifestError, 'RECOVERY_NOT_ESTABLISHED'):
+            candidate()
+        self.assertEqual(self.stage_snapshot(), reviewed)
+        operator.evidence['assessment']['fence_maintained'] = True
+        operator.packet = candidate()
+        result = operator.mutate()['result']
+        self.assertEqual(result['outcome'], 'RECOVERED')
+        self.assertFalse(result['execution_allowed'])
+        self.assertIsNone(self.stage_status()['active_operation_id'])
+        self.assertIsNone(self.stage_snapshot()['operation']['release_acceptance'])
+        self.assertEqual(self.f.memory.data['gate']['state'], 'CLOSED')
 
     def test_superseded_success_cannot_reopen_the_same_drained_closure(self):
         # Both releases use the same source, catalog and closure. Only the

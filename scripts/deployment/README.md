@@ -264,9 +264,28 @@ value. Hashes do not reserialize the JSON document.
 | `status` | Observes state without granting execution or releasing ownership. |
 | `reserve` | Atomically reserves the environment and creates operation history. Application reservations require matching eligible foundation metadata; foundation reservations block eligibility first. |
 | `claim-execution` | Rechecks current publication for applications, then conditionally claims the reserved operation once. Only a fresh acknowledged write grants execution. |
-| `record-outcome` | Holds ownership through Terraform execution and acceptance. Verified success completes and releases atomically; failure or uncertainty requires recovery. Foundation Apply additionally verifies the current accepted publication before restoring eligibility. |
+| `record-outcome` | Ordinary success completes the operation and releases ownership atomically. Protected stage success retains ownership in `STAGE_SUCCEEDED`. Failure or uncertainty requires recovery. Foundation Apply verifies the current accepted publication before restoring eligibility. |
+| `claim-stage` | After successful worker registration, conditionally claim a separately approved launcher promotion under the same owner. Only a fresh acknowledged write grants execution. |
+| `accept-release` | After successful launcher promotion, record separate verified acceptance and release ownership together. Job admission stays closed. |
 | `cancel-before-execution` | Releases only an unclaimed reservation. Foundation eligibility remains blocked. |
 | `resolve` | Requires protected evidence that the executor is fenced and effects reconciled. Foundation recovery remains blocked pending a new qualified foundation operation. |
+
+Protected launcher releases cover one drained application on the first workflow
+attempt. They can start at `promote-launcher` or at `register-worker` followed by
+`promote-launcher`. The protected runner must verify these job identities. The
+schema 3 operation retains the registration binding, claim and evidence when
+promotion takes over. Both stages use schema 2 application bindings. The source,
+workflow run, backend, foundation and drained closure stay fixed. Promotion needs
+a new approval, saved plan and versioned bundle in the same bucket.
+
+`claim-stage` and `accept-release` require the current claim ID and a reviewed
+digest of the environment and operation. Successful stage outcomes, handoff and
+acceptance recheck the publication and condition the write on the drained gate
+and accounting records. The separate `release-acceptance` decision binds the
+operation, promotion binding, claim and a `stages_sha256` digest over the retained
+registration record (or null) and promotion evidence. If final acceptance is
+unavailable, a reviewed, fenced `resolve` records `RECOVERED` and confers no
+execution or admission authority.
 
 `TrustedContext` is an integration boundary, not an authentication mechanism. A
 protected runner must independently verify command authority, target/backend,
@@ -279,11 +298,11 @@ Results include `schema_version`, `command`, `status`, `reason`, `operation_id`,
 and `execution_allowed`, with available state/revision/claim metadata. Status is
 `COMMITTED`, `EXECUTION_GRANTED`, `ALREADY_RECORDED`, `OBSERVED`, `REJECTED`,
 `UNCERTAIN`, or `ERROR`. Only `EXECUTION_GRANTED` sets `execution_allowed=true`.
-For `claim-execution`, only that fresh result exits zero; duplicate claims and status
-observations never recover an execution permit. Other commands exit zero for
+For `claim-execution` and `claim-stage`, only that fresh result exits zero. Duplicate
+claims and status observations never recover a permit. Other commands exit zero for
 committed, already-recorded, or observed results. A zero exit code from
-`record-outcome` means the outcome was recorded; inspect its state because it can
-be `RECOVERY_REQUIRED`.
+`record-outcome` means the outcome was recorded. Inspect its state because
+`STAGE_SUCCEEDED` and `RECOVERY_REQUIRED` both retain ownership.
 
 DynamoDB reads use a transactional snapshot and writes condition the changed records on
 their prior contents. Configure the injected client with `dynamodb_client_config()`:
