@@ -239,14 +239,39 @@ def _check_promotion_scope(address, resource_changes, output_changes, drift):
     rm.require(not any(row.get('mode', 'managed') == 'managed' for row in drift), 'LAUNCHER_PLAN_DRIFT')
 
 
+def _prior_launcher_grant(grant, resource_changes, drift):
+    # Refresh can remove the policy from the plan's before image. Check both
+    # its Terraform address and the IAM role, even across an address change.
+    if any(row.get('mode', 'managed') == 'managed' and row['address'] == grant['address'] for row in drift):
+        return True
+    role = _role_name(grant['values']['role'])
+    for row in (*resource_changes, *drift):
+        if row.get('mode', 'managed') != 'managed':
+            continue
+        before = row['change'].get('before') or {}
+        if row.get('type') == 'aws_iam_role_policy' and before.get('role') and _role_name(before['role']) == role:
+            return True
+        if row.get('type') == 'aws_iam_role' and before.get('inline_policy') and _role_name(before['name']) == role:
+            return True
+    return False
+
+
 def _promotion(target, policies, mirrors, changes, cluster, resource_changes, output_changes, drift, applied):
     selected = target[SELECTION]
     selection = (output_changes or {}).get(OUTPUT, {})
     previous = selection.get('before')
-    # A first install creates the policy. Registration and ordinary releases
-    # leave the selected pins alone. Neither authorizes a privileged update.
-    updates = {key for key, grant in policies.items()
-               if changes.get(grant.get('address'), {}).get('actions') not in (None, ['no-op'], ['create'])}
+    updates = set()
+    for key, grant in policies.items():
+        change = changes.get(grant.get('address'), {})
+        if change.get('actions') == ['create']:
+            # Refresh also reports a deleted grant as a new create. Only an
+            # initial selection with no prior grant may use ordinary Apply.
+            rm.require(selection.get('actions') == ['create'] and previous is None
+                       and selection.get('after') == selected and not _has_unknowns(selection.get('after_unknown', {}))
+                       and change.get('before') is None and not _prior_launcher_grant(grant, resource_changes, drift),
+                       'LAUNCHER_POLICY_RECOVERY_REQUIRED')
+        elif change.get('actions') not in (None, ['no-op']):
+            updates.add(key)
     if not updates and previous in (None, selected) and selection.get('actions') != ['update']:
         return None
     rm.require(len(updates) == 1, 'LAUNCHER_UPDATE_REQUIRED')
