@@ -371,6 +371,18 @@ class ApplyTests(unittest.TestCase):
         self.apply(approval, grant)
         self.assertFalse(any(cmd[2] == "apply" for cmd in self.commands))
 
+    def test_verified_promotion_cannot_fall_through_to_ordinary_apply(self):
+        approval, grant = self.claim()
+        # Isolate the execution decision after broker and plan verification.
+        with patch.dict(self.selected["resolved"]["configuration"], broker_artifact={}), \
+                patch.object(plan, "prepare", return_value=(self.root, self.prepared)), \
+                patch.object(plan, "aws_session"), patch("broker_artifact.fetch_promoted"), \
+                patch("broker_artifact.check_deployment", return_value=object()) as verify:
+            packet = self.apply(approval, grant)
+        verify.assert_called_once()
+        self.assertFalse(any(cmd[2] == "apply" for cmd in self.commands))
+        self.assertEqual(self.finish(grant, packet)["state"], "RECOVERY_REQUIRED")
+
     def test_disabled_posture_checks_cover_each_delivery_path(self):
         for kind, bad, good in (("aws_scheduler_schedule", {"state": "ENABLED"}, {"state": "DISABLED"}),
                                 ("aws_cloudwatch_event_rule", {"state": "ENABLED"}, {"state": "DISABLED"}),

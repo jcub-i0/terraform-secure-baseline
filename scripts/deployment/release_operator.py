@@ -179,7 +179,7 @@ def evidence_valid(selected, execution, command, identifier, table, observed, ev
         else:
             rm.fields(assessment, "executor_fenced effects_reconciled fence_maintained fencing reconciliation foundation_disposition",
                       "INVALID_RECOVERY_ASSESSMENT")
-            rm.require(operation["state"] in {"EXECUTION_CLAIMED", "RECOVERY_REQUIRED"}
+            rm.require(operation["state"] in {"EXECUTION_CLAIMED", "RECOVERY_REQUIRED", "STAGE_SUCCEEDED"}
                        and all(assessment[k] is True for k in ("executor_fenced", "effects_reconciled", "fence_maintained"))
                        and all(rc.text(assessment[k]) for k in ("fencing", "reconciliation")), "RECOVERY_NOT_ESTABLISHED")
             disposition = assessment["foundation_disposition"]

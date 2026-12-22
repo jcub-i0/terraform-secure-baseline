@@ -24,8 +24,14 @@ import uuid
 COMMANDS = (
     "initialize-blocked", "status", "reserve", "claim-execution",
     "record-outcome", "cancel-before-execution", "resolve",
+    "claim-stage", "accept-release",
     "begin-lifecycle", "cancel-lifecycle", "complete-lifecycle",
 )
+# Lifecycle records share STATES and OPERATION_FIELDS. Staged application
+# operations keep their additional state and receipts in a separate schema.
+STAGED_OPERATION_SCHEMA = 3
+STAGE_JOBS = {"register-worker", "promote-launcher"}
+STAGE_COMMANDS = {"claim-stage", "accept-release"}
 STATES = {"RESERVED", "EXECUTION_CLAIMED", "RECOVERY_REQUIRED", "COMPLETED"}
 ENVIRONMENT_FIELDS = {
     "pk", "schema_version", "scope", "revision", "eligibility",
@@ -91,6 +97,30 @@ def operation_id(binding):
         identity["lifecycle_id"] = binding["lifecycle"]["id"]
         identity["action"] = binding["lifecycle"]["action"]
     return digest(identity)
+
+
+def _successful(evidence):
+    return (evidence["execution_status"] == "COMPLETED"
+            and type(evidence["terraform_exit_code"]) is int and evidence["terraform_exit_code"] == 0
+            and evidence["acceptance"] == "PASSED")
+
+
+def _next_stage(previous, binding):
+    """Only a separately reviewed promotion may follow worker registration."""
+    prior = previous["binding"]
+    require(previous["state"] == "STAGE_SUCCEEDED" and prior["executor"]["job"] == "register-worker"
+            and binding["executor"] == dict(prior["executor"], job="promote-launcher"),
+            "INVALID_STAGE_ORDER")
+    # Keep the owner, source, backend, workflow, foundation and drained snapshot
+    # fixed. Each mutation has its own approval and immutable saved plan.
+    require(binding == dict(prior, executor=binding["executor"], approval=binding["approval"],
+                            artifact=binding["artifact"]), "RELEASE_BINDING_CHANGED")
+    old, new = prior["artifact"], binding["artifact"]
+    require(binding["approval"]["sha256"] != prior["approval"]["sha256"]
+            and new["bucket"] == old["bucket"]
+            and (new["key"], new["version_id"]) != (old["key"], old["version_id"])
+            and new["plan_sha256"] != old["plan_sha256"] and new["bundle_sha256"] != old["bundle_sha256"],
+            "STAGE_REVIEW_NOT_FRESH")
 
 
 @dataclass(frozen=True)
@@ -326,6 +356,8 @@ class Coordinator:
             "execution": {"kind", "reference", "operation_id", "binding_sha256",
                           "execution_claim_id", "executor", "execution_status",
                           "terraform_exit_code", "acceptance"},
+            "release-acceptance": {"kind", "reference", "operation_id", "binding_sha256",
+                                   "execution_claim_id", "stages_sha256", "acceptance"},
             "recovery": {"kind", "reference", "operation_id", "binding_sha256",
                          "executor_fenced", "effects_reconciled", "foundation_disposition"},
         }
@@ -361,6 +393,11 @@ class Coordinator:
         } and all(text(executor[key]) for key in ("repository", "workflow_ref", "run_id", "job"))
                 and integer(executor["run_attempt"], 1) and is_digest(executor["workflow_sha"], 40),
                 "INVALID_EXECUTOR_BINDING")
+        if executor["job"] in STAGE_JOBS:
+            require(binding["schema_version"] == 2 and binding["kind"] == "application"
+                    and binding["mode"] == "apply" and executor["run_attempt"] == 1
+                    and len(binding["jobs"]) == 1 and binding["jobs"][0]["mode"] == "DRAINED"
+                    and binding["jobs"][0]["target_id"] == binding["target_id"], "INVALID_STAGE_BINDING")
         self._reference(binding["approval"])
         artifact = binding["artifact"]
         require(isinstance(artifact, dict) and set(artifact) == {
@@ -398,27 +435,46 @@ class Coordinator:
         else:
             require(record["publication"] is None, "INVALID_ENVIRONMENT_RECORD")
 
+    def _acceptance(self, decision, operation):
+        self._evidence(decision)
+        stages = {"registration": operation["registration"], "promotion": operation["evidence"]}
+        receipts = [operation] if stages["registration"] is None else [stages["registration"], operation]
+        require(operation["binding"]["executor"]["job"] == "promote-launcher"
+                and decision["kind"] == "release-acceptance" and decision["acceptance"] == "PASSED"
+                and decision["operation_id"] == operation["operation_id"]
+                and decision["binding_sha256"] == operation["binding_sha256"]
+                and decision["execution_claim_id"] == operation["execution_claim_id"]
+                and decision["stages_sha256"] == digest(stages)
+                and all(decision["reference"]["sha256"] not in {
+                    stage["evidence"]["reference"]["sha256"], stage["binding"]["approval"]["sha256"]
+                } for stage in receipts),
+                "INVALID_RELEASE_ACCEPTANCE")
+
     def _operation(self, record, identifier):
         # Lifecycle operations use their own validator and cannot be mutated by legacy paths.
-        require(record.get("schema_version") == 1, "LIFECYCLE_OPERATION_REQUIRES_LIFECYCLE_CONTEXT")
-        require(set(record) == OPERATION_FIELDS and type(record["schema_version"]) is int
-                and record["schema_version"] == 1 and record["operation_id"] == identifier
+        require(record.get("schema_version") != 2, "LIFECYCLE_OPERATION_REQUIRES_LIFECYCLE_CONTEXT")
+        staged = record.get("schema_version") == STAGED_OPERATION_SCHEMA
+        fields = OPERATION_FIELDS | {"registration", "release_acceptance"} if staged else OPERATION_FIELDS
+        require(set(record) == fields and type(record["schema_version"]) is int
+                and record["schema_version"] in {1, STAGED_OPERATION_SCHEMA} and record["operation_id"] == identifier
                 and record["pk"] == f"OPERATION#{identifier}", "INVALID_OPERATION_RECORD")
         self._binding(record["binding"])
+        require(staged == (record["binding"]["executor"]["job"] in STAGE_JOBS), "INVALID_STAGE_RECORD")
         require(operation_id(record["binding"]) == identifier
                 and digest(record["binding"]) == record["binding_sha256"]
-                and record["state"] in STATES and text(record["created_at"]) and text(record["updated_at"]),
+                and (record["state"] in STATES or (staged and record["state"] == "STAGE_SUCCEEDED"))
+                and text(record["created_at"]) and text(record["updated_at"]),
                 "INVALID_OPERATION_RECORD")
         claim = record["execution_claim_id"]
         require(claim is None or (text(claim) and str(uuid.UUID(claim)) == claim), "INVALID_CLAIM_ID")
         if record["state"] == "RESERVED":
             require(claim is None and record["outcome"] is None and record["evidence"] is None,
                     "INVALID_OPERATION_RECORD")
-        elif record["state"] in {"EXECUTION_CLAIMED", "RECOVERY_REQUIRED"}:
+        elif record["state"] in {"EXECUTION_CLAIMED", "RECOVERY_REQUIRED", "STAGE_SUCCEEDED"}:
             require(claim is not None and record["outcome"] is None, "INVALID_OPERATION_RECORD")
             require(record["state"] != "EXECUTION_CLAIMED" or record["evidence"] is None,
                     "INVALID_OPERATION_RECORD")
-            require(record["state"] != "RECOVERY_REQUIRED" or isinstance(record["evidence"], dict),
+            require(record["state"] == "EXECUTION_CLAIMED" or isinstance(record["evidence"], dict),
                     "INVALID_OPERATION_RECORD")
         else:
             require(record["outcome"] in {"SUCCEEDED", "CANCELLED_BEFORE_EXECUTION", "RECOVERED"},
@@ -438,6 +494,21 @@ class Coordinator:
             else:
                 require(evidence["kind"] == "execution" and evidence["execution_claim_id"] == claim
                         and evidence["executor"] == record["binding"]["executor"], "INVALID_OPERATION_RECORD")
+        if staged:
+            if record["registration"] is not None:
+                prior = record["registration"]
+                # At most one predecessor. Preserve its complete reviewed
+                # binding and execution receipt when issuing the second claim.
+                require(isinstance(prior, dict) and prior["registration"] is None and claim is not None
+                        and prior["execution_claim_id"] != claim, "INVALID_REGISTRATION_RECEIPT")
+                self._operation(prior, identifier)
+                _next_stage(prior, record["binding"])
+            if record["state"] == "STAGE_SUCCEEDED" or record["outcome"] == "SUCCEEDED":
+                require(_successful(record["evidence"]), "INVALID_STAGE_SUCCESS")
+            if record["outcome"] == "SUCCEEDED":
+                self._acceptance(record["release_acceptance"], record)
+            else:
+                require(record["release_acceptance"] is None, "PREMATURE_RELEASE_ACCEPTANCE")
 
     def _snapshot(self, identifier):
         keys = ["ENVIRONMENT"] + ([f"OPERATION#{identifier}"] if identifier else [])
@@ -451,6 +522,9 @@ class Coordinator:
             require(environment is not None, "MISSING_ENVIRONMENT_HISTORY")
             require(operation["state"] == "COMPLETED" or environment["active_operation_id"] == identifier,
                     "INCONSISTENT_OWNERSHIP")
+            if operation["schema_version"] == STAGED_OPERATION_SCHEMA and operation["state"] not in {"RESERVED", "COMPLETED"}:
+                app = operation["binding"]["jobs"][0]["scope"]["application_id"]
+                require(environment.get("job_execution_claims", {}).get(app) == identifier, "STAGE_NOT_CURRENT")
         if environment is not None and identifier is not None and identifier == environment["active_operation_id"]:
             require(operation is not None and operation["state"] != "COMPLETED", "INCONSISTENT_OWNERSHIP")
         return environment, operation
@@ -479,6 +553,8 @@ class Coordinator:
         if (command in {"begin-lifecycle", "cancel-lifecycle", "complete-lifecycle"}
                 or self.context.lifecycle_binding is not None
                 or (isinstance(binding, dict) and binding.get("schema_version") == 3)):
+            if command in STAGE_COMMANDS:
+                return self._result(command, "REJECTED", "STAGE_REQUIRES_APPLICATION")
             from lifecycle_records import LifecycleCoordinator
             return LifecycleCoordinator(self).execute(command, binding=binding, evidence=evidence,
                                                       execution_claim_id=execution_claim_id, identifier=identifier)
@@ -495,7 +571,7 @@ class Coordinator:
                 require(identifier is None or identifier == computed, "OPERATION_ID_MISMATCH")
                 identifier = computed
             require(identifier is None or is_digest(identifier), "INVALID_OPERATION_ID")
-            if command in {"initialize-blocked", "record-outcome", "resolve"}:
+            if command in {"initialize-blocked", "record-outcome", "resolve", "accept-release"}:
                 require(isinstance(evidence, dict) and evidence == self.context.evidence,
                         "EVIDENCE_NOT_VERIFIED")
                 self._evidence(evidence)
@@ -515,6 +591,9 @@ class Coordinator:
                     observed["publication"] = deepcopy(environment["publication"])
                 return observed
             expected = self.context.expected_snapshot_sha256
+            staged = operation is not None and operation["schema_version"] == STAGED_OPERATION_SCHEMA
+            if command in STAGE_COMMANDS or (command == "resolve" and staged):
+                require(is_digest(expected), "STAGE_REVIEW_REQUIRED")
             if expected is not None:
                 require(is_digest(expected), "INVALID_REVIEWED_SNAPSHOT")
                 if digest({"environment": environment, "operation": operation}) != expected:
@@ -530,7 +609,7 @@ class Coordinator:
                 return self._commit(command, identifier, [None], [updated], None)
             if environment is None:
                 return result("REJECTED", "UNINITIALIZED")
-            if operation is not None and operation["binding"] != binding:
+            if operation is not None and command != "claim-stage" and operation["binding"] != binding:
                 return result("REJECTED", "BINDING_CONFLICT")
             if command == "reserve":
                 if operation:
@@ -549,6 +628,8 @@ class Coordinator:
                            "binding_sha256": digest(binding), "state": "RESERVED",
                            "execution_claim_id": None, "outcome": None, "evidence": None,
                            "created_at": now, "updated_at": now}
+                if binding["executor"]["job"] in STAGE_JOBS:
+                    created.update(schema_version=STAGED_OPERATION_SCHEMA, registration=None, release_acceptance=None)
                 return self._commit(command, identifier, [environment, None], [updated, created], created)
             if operation is None:
                 return result("REJECTED", "OPERATION_NOT_FOUND")
@@ -566,7 +647,19 @@ class Coordinator:
             if environment["active_operation_id"] != identifier:
                 return result("REJECTED", "NOT_OWNER")
             updated, changed = deepcopy(environment), deepcopy(operation)
-            if command == "claim-execution":
+            if command in STAGE_COMMANDS:
+                require(staged and operation["state"] == "STAGE_SUCCEEDED"
+                        and execution_claim_id == operation["execution_claim_id"], "STAGE_NOT_CURRENT")
+                if command == "claim-stage":
+                    _next_stage(operation, binding)
+                    changed.update(registration=deepcopy(operation), binding=deepcopy(binding),
+                                   binding_sha256=digest(binding), state="EXECUTION_CLAIMED",
+                                   execution_claim_id=str(uuid.uuid4()), evidence=None)
+                else:
+                    self._acceptance(evidence, operation)
+                    changed.update(state="COMPLETED", outcome="SUCCEEDED", release_acceptance=deepcopy(evidence))
+                    updated["active_operation_id"] = None
+            elif command == "claim-execution":
                 if binding["kind"] == "application":
                     if not self._application_eligible(environment, binding):
                         return result("REJECTED", "FOUNDATION_NOT_ELIGIBLE")
@@ -588,6 +681,10 @@ class Coordinator:
                 changed.update(state="COMPLETED", outcome="CANCELLED_BEFORE_EXECUTION")
                 updated["active_operation_id"] = None
             elif command == "record-outcome":
+                if operation["state"] == "STAGE_SUCCEEDED":
+                    if operation["evidence"] == evidence and operation["execution_claim_id"] == execution_claim_id:
+                        return result("ALREADY_RECORDED", "STAGE_SUCCEEDED")
+                    return result("REJECTED", "OUTCOME_CONFLICT")
                 if operation["state"] == "RECOVERY_REQUIRED" and operation["evidence"] == evidence:
                     return result("ALREADY_RECORDED", "RECOVERY_REQUIRED")
                 require(operation["state"] == "EXECUTION_CLAIMED", "RECOVERY_REQUIRED")
@@ -599,11 +696,11 @@ class Coordinator:
                         "INVALID_EXECUTION_EVIDENCE")
                 require(evidence["execution_status"] in {"COMPLETED", "UNKNOWN"}
                         and evidence["acceptance"] in {"PASSED", "FAILED", "UNKNOWN"}, "INVALID_EXECUTION_EVIDENCE")
-                success = (evidence["execution_status"] == "COMPLETED"
-                           and evidence["terraform_exit_code"] == 0 and evidence["acceptance"] == "PASSED")
                 changed["evidence"] = deepcopy(evidence)
-                if not success:
+                if not _successful(evidence):
                     changed["state"] = "RECOVERY_REQUIRED"
+                elif staged:
+                    changed["state"] = "STAGE_SUCCEEDED"
                 else:
                     if binding["kind"] == "foundation":
                         require(environment["eligibility"] == "BLOCKED", "FOUNDATION_MUTATION_NOT_BLOCKED")
@@ -620,6 +717,9 @@ class Coordinator:
                     changed.update(state="COMPLETED", outcome="SUCCEEDED")
                     updated["active_operation_id"] = None
             elif command == "resolve":
+                if staged:
+                    require(operation["state"] in {"EXECUTION_CLAIMED", "RECOVERY_REQUIRED", "STAGE_SUCCEEDED"},
+                            "STAGE_NOT_CLAIMED")
                 require(evidence["kind"] == "recovery" and evidence["executor_fenced"] is True
                         and evidence["effects_reconciled"] is True, "RECOVERY_NOT_ESTABLISHED")
                 disposition = evidence["foundation_disposition"]
@@ -632,6 +732,11 @@ class Coordinator:
                     return result("REJECTED", "FOUNDATION_NOT_ELIGIBLE")
                 changed.update(state="COMPLETED", outcome="RECOVERED", evidence=deepcopy(evidence))
                 updated["active_operation_id"] = None
+            if staged and (command in STAGE_COMMANDS or changed["state"] == "STAGE_SUCCEEDED"):
+                if not self._application_eligible(environment, binding):
+                    return result("REJECTED", "FOUNDATION_NOT_ELIGIBLE")
+                if self._current_publication() != binding["foundation"]["publication"]:
+                    return result("REJECTED", "PUBLICATION_CHANGED")
             return self._commit(command, identifier, [environment, operation], [updated, changed], changed)
         except StoreReadError:
             return self._result(command, "ERROR", "SNAPSHOT_UNAVAILABLE", identifier)
@@ -655,10 +760,14 @@ class Coordinator:
             operation["updated_at"] = now
         try:
             checks = []
-            if command in {"reserve", "claim-execution"} and operation["binding"]["jobs"]:
+            check_jobs = (command in {"reserve", "claim-execution", "claim-stage", "accept-release"}
+                          or (command == "record-outcome" and operation["state"] == "STAGE_SUCCEEDED"))
+            if check_jobs and operation["binding"]["jobs"]:
                 require(self.job_reader is not None, "LIVE_JOB_READER_REQUIRED")
                 try:
                     checks = self.job_reader(operation["binding"]["jobs"])
+                    if operation["schema_version"] == STAGED_OPERATION_SCHEMA:
+                        require(len(checks) == 2, "DRAIN_CONDITIONS_REQUIRED")
                 except ValueError:
                     return self._result(command, "REJECTED", "JOB_PRECONDITIONS_NOT_SATISFIED", identifier)
             if checks:
@@ -673,13 +782,13 @@ class Coordinator:
             if str(error) in {"AccessDeniedException", "ValidationException", "ResourceNotFoundException"}:
                 return self._result(command, "ERROR", "STORE_WRITE_REJECTED", identifier)
             return self._result(command, "REJECTED", "CONDITIONAL_WRITE_REJECTED", identifier)
-        status = "EXECUTION_GRANTED" if command == "claim-execution" else "COMMITTED"
+        status = "EXECUTION_GRANTED" if command in {"claim-execution", "claim-stage"} else "COMMITTED"
         return self._result(command, status, "FRESH_CLAIM_COMMITTED" if status == "EXECUTION_GRANTED"
                             else "TRANSITION_COMMITTED", identifier, operation, after[0])
 
 
 def exit_code(result):
-    if result["command"] == "claim-execution":
+    if result["command"] in {"claim-execution", "claim-stage"}:
         return 0 if result["status"] == "EXECUTION_GRANTED" and result["execution_allowed"] else 1
     return 0 if result["status"] in {"COMMITTED", "ALREADY_RECORDED", "OBSERVED"} else 1
 

@@ -582,6 +582,60 @@ class BrokerArtifactTests(unittest.TestCase):
         selected = values['outputs']['launcher_task_definition_arns']['value']
         return values, prepared, selected
 
+    def launcher_creation(self):
+        values, prepared, selected = self.selected_launchers()
+        grant = next(r for r in values['root_module']['resources'] if r.get('index') == 'report')
+        change = {'address': grant['address'], 'type': grant['type'], 'mode': 'managed',
+                  'change': {'actions': ['create'], 'before': None, 'after': deepcopy(grant['values'])}}
+        output = {'actions': ['create'], 'before': None, 'after': deepcopy(selected), 'after_unknown': False}
+        return values, prepared, {'resource_changes': [change], 'output_changes': {job_launchers.OUTPUT: output}}
+
+    def test_launcher_creation_and_unchanged_registration_remain_ordinary(self):
+        values, prepared, reviewed = self.launcher_creation()
+        change = reviewed['resource_changes'][0]['change']
+        output = reviewed['output_changes'][job_launchers.OUTPUT]
+        reviewed['resource_drift'] = [{'mode': 'managed', 'address': 'aws_iam_role_policy.unrelated',
+                                       'change': {'actions': ['delete']}}]
+        for action in ('create', 'no-op'):
+            if action == 'no-op':
+                for item in (change, output):
+                    item.update(actions=[action], before=deepcopy(item['after']))
+            with self.subTest(action=action):
+                self.assertIsNone(job_launchers.verify(values, prepared, **reviewed))
+                self.assertIsNone(ba.check_deployment(values, prepared, self.value, **reviewed))
+                self.assertIsNone(ba.check_deployment(values, prepared, self.value, applied=True, **reviewed))
+
+    def test_launcher_recreation_requires_recovery_before_plan_and_apply(self):
+        values, prepared, initial = self.launcher_creation()
+        grant = initial['resource_changes'][0]
+        policy = grant['change']['after']
+        deleted = dict(grant, change={'actions': ['delete'], 'before': policy, 'after': None})
+        # Refresh can also expose the old grant on the launcher role itself.
+        role = {'name': policy['role'], 'inline_policy': [{k: policy[k] for k in ('name', 'policy')}]}
+        removed = {'address': 'aws_iam_role.launcher["report"]', 'type': 'aws_iam_role', 'mode': 'managed',
+                   'change': {'actions': ['update'], 'before': role, 'after': dict(role, inline_policy=[])}}
+        output = initial['output_changes'][job_launchers.OUTPUT]
+        pinned = {job_launchers.OUTPUT: dict(output, actions=['no-op'], before=output['after'])}
+        cases = {
+            'unchanged pin and deletion': dict(output_changes=pinned, resource_drift=[removed, deleted]),
+            'prior pin alone': dict(output_changes=pinned),
+            'deletion alone': dict(resource_drift=[deleted]),
+            'previous address': dict(resource_drift=[dict(deleted, address='aws_iam_role_policy.old')]),
+            'role mirror alone': dict(resource_drift=[removed]),
+            'prior grant': dict(resource_changes=[dict(grant, change=dict(grant['change'], before=policy))]),
+            'missing output': dict(output_changes={}),
+            'unknown selection': dict(output_changes={job_launchers.OUTPUT: dict(output, after_unknown=True)}),
+        }
+        for evidence, overrides in cases.items():
+            reviewed = {**initial, **overrides}
+            with self.subTest(evidence=evidence, stage='plan'), self.assertRaisesRegex(
+                    rm.ManifestError, 'LAUNCHER_POLICY_RECOVERY_REQUIRED'):
+                job_launchers.verify(values, prepared, **reviewed)
+            for applied in (False, True):
+                with self.subTest(evidence=evidence, applied=applied), self.assertRaisesRegex(
+                        rm.ManifestError, 'LAUNCHER_POLICY_RECOVERY_REQUIRED'):
+                    ba.check_deployment(values, prepared, self.value, applied=applied, **reviewed)
+
     def test_registration_can_advance_while_launcher_holds_approved_revision(self):
         values, prepared, selected = self.selected_launchers()
         task = values['outputs']['jobs']['value']['report']['task_definition']
@@ -704,12 +758,23 @@ class BrokerArtifactTests(unittest.TestCase):
         ba.check_deployment(values, prepared, self.value)
 
     def test_only_a_proven_pre_update_mirror_survives_promotion_and_rollback(self):
-        values, prepared, _ = self.selected_launchers()
+        values, prepared, selected = self.selected_launchers()
         resources = values['root_module']['resources']
         grant = resources[-1]
         policy = grant['values']
         mirror = {'name': policy['name'], 'policy': policy['policy'].replace(':17"', ':18"')}
-        role = {'name': policy['role'], 'inline_policy': [mirror]}
+        target = prepared['resolved']['configuration']
+        boundary = 'arn:aws:iam::123456789012:policy/application-runtime/report-launcher-boundary'
+        target['runtime_permissions_boundary_arns'][policy['role']] = boundary
+        prior = deepcopy(selected)
+        prior[grant['index']] = prior[grant['index']].replace(':17', ':18')
+        outputs = {'launcher_task_definition_arns': {'actions': ['update'], 'before': prior, 'after': selected}}
+        role = {'name': policy['role'], 'inline_policy': [mirror], 'unique_id': 'AROA10000000000000000',
+                'arn': self.value['inventory']['jobs'][grant['index']]['launcher_role_arn'],
+                'permissions_boundary': boundary, 'managed_policy_arns': [],
+                'assume_role_policy': json.dumps({'Version': '2012-10-17', 'Statement': [{
+                    'Effect': 'Allow', 'Action': 'sts:AssumeRole', 'Principal': {
+                        'AWS': 'arn:aws:iam::123456789012:role/unit-dev-reports-job-broker-execution'}}]})}
         resources.append({'type': 'aws_iam_role', 'address': 'aws_iam_role.launcher', 'values': role})
         role_change = {'address': 'aws_iam_role.launcher', 'type': 'aws_iam_role',
                        'change': {'actions': ['no-op'], 'before': deepcopy(role), 'after': deepcopy(role)}}
@@ -718,11 +783,16 @@ class BrokerArtifactTests(unittest.TestCase):
         for applied in (False, True):
             for evidence in ([], [change], [role_change], [role_change, dict(change, address='other')]):
                 with self.subTest(applied=applied, evidence=len(evidence)), self.assertRaises(rm.ManifestError):
-                    ba.check_deployment(values, prepared, self.value, resource_changes=evidence, applied=applied)
-            ba.check_deployment(values, prepared, self.value, resource_changes=[role_change, change], applied=applied)
+                    ba.check_deployment(values, prepared, self.value, output_changes=outputs, resource_changes=evidence, applied=applied)
+            promotion = ba.check_deployment(values, prepared, self.value, output_changes=outputs,
+                                            resource_changes=[role_change, change], applied=applied)
+            if applied:
+                self.assertIsNone(promotion)
+            else:
+                self.assertEqual(promotion.address, grant['address'])
         change['change']['before']['policy'] = policy['policy']
         with self.assertRaises(rm.ManifestError):
-            ba.check_deployment(values, prepared, self.value, resource_changes=[role_change, change])
+            ba.check_deployment(values, prepared, self.value, output_changes=outputs, resource_changes=[role_change, change])
 
     def test_unresolved_embedded_policy_cannot_disappear_from_planned_values(self):
         values, prepared, _ = self.selected_launchers()

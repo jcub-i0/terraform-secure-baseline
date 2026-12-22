@@ -317,9 +317,13 @@ def run_apply(selected, source, status, execution, checkout, work, grant, approv
                 plan_inventory(planned, prepared, foundation=False)
             if broker_package is not None:
                 from broker_artifact import check_deployment
-                resource_changes = planned.get("resource_changes", [])
-                check_deployment(planned["planned_values"], prepared, broker_package,
-                                 output_changes=planned.get("output_changes"), resource_changes=resource_changes)
+                reviewed = dict(output_changes=planned.get("output_changes"),
+                                resource_changes=planned.get("resource_changes", []),
+                                resource_drift=planned.get("resource_drift", []))
+                promotion = check_deployment(planned["planned_values"], prepared, broker_package, **reviewed)
+                # This runner has neither a protected IAM mediator nor an independent
+                # reader. A valid plan alone must never authorize a direct write.
+                rm.require(promotion is None, "LAUNCHER_PROMOTION_REQUIRES_PROTECTED_EXECUTION")
             _, current = plan.prepare(selected, source, status, dict(execution, job="plan"), checkout)
             rm.require(rc.canonical(current) == rc.canonical(prepared), "APPLY_INPUTS_CHANGED")
             rm.require(plan.regular_bytes(work / rm.PLAN_FILE) == rm._bundle(bundle)[rm.PLAN_FILE], "SAVED_PLAN_CHANGED")
@@ -334,8 +338,7 @@ def run_apply(selected, source, status, execution, checkout, work, grant, approv
                 applied = show(["show", "-json"], "applied.json")
                 accept_state(applied, prepared)
                 if broker_package is not None:
-                    check_deployment(applied["values"], prepared, broker_package,
-                                     resource_changes=resource_changes, applied=True)
+                    check_deployment(applied["values"], prepared, broker_package, **reviewed, applied=True)
                 acceptance = "PASSED"
         except Exception:
             # No retry or auto-unlock. Private diagnostics can contain secrets.

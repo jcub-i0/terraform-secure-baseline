@@ -311,12 +311,27 @@ def verify_release(manifest_bytes, *, prepared, approval, executor, bundle, down
     downloaded_object is an independently observed exact-version download receipt.
     Do not derive these expected values from the manifest being checked.
     """
+    return _verify_release(manifest_bytes, prepared, approval, executor, bundle, downloaded_object,
+                           executor_binding(prepared))
+
+
+def verify_launcher_release(manifest_bytes, *, prepared, approval, executor, bundle, downloaded_object):
+    """A promotion requires its own approval. Never relabel an approved Apply binding."""
+    expected = executor_binding(prepared)
+    require(expected["job"] == "apply" and prepared["resolved"]["mode"] == "apply"
+            and integer(expected["run_attempt"], 1) and expected["run_attempt"] == 1,
+            "INVALID_PROMOTION_EXECUTOR")
+    return _verify_release(manifest_bytes, prepared, approval, executor, bundle, downloaded_object,
+                           dict(expected, job="promote-launcher"))
+
+
+def _verify_release(manifest_bytes, prepared, approval, executor, bundle, downloaded_object, expected_executor):
     require(isinstance(approval, VerifiedApproval), "INDEPENDENT_APPROVAL_REQUIRED")
     fields(approval.reference, "uri sha256", "INVALID_APPROVAL_REFERENCE")
     require(text(approval.reference["uri"]) and is_digest(approval.reference["sha256"])
             and sha256(manifest_bytes) == approval.manifest_sha256
-            and canonical(approval.executor) == canonical(executor_binding(prepared))
-            and canonical(executor) == canonical(executor_binding(prepared)), "APPROVAL_BINDING_MISMATCH")
+            and canonical(approval.executor) == canonical(expected_executor)
+            and canonical(executor) == canonical(expected_executor), "APPROVAL_BINDING_MISMATCH")
     manifest = json_bytes(manifest_bytes)
     require(isinstance(manifest, dict) and type(manifest.get("schema_version")) is int
             and manifest["schema_version"] == 2 and isinstance(manifest.get("target"), dict), "INVALID_MANIFEST")
@@ -334,7 +349,7 @@ def verify_release(manifest_bytes, *, prepared, approval, executor, bundle, down
         "schema_version": 2, "jobs": deepcopy(prepared["jobs"]), "scope": scope(target), "kind": "application", "mode": manifest["mode"],
         "target_id": manifest["target"]["id"],
         "backend": {k: target["backend"][k] for k in ("bucket", "key", "region", "workspace")},
-        "executor": executor_binding(prepared), "source_revision": prepared["source"]["revision"],
+        "executor": expected_executor, "source_revision": prepared["source"]["revision"],
         "approval": deepcopy(approval.reference),
         "artifact": {k: manifest["artifact"][k] for k in ("bucket", "key", "version_id", "bundle_sha256", "plan_sha256")},
         "foundation": deepcopy(prepared["foundation"]),
