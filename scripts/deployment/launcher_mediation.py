@@ -104,7 +104,7 @@ def _roles(target):
     return reader, writer
 
 
-def _check_controls(observe, binding, review, target_sha256, clock):
+def _check_controls(observe, binding, review, target_sha256):
     # The live lock belongs to this operation. Its ID is available only once
     # the backend is locked, so pin it across the exchange, after plan review.
     current = observe()
@@ -113,8 +113,7 @@ def _check_controls(observe, binding, review, target_sha256, clock):
     rm.require(current['exclusive'] is True and current['operation_id'] == rc.operation_id(binding)
                and current['binding_sha256'] == rc.digest(binding) and current['promotion'] == review['promotion']
                and current['target_sha256'] == target_sha256 and rc.text(current['lock_id'])
-               and rc.canonical(current['controls']) == rc.canonical(review['controls'])
-               and clock() < review['expires_at'], 'PROMOTION_CONTROLS_CHANGED')
+               and rc.canonical(current['controls']) == rc.canonical(review['controls']), 'PROMOTION_CONTROLS_CHANGED')
     return current['lock_id']
 
 
@@ -124,9 +123,7 @@ def _check_claim(controller, binding, claim):
                and environment['active_operation_id'] == claim['operation_id']
                and operation['state'] == 'EXECUTION_CLAIMED' and operation['binding'] == binding
                and operation['execution_claim_id'] == claim['execution_claim_id']
-               and controller._application_eligible(environment, binding)
-               and controller._current_publication() == binding['foundation']['publication']
-               and len(controller.job_reader(binding['jobs'])) == 2, 'PROMOTION_CLAIM_CHANGED')
+               and controller._application_eligible(environment, binding), 'PROMOTION_CLAIM_CHANGED')
 
 
 def mediate(body, *, artifacts, snapshot, store, publication_reader, job_reader, observe,
@@ -155,7 +152,8 @@ def mediate(body, *, artifacts, snapshot, store, publication_reader, job_reader,
         context = rc.TrustedContext(binding['scope'], target['coordination']['parameter_name'],
                                     frozenset({command}), binding, expected_snapshot_sha256=rc.digest(snapshot))
         controller = rc.Coordinator(store, context, publication_reader, job_reader=job_reader)
-        lock = _check_controls(observe, binding, review, resolved['sha256'], clock)
+        lock = _check_controls(observe, binding, review, resolved['sha256'])
+        rm.require(clock() < review['expires_at'], 'PROMOTION_EXPIRED')
         reader = plan.aws_session(reader_credentials, target['region'], reader_role)('iam')
         change.verify_iam(reader, after=False)
         # The coordinator atomically checks ownership, the drained gate and
@@ -168,8 +166,16 @@ def mediate(body, *, artifacts, snapshot, store, publication_reader, job_reader,
             return dict(result, status='REJECTED', reason='FRESH_CLAIM_REQUIRED')
         result.update(reason='CLAIM_RECHECK_FAILED', execution_claim_id=claim['execution_claim_id'],
                       binding_sha256=claim['binding_sha256'])
-        rm.require(_check_controls(observe, binding, review, resolved['sha256'], clock) == lock,
-                   'PROMOTION_LOCK_CHANGED')
+
+        def recheck_claim():
+            rm.require(_check_controls(observe, binding, review, resolved['sha256']) == lock,
+                       'PROMOTION_LOCK_CHANGED')
+            # The outcome reporter can interrupt this claim during any external
+            # read. Read the owner last, then check the approval's deadline.
+            _check_claim(controller, binding, claim)
+            rm.require(clock() < review['expires_at'], 'PROMOTION_EXPIRED')
+
+        recheck_claim()
         result['reason'] = 'WRITER_UNAVAILABLE'
         promotion_credentials = get_promotion_credentials()
         rm.require(reader_credentials['AWS_ACCESS_KEY_ID'] != promotion_credentials['AWS_ACCESS_KEY_ID'],
@@ -180,9 +186,9 @@ def mediate(body, *, artifacts, snapshot, store, publication_reader, job_reader,
 
         def verify_current(after):
             change.verify_iam(reader, after=after)
-            _check_claim(controller, binding, claim)
-            rm.require(_check_controls(observe, binding, review, resolved['sha256'], clock) == lock,
-                       'PROMOTION_LOCK_CHANGED')
+            rm.require(controller._current_publication() == binding['foundation']['publication']
+                       and len(controller.job_reader(binding['jobs'])) == 2, 'PROMOTION_INPUTS_CHANGED')
+            recheck_claim()
 
         result['reason'] = 'PRE_WRITE_CHECK_FAILED'
         verify_current(False)

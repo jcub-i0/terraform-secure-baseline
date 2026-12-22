@@ -522,8 +522,16 @@ remaining inputs through independent trusted channels.
 matched. The coordinator still owns the release in `EXECUTION_CLAIMED`. State
 persistence, stage outcome and independent release acceptance remain separate.
 An uncertain claim or any failure after claiming returns `RECOVERY_REQUIRED`.
-Inspect the durable records and reconcile under a fence. Never replay the
-request or infer success from a provider exit code.
+That response does not change the coordinator record. After an interruption,
+inspect the operation by ID. It can still show `EXECUTION_CLAIMED` even when
+IAM applied the policy. A recorded unknown outcome changes the state to
+`RECOVERY_REQUIRED`. Both states retain the owner and block a second claim.
+
+Keep admission closed and fence the executor before reconciling the live role,
+inline policy and persisted Terraform state against the reviewed change. A
+fenced operator can use `resolve` with current evidence to close the operation
+as `RECOVERED`. If the recovery acknowledgment is lost, read the operation again.
+Never replay a write or release a newer owner using an earlier review.
 
 ### Protected job-admission control
 

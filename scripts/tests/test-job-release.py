@@ -457,8 +457,8 @@ class JobReleaseTests(unittest.TestCase):
         self.assertIsNone(resolved['active_operation_id'])
         self.assertFalse(self.execute('claim-execution')['execution_allowed'])
 
-    def test_operator_can_reconcile_unaccepted_promotion_only_with_maintained_fence(self):
-        self.record_launcher_stage()
+    def recovery_operator(self, **assessment):
+        """Prepare an independently reviewed operator command against the current release."""
         ops = control.ops
         operator = ops.OperatorTests()
         operator.setUp()
@@ -468,17 +468,19 @@ class JobReleaseTests(unittest.TestCase):
         operator.identifier = rc.operation_id(self.binding)
         reviewed = ops.runner.snapshot(operator.selected, self.store, operator.identifier)
         operator.evidence.update(operation_id=operator.identifier, snapshot_sha256=rc.digest(reviewed))
+        operator.evidence['assessment'].update(assessment)
         table = ops.runner.table_identity(operator.selected, operator.ddb)
-        def candidate():
-            return ops.runner.make_candidate(operator.selected, operator.execution, 'resolve', operator.identifier,
-                                             operator.evidence_id, table, reviewed, operator.evidence, ops.NOW)
-        operator.evidence['assessment']['fence_maintained'] = False
+        operator.packet = ops.runner.make_candidate(operator.selected, operator.execution, 'resolve', operator.identifier,
+                                                    operator.evidence_id, table, reviewed, operator.evidence, ops.NOW)
+        return operator
+
+    def test_operator_can_reconcile_unaccepted_promotion_only_with_maintained_fence(self):
+        self.record_launcher_stage()
+        reviewed = self.stage_snapshot()
         with self.assertRaisesRegex(rm.ManifestError, 'RECOVERY_NOT_ESTABLISHED'):
-            candidate()
+            self.recovery_operator(fence_maintained=False)
         self.assertEqual(self.stage_snapshot(), reviewed)
-        operator.evidence['assessment']['fence_maintained'] = True
-        operator.packet = candidate()
-        result = operator.mutate()['result']
+        result = self.recovery_operator().mutate()['result']
         self.assertEqual(result['outcome'], 'RECOVERED')
         self.assertFalse(result['execution_allowed'])
         self.assertIsNone(self.stage_status()['active_operation_id'])

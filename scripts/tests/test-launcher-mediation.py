@@ -177,6 +177,163 @@ class MediationTests(unittest.TestCase):
     def submit(self, **kwargs):
         return mediator.mediate(self.body, **{**self.params, **kwargs})
 
+    def interrupt_claim(self):
+        self.release.record_stage_outcome(self.release.binding, self.release.stage_status(),
+                                          execution_status='UNKNOWN', terraform_exit_code=None, acceptance='UNKNOWN')
+
+    def interrupt_during_observation(self, observation):
+        # The fence and lock have not changed. The outcome reporter independently
+        # recorded an interruption while the mediator was waiting for their read.
+        reads = 0
+        def observe():
+            nonlocal reads
+            reads += 1
+            if reads == observation:
+                self.interrupt_claim()
+            return self.current
+        result = self.submit(observe=observe)
+        self.assertEqual(self.release.stage_status()['state'], 'RECOVERY_REQUIRED')
+        self.assertEqual(self.release.competing_release()['reason'], 'ENVIRONMENT_BUSY')
+        self.assertFalse(result['execution_allowed'])
+        return result
+
+    def test_interrupted_claim_blocks_credential_acquisition(self):
+        self.prepare()
+        result = self.interrupt_during_observation(2)
+        self.get_credentials.assert_not_called()
+        self.assertEqual(result['reason'], 'CLAIM_RECHECK_FAILED')
+        self.writer.put_role_policy.assert_not_called()
+
+    def test_interruption_during_final_control_read_prevents_write(self):
+        self.prepare(registered=True)
+        result = self.interrupt_during_observation(3)
+        self.writer.put_role_policy.assert_not_called()
+        self.assertEqual(result['reason'], 'PRE_WRITE_CHECK_FAILED')
+
+    def test_interruption_during_readback_prevents_verified_receipt(self):
+        self.prepare()
+        result = self.interrupt_during_observation(4)
+        self.writer.put_role_policy.assert_called_once()
+        self.assertEqual(result['status'], 'RECOVERY_REQUIRED')
+        self.assertEqual(result['reason'], 'READBACK_UNCONFIRMED')
+
+    def restart(self):
+        # Drop the in-process store and its callbacks. Only persisted records
+        # and the separately observed job controls survive this simulation.
+        records = rc.read_json(rc.canonical(list(self.release.store.records.values())))
+        self.release.store = jobs.AtomicStore(records, self.release.f.memory.data)
+        self.params['store'] = self.release.store
+        return self.release.stage_snapshot()
+
+    def assert_held_without_replay(self, state):
+        reviewed = self.restart()
+        status = self.release.stage_status()
+        self.assertEqual(status['state'], state)
+        self.assertEqual(status['active_operation_id'], rc.operation_id(self.release.binding))
+        self.assertFalse(status['execution_allowed'])
+        calls = self.get_credentials.call_count
+        for snapshot in (self.snapshot, reviewed):
+            self.assertEqual(self.submit(snapshot=snapshot)['status'], 'REJECTED')
+        self.assertEqual(self.get_credentials.call_count, calls)
+        self.assertFalse(self.release.execute('claim-execution')['execution_allowed'])
+        self.assertEqual(self.release.stage_command('cancel-before-execution', reviewed)['status'], 'REJECTED')
+        self.assertEqual(self.release.competing_release()['reason'], 'ENVIRONMENT_BUSY')
+        self.assertEqual(self.release.stage_snapshot(), reviewed)
+        self.assertEqual(self.release.f.memory.data['gate']['state'], 'CLOSED')
+        return reviewed
+
+    def test_process_stops_after_claim_before_credentials(self):
+        self.prepare(registered=True)
+        self.get_credentials.side_effect = SystemExit('process stopped')
+        with self.assertRaises(SystemExit):
+            self.submit()
+        reviewed = self.assert_held_without_replay('EXECUTION_CLAIMED')
+        self.assertEqual(reviewed['operation']['registration'], self.snapshot['operation'])
+        for field in ('executor_fenced', 'effects_reconciled', 'fence_maintained'):
+            with self.subTest(field=field), self.assertRaisesRegex(rm.ManifestError, 'RECOVERY_NOT_ESTABLISHED'):
+                self.release.recovery_operator(**{field: False})
+        self.assertEqual(self.release.stage_snapshot(), reviewed)
+        result = self.release.recovery_operator().mutate()['result']
+        self.assertEqual(result['outcome'], 'RECOVERED')
+        self.assertFalse(result['execution_allowed'])
+        self.assertIsNone(result['active_operation_id'])
+        self.writer.put_role_policy.assert_not_called()
+
+    def test_lost_ack_after_iam_changed_and_lost_recovery_ack_never_repeat_the_write(self):
+        self.prepare(registered=True)
+        original = deepcopy(self.reader.get_role_policy.return_value)
+        def apply_then_disconnect(**kwargs):
+            self.write(**kwargs)
+            raise TimeoutError('response lost after IAM applied the update')
+        self.writer.put_role_policy.side_effect = apply_then_disconnect
+        result = self.submit()
+        self.assertEqual(result['reason'], 'WRITE_UNCONFIRMED')
+        self.assertEqual(self.reader.get_role_policy.return_value['PolicyDocument'],
+                         json.loads(self.request['PolicyDocument']))
+        # Even if reconciliation restores the old policy, a replay must fail
+        # on the durable claim, independently of the IAM before-image check.
+        self.reader.get_role_policy.return_value = original
+        self.assert_held_without_replay('EXECUTION_CLAIMED')
+        self.interrupt_claim()
+        reviewed = self.assert_held_without_replay('RECOVERY_REQUIRED')
+        self.assertNotEqual(self.release.stage_command('accept-release', reviewed,
+                            evidence=self.release.acceptance(reviewed))['status'], 'COMMITTED')
+        operator = self.release.recovery_operator()
+        self.release.store.lose_ack = True
+        receipt = operator.mutate()
+        self.assertEqual(receipt['result']['status'], 'UNCERTAIN')
+        self.assertFalse(receipt['execution_allowed'])
+        self.assertEqual(len(self.release.store.actions), 1)
+        recovered = self.restart()
+        self.assertEqual(self.release.stage_status()['outcome'], 'RECOVERED')
+        self.assertIsNone(recovered['operation']['release_acceptance'])
+        self.assertEqual(recovered['operation']['registration'], self.snapshot['operation'])
+        self.assertEqual(self.release.competing_release()['status'], 'COMMITTED')
+        newer = self.release.stage_snapshot()
+        self.assertEqual(operator.mutate(store=self.release.store)['result']['reason'], 'REVIEWED_SNAPSHOT_CHANGED')
+        self.assertEqual(self.submit()['status'], 'REJECTED')
+        self.assertEqual(self.release.stage_snapshot(), newer)
+        self.assertEqual(self.release.f.memory.data['gate']['state'], 'CLOSED')
+        self.writer.put_role_policy.assert_called_once_with(**self.request)
+
+    def test_verified_iam_write_without_confirmed_state_cannot_complete_the_release(self):
+        self.prepare()
+        receipt = self.submit()
+        self.assertEqual(receipt['status'], 'WRITE_VERIFIED')
+        claimed = self.assert_held_without_replay('EXECUTION_CLAIMED')
+        for command in ('record-outcome', 'accept-release'):
+            result = self.release.stage_command(command, claimed, evidence=receipt)
+            self.assertNotEqual(result['status'], 'COMMITTED')
+        self.assertEqual(self.release.stage_snapshot(), claimed)
+        # An interruption report commits while a recovery decision is in flight.
+        operator = self.release.recovery_operator()
+        def interrupt():
+            self.release.store.before_commit = None
+            self.interrupt_claim()
+        self.release.store.before_commit = interrupt
+        self.assertEqual(operator.mutate()['result']['reason'], 'CONDITIONAL_WRITE_REJECTED')
+        self.assert_held_without_replay('RECOVERY_REQUIRED')
+        self.assertEqual(self.release.recovery_operator().mutate()['result']['outcome'], 'RECOVERED')
+        self.writer.put_role_policy.assert_called_once()
+
+    def test_verified_write_then_separate_stage_and_release_acceptance_survive_restart(self):
+        self.prepare(registered=True)
+        receipt = self.submit()
+        self.assertEqual(receipt['status'], 'WRITE_VERIFIED')
+        # Simulate the protected host separately verifying persisted state.
+        evidence = {'uri': 'protected://state-check', 'sha256': rc.digest({'receipt': receipt, 'state_version': 'v2'})}
+        self.release.record_stage_outcome(self.release.binding, receipt, reference=evidence)
+        reviewed = self.assert_held_without_replay('STAGE_SUCCEEDED')
+        self.assertEqual(reviewed['operation']['evidence']['reference'], evidence)
+        decision = self.release.acceptance(reviewed)
+        result = self.release.stage_command('accept-release', reviewed, evidence=decision)
+        self.assertEqual(result['outcome'], 'SUCCEEDED')
+        self.assertFalse(result['execution_allowed'])
+        self.assertIsNone(self.restart()['environment']['active_operation_id'])
+        self.assertEqual(self.release.stage_status()['outcome'], 'SUCCEEDED')
+        self.assertEqual(self.release.f.memory.data['gate']['state'], 'CLOSED')
+        self.writer.put_role_policy.assert_called_once_with(**self.request)
+
     def test_exact_provider_request_uses_fresh_claim_and_separate_iam_sessions(self):
         self.prepare()
         result = self.submit()
