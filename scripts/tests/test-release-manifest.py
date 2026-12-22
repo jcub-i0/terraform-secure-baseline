@@ -173,6 +173,11 @@ class ManifestTests(unittest.TestCase):
             with self.assertRaises(rm.ManifestError):
                 self.prepare(application_inputs=rc.canonical({"jobs": {}, key: "substitution"}))
 
+    def test_application_inputs_cannot_choose_catalog_authority_or_launcher_revisions(self):
+        for key in ('catalog', 'catalog_json', 'catalog_sha256', 'catalog_uri', 'approved_launcher_task_definition_arns'):
+            with self.subTest(key=key), self.assertRaisesRegex(rm.ManifestError, 'UNDECLARED_OR_PROTECTED_INPUT'):
+                self.prepare(application_inputs=rc.canonical({'jobs': {}, key: 'substitution'}))
+
     def test_unapproved_or_foreign_status_cannot_prepare_a_plan(self):
         for key, value in (("eligibility", "BLOCKED"), ("publication", None), ("scope", {}),
                            ("execution_allowed", True), ("eligibility_epoch", 0)):

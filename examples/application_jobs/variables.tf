@@ -123,6 +123,12 @@ variable "retained_completion_job_keys" {
   nullable    = false
 }
 
+variable "approved_launcher_task_definition_arns" {
+  description = "Protected selection of one exact launcher revision per current job. Null follows registration for callers without a separate selection."
+  type        = map(string)
+  default     = null
+}
+
 variable "broker_lambda_package" {
   description = "Protected, reviewed broker artifact version. Null omits the function; configuring a package never enables runtime delivery."
   type        = object({ bucket = string, key = string, version_id = string })

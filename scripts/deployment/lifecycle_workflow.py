@@ -402,9 +402,8 @@ def main():
                 owner, name = chosen['source']['repository'].split('/')
                 plan.emit('source_owner', owner, env)
                 plan.emit('source_name', name, env)
-            read = jobs.status_policy(selected)
-            read['Statement'][1]['NotAction'].append('s3:GetObjectVersion')
-            plan.emit('read_policy', read, env)
+            plan.emit('read_policy', jobs.status_policy(selected, lifecycle=True), env)
+            plan.emit('coordinator_policy', jobs.coordinator_policy(), env)
             return 0
         expected_stage = {'source': 'resolve', 'inspect': 'inspect', 'packages': 'plan', 'plan': 'plan', 'publish': 'plan',
                           'approve': 'approve', 'admit': 'admit', 'fetch': 'execute', 'execute': 'execute', 'record': 'record'}

@@ -39,7 +39,9 @@ data "aws_iam_policy_document" "job_admission_read" {
       condition {
         test     = "ForAllValues:StringEquals"
         variable = "dynamodb:LeadingKeys"
-        values   = [statement.value.pk]
+        # Only the gate table holds the independently approved catalog.
+        # Keep this out of the shared fencing inventory and all write grants.
+        values = statement.value.arn == local.job_controllers[statement.value.application].gate_arn ? [statement.value.pk, "catalog:v1:current"] : [statement.value.pk]
       }
 
       condition {
@@ -106,22 +108,6 @@ data "aws_iam_policy_document" "job_admission_read" {
     condition {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:aws:dynamodb:subscriberId"
-      values   = [data.aws_caller_identity.current.account_id]
-    }
-  }
-
-  statement {
-    effect    = "Allow"
-    actions   = ["kms:DescribeKey"]
-    resources = distinct([for target in each.value : target.key])
-    condition {
-      test     = "StringEquals"
-      variable = "kms:ViaService"
-      values   = [local.dynamodb_service]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "kms:CallerAccount"
       values   = [data.aws_caller_identity.current.account_id]
     }
   }
@@ -216,7 +202,7 @@ data "aws_iam_policy_document" "job_admission" {
   statement {
     effect    = "Allow"
     actions   = ["kms:DescribeKey"]
-    resources = [aws_kms_key.coordination.arn]
+    resources = distinct(concat([aws_kms_key.coordination.arn], [for target in local.job_read_scopes["application/${each.key}"] : target.key]))
 
     condition {
       test     = "StringEquals"

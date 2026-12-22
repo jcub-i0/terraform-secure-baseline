@@ -10,15 +10,15 @@ The module separates broker execution permissions from job-specific ECS launch p
 
 **Current infrastructure scope:** IAM roles and scoped launch/runtime permissions, encrypted request and optional completion queues with dead-letter queues (DLQs), an encrypted DynamoDB execution ledger, CloudWatch Logs, and failure alarms. An optional Lambda uses a version-pinned S3 ZIP artifact. Lambda invocation, SQS consumption, and the optional ECS completion-event rule remain disabled.
 
-**Current runtime source scope:** Python helpers load a complete schema-v1 catalog, resolve schema-v2 requests to approved job configuration, and prepare and submit four-record admission transactions. A dispatcher conditionally claims an admitted request, makes one ECS launch call, and transactionally records the observed launch outcome, including an immutable task lookup for an accepted launch. A completion helper uses caller-authenticated ECS `STOPPED` events to record termination and release the matching job slot atomically. `broker.lambda_handler` connects these helpers using fixed packaged configuration, queue-based attribution, scoped SDK clients, invocation-budget guards, and acknowledgement/retry decisions. Admission confirmation alone does not authorize dispatch; the dispatcher must acquire its own conditional claim.
+**Current runtime source scope:** Python helpers load a complete schema-v1 catalog, resolve schema-v2 requests to approved job configuration, and prepare and submit five-record admission transactions. A dispatcher conditionally claims an admitted request, makes one ECS launch call, and transactionally records the observed launch outcome, including an immutable task lookup for an accepted launch. A completion helper uses caller-authenticated ECS `STOPPED` events to record termination and release the matching job slot atomically. `broker.lambda_handler` connects these helpers using fixed packaged configuration, queue-based attribution, scoped SDK clients, invocation-budget guards, and acknowledgement/retry decisions. Admission confirmation alone does not authorize dispatch; the dispatcher must acquire its own conditional claim.
 
-The 225-test offline Python suite uses fixtures, simulated protected delivery, scripted clients, and pinned SDK request-model tests. The runtime remains disabled. Independently protected deployment and invocation controls, gate initialization, completion-delivery integration, lifecycle coordination, operational evidence and qualified recovery procedures, and live AWS qualification remain required. Queue metadata checks alone cannot authenticate a direct Lambda invocation.
+The 240-test offline Python suite uses fixtures, simulated protected delivery, scripted clients, and pinned SDK request-model tests. The runtime remains disabled. Independently protected deployment and invocation controls, gate initialization, completion-delivery integration, lifecycle coordination, operational evidence and qualified recovery procedures, and live AWS qualification remain required. Queue metadata checks alone cannot authenticate a direct Lambda invocation.
 
 ## Runtime Helpers
 
 These Python modules are intended to be packaged together in one optional broker Lambda function per module instance. That function serves the configured jobs; the application job code runs in ECS Fargate tasks. `broker.py` exposes the configured `lambda_handler`, which bootstraps the existing `process_delivery` and `handle_sqs_event` orchestration.
 
-Parsing, catalog loading, and transaction preparation make no AWS calls. `execute_admission` and `record_task_completion` use supplied DynamoDB clients; `dispatch_admitted` also obtains an ECS client through a supplied factory. The production handler constructs those clients and can perform AWS operations when deployed and invoked. Tests keep those operations offline. The handler processes a single SQS record; it does not poll or delete queue messages, and the Terraform event-source mappings remain disabled.
+Parsing, catalog validation and transaction preparation make no AWS calls. `read_approved_catalog`, `execute_admission` and `record_task_completion` use supplied DynamoDB clients. The dispatcher also obtains an ECS client through a supplied factory. The production handler constructs those clients and can perform AWS operations when deployed and invoked. Tests keep those operations offline. The handler processes a single SQS record; it does not poll or delete queue messages, and the Terraform event-source mappings remain disabled.
 
 | Source | Implemented behavior |
 |---|---|
@@ -30,7 +30,8 @@ Parsing, catalog loading, and transaction preparation make no AWS calls. `execut
 | [catalog_job_network.py](lambda/catalog_job_network.py) | Validates one decoded network section against supplied protected approvals and returns an immutable `JobNetwork`. Requires a subset of approved private subnets, the exact reviewed security-group combination, and explicitly disabled public IP assignment. |
 | [catalog_job_fargate.py](lambda/catalog_job_fargate.py) | Validates one decoded Fargate section and returns an immutable `JobFargate`. Requires launch type `FARGATE`, integer task count one, and an explicit platform selector; checks selector syntax without claiming AWS support or task compatibility. |
 | [catalog.py](lambda/catalog.py) | Loads the complete catalog using the section validators, checks execution limits inline, and loads producer policies against validated job keys. Retains a digest of the supplied catalog text. Resolves a request against a caller-authenticated producer identity and the loaded catalog, returning the selected job configuration and durable request key. |
-| [admission.py](lambda/admission.py) | Prepares a frozen four-record transaction containing the gate condition, new request record, job-slot reservation, and accounting increments. Captures the approved execution intent, launch parameters, proposed owner, and attempt token. Classifies a supplied existing request record without granting launch authority or making AWS calls. |
+| [catalog_approval.py](lambda/catalog_approval.py) | Verifies the open gate and current catalog against protected runtime scope, approval and proof digests, exact catalog bytes and resource approvals. Freezes the two records for admission. |
+| [admission.py](lambda/admission.py) | Prepares a frozen five-record transaction containing the gate and catalog conditions, new request record, job-slot reservation, and accounting increments. Captures the approved execution intent, launch parameters, proposed owner, and attempt token. Classifies a supplied existing request record without granting launch authority or making AWS calls. |
 | [admission_executor.py](lambda/admission_executor.py) | Submits one prepared admission through a supplied low-level DynamoDB client, separates outcome certainty from failure reasons, and reads current eligibility and the original record after an established request collision. Defines bounded DynamoDB client settings through `admission_client_config`; it does not construct or configure the supplied client. |
 | [dispatch.py](lambda/dispatch.py) | Conditionally claims dispatch ownership, calls ECS once with the stored launch parameters and token, and records the observed outcome through a separate conditional transaction. Accepted results also create an immutable task-to-request lookup. Keeps claim, ECS observation, and recording certainty separate; it does not construct clients, monitor task completion, or perform recovery. |
 | [completion.py](lambda/completion.py) | Reads the task lookup and original request consistently, checks supplied trusted terminal evidence against the recorded launch, and atomically records `TASK_STOPPED`, frees the matching slot, and decrements occupied capacity. Handles duplicate completion without another write; it does not authenticate or retain event delivery, acknowledge queue messages, or recover unresolved launches. |
@@ -82,7 +83,7 @@ These inputs must come from qualified, protected configuration rather than being
 
 Duplicate JSON fields at any nesting level, nonstandard constants such as `NaN` or `Infinity`, unsupported fields, and invalid sections reject the whole catalog. All jobs must validate, including jobs that a particular producer cannot request. The returned frozen `JobCatalog` contains read-only job and producer-policy mappings with immutable values. Empty job and producer collections are supported and permit no requests.
 
-`JobCatalog.source_sha256` is the SHA-256 digest of the exact supplied string encoded as UTF-8, including whitespace. Admission preparation uses this value in the gate condition and proposed request record. The digest identifies the loaded text; it does not establish artifact approval or provenance. Load the packaged catalog text without rewriting it before comparing its digest with the protected approval.
+`JobCatalog.source_sha256` is the SHA-256 digest of the exact supplied string encoded as UTF-8, including whitespace. Admission preparation uses this value in the gate condition and proposed request record. The digest identifies the loaded text; it does not establish artifact approval or provenance. The broker hashes the exact live catalog text without rewriting it.
 
 Once catalog JSON, resource approvals, and an authenticated producer role ID are available, the application can use the helpers as follows:
 
@@ -106,33 +107,54 @@ resolved = resolve_request(
 
 ### Admission Transaction Preparation
 
-`prepare_admission` resolves a request against a loaded catalog and prepares a low-level DynamoDB `TransactWriteItems` request. Supply the authenticated producer role ID, owning invocation ID, and distinct gate/ledger table ARNs from protected caller context. The returned frozen `PreparedAdmission` contains the request key, fresh attempt ID, canonical execution-intent JSON, and complete transaction JSON. Its `transaction_request()` method returns a fresh payload copy without submitting it.
+For each authenticated request, `read_approved_catalog` reads the gate and
+`catalog:v1:current` in one DynamoDB transaction. It checks the protected scope,
+table references, initialization, open revision, generation, deployment approval,
+job proof and exact catalog bytes. The broker validates the foundation epoch,
+publication version, revision, both digests and the parameter ARN against
+the protected partition, account and Region. The gate controller checks the
+live publication when opening. The cluster, private subnets and security
+groups must also satisfy the independent approvals in `runtime.json`. There is no
+cached or packaged fallback. A standalone `load_catalog` result cannot establish
+approval for admission.
 
-The prepared transaction targets four records:
+`prepare_admission` takes the verified snapshot, authenticated producer role ID
+and owning invocation ID. The frozen preparation includes sensitive catalog and
+deployment data. Keep its JSON out of logs and producer responses.
+
+The prepared transaction covers five records.
 
 | Record | Key scope | Prepared operation |
 |---|---|---|
-| Gate, in a separate protected table | `gate:v1:<sha256>` of application/environment | Check schema/type, `OPEN` state, admission generation, catalog digest, and execution-ledger ARN. |
+| Gate, in a separate protected table | `gate:v1:<sha256>` of application/environment | Condition-check the entire verified `OPEN` gate, including its revision, approval binding and ledger identity. |
 | Request, in the execution ledger | Existing `request:v1:<sha256>` identity | Put a new schema-v1 `REQUEST` with status `REGISTERED`, original intent, exact launch parameters, provenance, and proposed attempt ownership; require that the key does not exist. |
 | Job slot, in the execution ledger | `slot:v1:<sha256>` of application/environment/job | Require an absent slot or a schema-v1 `SLOT` in state `FREE`; set it to `OCCUPIED` by this request and attempt. |
-| Accounting, in the execution ledger | `accounting:v1:<sha256>` of application/environment | Require an existing schema-v1 `ACCOUNTING` record with `unresolved_launches >= 0` and `occupied_slots >= unresolved_launches`; increment both counters by one. |
+| Accounting, in the execution ledger | `accounting:v1:<sha256>` of application/environment | Require a schema-v1 `ACCOUNTING` record in the same scope and initialization with `unresolved_launches >= 0` and `occupied_slots >= unresolved_launches`; increment both counters by one. |
+| Approved catalog, in the protected gate table | `catalog:v1:current` | Condition-check the entire independently approved record, including exact catalog text, gate revision, approval and proof digests. |
 
-The additional keys use SHA-256 over ordered, compact ASCII-escaped JSON arrays, as the request identity does. Slot and accounting keys exclude generations and releases so later catalogs cannot bypass outstanding work. The approved design tracks unresolved launch attempts separately from occupied job slots, including slots held by known tasks. Dispatch implements launch-result transitions, and completion implements terminal-state slot release through supplied clients. Protected gate initialization and recovery use separate controller workflows; deployed qualification remains required. Admission never initializes missing accounting or releases a slot.
+The slot and accounting keys use SHA-256 over ordered, compact ASCII-escaped JSON arrays, as the request identity does. Slot and accounting keys exclude generations and releases so later catalogs cannot bypass outstanding work. The approved design tracks unresolved launch attempts separately from occupied job slots, including slots held by known tasks. Dispatch implements launch-result transitions, and completion implements terminal-state slot release through supplied clients. Protected gate initialization and recovery use separate controller workflows; deployed qualification remains required. Admission never initializes missing accounting or releases a slot.
 
-Using the loaded catalog and request from the previous example:
+The runtime uses the following sequence after authenticating delivery.
 
 ```python
 from admission import prepare_admission
+from admission_executor import read_approved_catalog
 
-prepared = prepare_admission(
-    request_json,
-    catalog=catalog,
-    producer_role_id=authenticated_producer_role_id,
-    owner_invocation_id=invocation_id,
+approval = read_approved_catalog(
+    client=ledger_client,
+    application_id=application_id,
+    environment=environment,
     gate_table_arn=gate_table_arn,
     ledger_table_arn=ledger_table_arn,
+    catalog_approvals=catalog_approvals,
+    check_budget=check_budget,
 )
-transaction = prepared.transaction_request()
+prepared = prepare_admission(
+    request_json,
+    approval=approval,
+    producer_role_id=authenticated_producer_role_id,
+    owner_invocation_id=invocation_id,
+)
 ```
 
 Each preparation generates a fresh attempt ID used as the DynamoDB `ClientRequestToken`, stored ECS `clientToken`, and ECS `startedBy` correlation value. Generated correlation fields are excluded from duplicate execution intent; existing persisted requests retain their original parameters. SDK retries must retain the same preparation and unchanged payload; a newly authenticated delivery receives a new preparation and must not reuse another invocation's ownership. The executor provides no outer retry or recovery loop. The request snapshot includes the exact `RunTask` parameters, role bindings, and execution policy. Neither these tokens nor a stored owner ID independently authorize dispatch.
@@ -145,15 +167,15 @@ All classifications require current authentication, authorization, and gate elig
 
 `execute_admission(prepared, client=..., owner_invocation_id=...)` accepts a trusted low-level DynamoDB client and the current invocation ID. It rejects a preparation owned by another invocation before client I/O. The caller must authenticate delivery and supply protected configuration; this owner comparison does not authenticate the caller.
 
-The executor makes one `transact_write_items` call with the unchanged prepared payload. There is no preflight read or outer retry loop. An established request collision can trigger one `transact_get_items` call that reads the current gate and original request together. The supplied SDK client may retry either API call under the bounded policy below.
+The executor makes one `transact_write_items` call with the unchanged prepared payload. There is no outer retry loop. An established request collision triggers a fresh `transact_get_items` call for the gate, original request and catalog. Both approval records must still match the prepared snapshot before duplicate or conflict classification. The supplied SDK client may retry either API call under the bounded policy below.
 
 The frozen `AdmissionResult` separates `outcome` from the diagnostic `reason`:
 
 | Outcome | Meaning |
 |---|---|
 | `CONFIRMED` | The exact prepared operation was acknowledged, possibly through an SDK retry of an earlier commit. This is not a fresh dispatch permit. |
-| `DUPLICATE` | This submission was rejected; a collision lookup found an eligible current gate and an original record with matching intent. The original owner remains unchanged. |
-| `CONFLICT` | This submission was rejected; a collision lookup found an eligible current gate and an original record with different intent. |
+| `DUPLICATE` | This submission was rejected; a collision lookup found an eligible gate and catalog alongside an original record with matching intent. The original owner remains unchanged. |
+| `CONFLICT` | This submission was rejected; a collision lookup found an eligible gate and catalog alongside an original record with different intent. |
 | `REJECTED` | The evidence establishes no commit for this submission. It does not establish the absence of an earlier request or authorize releasing existing state. |
 | `UNKNOWN` | The operation may have committed or remain in progress. End this invocation without resubmitting, dispatching, transferring ownership, or releasing reservations. A later authenticated delivery follows the conditional admission rules described below. |
 
@@ -202,7 +224,7 @@ After a confirmed claim, the dispatcher attempts to record the observation as fo
 | `REJECTED` | `LAUNCH_REJECTED` | Subtract one | Subtract one; free only the matching request/attempt's slot. |
 | `UNKNOWN` | `LAUNCH_UNKNOWN` | Unchanged | Unchanged; retain the unresolved obligation. |
 
-An accepted-result transaction also creates a schema-v1 `TASK_LOOKUP` in the same ledger, making four actions in total; rejected and unknown results retain three actions. Its key is `task:v1:<sha256>` over `(application_id, environment, task_arn)`, using the existing compact ASCII-escaped JSON-array encoding. It stores that scope and task ARN, plus `request_pk`, `attempt_id`, and `dispatch_id`. Creation requires an absent key, so an existing task lookup cannot be reassigned. The lookup is retained after completion and leaves the four-record admission transaction unchanged.
+An accepted-result transaction also creates a schema-v1 `TASK_LOOKUP` in the same ledger, making four actions in total; rejected and unknown results retain three actions. Its key is `task:v1:<sha256>` over `(application_id, environment, task_arn)`, using the existing compact ASCII-escaped JSON-array encoding. It stores that scope and task ARN, plus `request_pk`, `attempt_id`, and `dispatch_id`. Creation requires an absent key, so an existing task lookup cannot be reassigned. The lookup is retained after completion. It is created when the launch is accepted, after the five-action admission transaction.
 
 The recording transaction requires the same owner, attempt, `dispatch_id`, immutable snapshot, and prior `DISPATCHING` state, with matching slot ownership and valid accounting. These conditions prevent repeated result processing from decrementing counters again. Recording uses a separate transaction token. Failure to record may leave `DISPATCHING` or an already-committed result; it never causes another ECS call or automatic cleanup. A recorded `UNKNOWN` remains unresolved, and `NOT_ATTEMPTED` does not release an existing reservation.
 
@@ -291,7 +313,12 @@ The single-message adapter returns a serializable result only for `ACK`; otherwi
 
 ### Runtime Bootstrap and Packaged Configuration
 
-`broker.lambda_handler` reads fixed `runtime.json` and, for requests only, `catalog.json` beside `broker.py` in the deployment ZIP. Events cannot choose configuration paths. The protected artifact process must supply both files; Terraform does not generate them or build the ZIP.
+`broker.lambda_handler` reads fixed `runtime.json` beside `broker.py`. The
+request path always reads the [independently approved catalog](../../.github/job-admission/README.md#independent-catalog-approval)
+from the protected gate table. It ignores any legacy `catalog.json` in the ZIP.
+Events cannot choose configuration paths. Existing deployed packages retain
+their original executable behavior until replaced through protected promotion.
+Keep delivery disabled pending independent publication, fencing and live qualification.
 
 The `runtime.json` configuration contains:
 
@@ -319,7 +346,7 @@ The handler derives the SDK Region from the verified function ARN and disables c
 | STS | 1 | 1 second | 2 seconds |
 | ECS | 1 | 1 second | 3 seconds |
 
-All clients use standard retry mode. Lambda has a **60-second timeout** and both request and completion queues have a **360-second visibility timeout**, six times the function timeout, with no batching window. The handler checks remaining invocation time before starting admission, launcher setup, dispatch, result recording, and completion operations. Insufficient budget fails processing for retry while preserving any existing reservation; it never authorizes cleanup or another launch. These checks cannot cancel an in-flight call or prove an uncertain attempt resolved. The [runtime bootstrap contract](../../v1-15-0/v1_15_0_M2_B1_LAUNCH_AUTHORIZATION.md#runtime-bootstrap-sdk-and-invocation-budget-contract) records the stage thresholds and qualification limits.
+All clients use standard retry mode. Lambda has a **60-second timeout** and both request and completion queues have a **360-second visibility timeout**, six times the function timeout, with no batching window. The handler requires at least 50 seconds remaining before reading the catalog and checks that budget again before reservation. It also checks remaining time before launcher setup, dispatch, result recording, and completion operations. Insufficient budget fails processing for retry while preserving any existing reservation; it never authorizes cleanup or another launch. These checks cannot cancel an in-flight call or prove an uncertain attempt resolved. The [runtime bootstrap contract](../../v1-15-0/v1_15_0_M2_B1_LAUNCH_AUTHORIZATION.md#runtime-bootstrap-sdk-and-invocation-budget-contract) records the stage thresholds and qualification limits.
 
 ### Catalog Section Validation
 
@@ -599,7 +626,7 @@ terraform -chdir=modules/ecs_job_broker init \
 terraform -chdir=modules/ecs_job_broker test
 ```
 
-The 33 plan-only tests cover resource and IAM contracts, encryption, scoped gate access, and disabled activation. The seven [completion-delivery tests](tests/completion_delivery.tftest.hcl) cover optional resource creation, family-scoped routing across revisions, queue submission restrictions, failure routing and alarms, scoped consumer permissions, and rejected scope/family configurations. The five [request-delivery tests](tests/request_delivery.tftest.hcl) cover default-deny submission, exact role allowlisting without grants or activation, and rejection of wildcard, cross-account, and session ARNs. The three [observability cases](tests/observability.tftest.hcl) cover scoped filters/alarms, optional resources, independent age thresholds, and disabled runtime. The suite also asserts the 60-second function timeout and 360-second queue visibility settings.
+The 36 plan-only tests cover resource and IAM contracts, encryption, scoped gate access, and disabled activation. The seven [completion-delivery tests](tests/completion_delivery.tftest.hcl) cover optional resource creation, family-scoped routing across revisions, queue submission restrictions, failure routing and alarms, scoped consumer permissions, and rejected scope/family configurations. The five [request-delivery tests](tests/request_delivery.tftest.hcl) cover default-deny submission, exact role allowlisting without grants or activation, and rejection of wildcard, cross-account, and session ARNs. The three [observability cases](tests/observability.tftest.hcl) cover scoped filters/alarms, optional resources, independent age thresholds, and disabled runtime. The suite also asserts the 60-second function timeout and 360-second queue visibility settings.
 
 They verify configured Terraform permissions and relationships, not effective AWS permissions or deployed runtime behavior.
 
@@ -621,7 +648,7 @@ python -m unittest discover \
   -v
 ```
 
-The current suite contains 225 offline Python tests:
+The suite covers 240 offline Python tests.
 
 | Test file | Tests | Coverage |
 |---|---|---|
@@ -633,12 +660,13 @@ The current suite contains 225 offline Python tests:
 | [test_catalog_job_network.py](tests/test_catalog_job_network.py) | 13 | Approved subnet subsets, exact security-group combinations, explicit public-IP disabling, ID syntax and legacy lengths, list size bounds and duplicates, invalid approval context, unsupported fields, and immutable loaded networks. |
 | [test_catalog_job_fargate.py](tests/test_catalog_job_fargate.py) | 10 | Explicit numeric and `LATEST` platform selectors, syntax-only version validation, fixed Fargate launch type, strict integer task count one, required fields, rejection of extra fields and malformed selectors, and immutable loaded settings. |
 | [test_catalog.py](tests/test_catalog.py) | 16 | Complete catalog loading and request resolution, authorization failures, generation checks, external resource approvals, rejection of duplicate JSON fields and invalid sections, inline execution limits, immutable results, empty catalogs, and stable identity across generation, role, and job-intent changes. |
-| [test_admission.py](tests/test_admission.py) | 9 | Four-record transaction shape and conditions, stable storage keys, exact launch snapshots, catalog-text digests, repeatable retry payloads, fresh delivery attempts, duplicate/conflict classification, identity preservation across generation and role changes, slot/accounting scope, resolution denials, and unexpected-record rejection. |
-| [test_admission_executor.py](tests/test_admission_executor.py) | 16 | Exact submission payloads, owner checks, client configuration, acknowledgments after SDK retries, duplicate/conflict lookups, current gate eligibility, cancellation reasons, known rejections, preserved uncertainty, lookup failures, malformed responses/records, and exclusion of record contents and service messages from result representations. |
+| [test_admission.py](tests/test_admission.py) | 9 | Five-record transaction shape and conditions, stable storage keys, exact launch snapshots, catalog-text digests, repeatable retry payloads, fresh delivery attempts, duplicate/conflict classification, identity preservation across generation and role changes, slot/accounting scope, resolution denials, and unexpected-record rejection. |
+| [test_admission_executor.py](tests/test_admission_executor.py) | 18 | Exact submission payloads, owner checks, client configuration, acknowledgments after SDK retries, duplicate/conflict lookups, current gate eligibility, cancellation reasons, known rejections, preserved uncertainty, lookup failures, malformed responses/records, and exclusion of record contents and service messages from result representations. |
 | [test_dispatch.py](tests/test_dispatch.py) | 27 | Conditional claims and result transactions, exact launcher/launch inputs, SDK retry-policy checks, repeated and competing dispatch entries, claim uncertainty, accepted/refused/unknown launches, slot and counter changes, failed result recording, immutable task-lookup creation and conflicts, retained task identifiers, response binding checks, and selective diagnostic evidence. |
 | [test_completion.py](tests/test_completion.py) | 26 | Consistent lookup/request reads, exact task and launch identity, atomic slot release and occupied-count decrement, completion across catalog changes, nonterminal events, early/missing records, duplicate and competing completion, rejected/uncertain writes, lost-acknowledgement redelivery, read failures, and minimal terminal evidence. |
-| [test_broker.py](tests/test_broker.py) | 38 | 22 orchestration tests covering request/duplicate/completion flows, acknowledgement/retry decisions, denials, uncertainty, redelivery, and restricted diagnostics; 16 runtime tests covering fixed configuration, queue/SenderId attribution, exact catalog bytes and independent approvals, launcher credentials and client settings, budget loss, completion independence, bootstrap failures, and pinned SDK request compatibility. |
-| [test_observability.py](tests/test_observability.py) | 21 | Signal classification including malformed completion JSON, immutable task/exit binding, redelivery, unknown outcomes, payload redaction, and logging failures without changing execution decisions. |
+| [test_broker.py](tests/test_broker.py) | 40 | 22 orchestration tests covering request/duplicate/completion flows, acknowledgement/retry decisions, denials, uncertainty, redelivery, and restricted diagnostics; 18 runtime tests covering fixed configuration, queue/SenderId attribution, exact catalog bytes and independent approvals, launcher credentials and client settings, budget loss, completion independence, bootstrap failures, and pinned SDK request compatibility. |
+| [test_evidence.py](tests/test_evidence.py) | 10 | Evidence capture, failure handling, versioned storage and destination scope. |
+| [test_observability.py](tests/test_observability.py) | 22 | Signal classification including malformed completion JSON, immutable task/exit binding, redelivery, unknown outcomes, payload redaction, and logging failures without changing execution decisions. |
 
 Fixed expected hashes in the request-identity, catalog, admission, and dispatch tests guard against accidental changes to persistent key formats. Broker tests connect the actual helpers with simulated protected delivery; completion fixtures use the actual dispatch-generated lookup. Admission tests inspect generated operations and supplied records. Scripted and SDK-stubbed responses model service outcomes; they do not execute DynamoDB conditions, exercise actual HTTP retries, establish AWS transaction atomicity or event authenticity, or launch ECS tasks. The SDK test is required rather than skipped when dependencies are missing.
 

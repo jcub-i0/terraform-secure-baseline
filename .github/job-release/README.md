@@ -31,6 +31,13 @@ must be covered, including gates removed from configuration. Ordinary releases
 cannot delete or replace job tables; retirement/recovery needs its protected path.
 Foundation never reads application Terraform state.
 
+Application, foundation and lifecycle workflows restrict coordinator sessions
+for inspection, execution claims and outcome recording. These sessions deny
+reads and condition checks on `catalog:v1:current` across all gate tables.
+The [admission workflow](../job-admission/README.md#independent-catalog-approval)
+uses a separate session for opening a gate. Keep the session policies attached
+to their respective credential steps.
+
 ## Established releases
 
 1. Close admission; independently fence outstanding launch authority, resolve
@@ -43,7 +50,9 @@ Foundation never reads application Terraform state.
 5. Reserve and claim: the reviewed gate must remain CLOSED/DRAINED, with matching
    initialization and both accounting counters zero. Failed or unknown outcomes
    grant no execution. A retry requires fresh dispatch and review.
-6. After successful deployment, opening remains a separate protected decision.
+6. The claim transaction supersedes the prior deployment for each affected
+   application. After successful deployment, opening requires separate
+   [catalog approval](../job-admission/README.md#independent-catalog-approval).
    Completion never automatically opens a gate or enables delivery.
 
 Generations are SHA-256 of the canonical object containing `schema_version: 1`,
@@ -99,8 +108,9 @@ After initial foundation/application provisioning, run `initialize-closed`,
 `mark-fenced`, and `mark-drained`; change release policy to `DRAINED` and use the
 status generation. Deploy the disabled application to establish the resource
 inventory under that closure, publish/promote its broker package, then deploy the
-promoted package under the same closure. Only that accepted deployment can support
-a later protected open. Bootstrap success alone cannot approve publication/opening.
+promoted package under the same closure. Follow the [package reuse rules](../broker-artifacts/README.md#reusing-a-promoted-zip)
+for later releases. Schema-v2 packages must remain closed pending independent
+catalog authorization. Bootstrap success alone cannot approve publication/opening.
 
 These conditions cover tracked job obligations. Independent fencing, drift,
 service quiescence, effective IAM and runtime behavior still need live qualification.

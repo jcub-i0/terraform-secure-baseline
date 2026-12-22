@@ -19,6 +19,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 import application_release_plan as plan
 import application_release_apply as apply
+import job_launchers
 import release_manifest as rm
 import release_coordinator as rc
 
@@ -52,6 +53,7 @@ def select(raw, applications, identifier, execution):
     # A promoted version is a consumer selection, not publisher authority.
     application = deepcopy(target)
     application.pop('broker_artifact', None)
+    application.pop(job_launchers.SELECTION, None)
     ref = target['execution']['workflow_ref'].split('@', 1)[1]
     rm.require(execution['run_attempt'] == 1 and execution['repository'] == target['execution']['repository']
                and execution['workflow_ref'] == f"{execution['repository']}/.github/workflows/broker-artifact.yml@{ref}"
@@ -66,12 +68,10 @@ def select(raw, applications, identifier, execution):
             'publisher': deepcopy(policy), 'key_prefix': f"broker-artifacts/{target['application_id']}/"}
 
 
-def recipe(selected, raw):
-    value = rm.json_bytes(raw)
-    rm.fields(value, 'schema_version source_release inventory runtime catalog approval', 'INVALID_RELEASE_FILE')
-    rm.require(type(value['schema_version']) is int and value['schema_version'] == 1, 'INVALID_RELEASE_FILE')
-    target = selected['application']
-    operation = value['source_release']
+def _source_proof(target, target_id, operation, catalog):
+    """The build inventory must come from an accepted, drained deployment."""
+    from job_admission import scope as job_scope, generation
+
     binding = operation['binding']
     context = rc.TrustedContext(rm.scope(target), target['coordination']['parameter_name'], frozenset({'status'}))
     controller = rc.Coordinator(rc.MemoryStore(), context, lambda _: None)
@@ -80,23 +80,30 @@ def recipe(selected, raw):
     rm.require(operation['state'] == 'COMPLETED' and operation['outcome'] == 'SUCCEEDED'
                and operation['operation_id'] == rc.operation_id(binding) and operation['binding_sha256'] == rc.digest(binding)
                and binding['kind'] == 'application' and binding['mode'] == 'apply'
-               and binding['target_id'] == selected['application_target']
+               and binding['target_id'] == target_id
                and binding['backend'] == {k: target['backend'][k] for k in ('bucket','key','region','workspace')}
                and binding['executor']['workflow_ref'] == target['execution']['workflow_ref']
                and binding['executor']['repository'] == target['execution']['repository']
                and binding['executor']['job'] == 'apply' and binding['executor']['run_attempt'] == 1,
                'SOURCE_RELEASE_NOT_ACCEPTED')
+    proofs = [proof for proof in binding.get('jobs', []) if proof['scope'] == job_scope(target)]
+    rm.require(binding['schema_version'] == 2 and len(proofs) == 1 and proofs[0]['mode'] == 'DRAINED'
+               and proofs[0]['target_id'] == target_id
+               and catalog['admission_generation'] == generation(proofs[0]['scope'], proofs[0]['initialization_id'], proofs[0]['closure_id']),
+               'SOURCE_RELEASE_CLOSURE_CHANGED')
+    return proofs[0]
+
+
+def recipe(selected, raw):
+    value = rm.json_bytes(raw)
+    rm.fields(value, 'schema_version source_release inventory runtime catalog approval', 'INVALID_RELEASE_FILE')
+    rm.require(type(value['schema_version']) is int and value['schema_version'] == 1, 'INVALID_RELEASE_FILE')
+    target = selected['application']
+    proof = _source_proof(target, selected['application_target'], value['source_release'], value['catalog'])
     approval = value['approval']
     rm.fields(approval, 'uri sha256', 'INVALID_APPROVAL_REFERENCE')
     rm.require(rc.text(approval['uri']) and rc.is_digest(approval['sha256']), 'INVALID_APPROVAL_REFERENCE')
     runtime, catalog, inventory = value['runtime'], value['catalog'], value['inventory']
-    # Publication must use the generation of the drained deployment that supplied
-    # the resource inventory. Bootstrap deployment alone cannot approve a package.
-    from job_admission import scope as job_scope, generation
-    proofs = [proof for proof in binding.get('jobs', []) if proof['scope'] == job_scope(target)]
-    rm.require(binding['schema_version'] == 2 and len(proofs) == 1 and proofs[0]['mode'] == 'DRAINED'
-               and catalog['admission_generation'] == generation(proofs[0]['scope'], proofs[0]['initialization_id'], proofs[0]['closure_id']),
-               'SOURCE_RELEASE_CLOSURE_CHANGED')
     fields = 'schema_version application_id environment function_arn ledger_table_arn request_queue_arn completion_queue_arn requests'
     rm.fields(runtime, fields + (' evidence_capture' if 'evidence_capture' in runtime else ''), 'INVALID_RUNTIME')
     if runtime.get('evidence_capture') is not None:
@@ -117,8 +124,8 @@ def recipe(selected, raw):
     rm.require(type(runtime['schema_version']) is int and runtime['schema_version'] == 1
                and all(runtime[k] == v for k,v in expected.items())
                and runtime['requests']['gate_table_arn'] == f'{scope}:dynamodb:{regional}:table/{name}-job-admission-gate', 'RUNTIME_SCOPE_CHANGED')
-    rm.require(proofs[0]['tables']['gate']['table_arn'] == runtime['requests']['gate_table_arn']
-               and proofs[0]['tables']['ledger']['table_arn'] == runtime['ledger_table_arn'], 'SOURCE_JOB_TABLES_CHANGED')
+    rm.require(proof['tables']['gate']['table_arn'] == runtime['requests']['gate_table_arn']
+               and proof['tables']['ledger']['table_arn'] == runtime['ledger_table_arn'], 'SOURCE_JOB_TABLES_CHANGED')
     approvals = runtime['requests']['catalog_approvals']
     rm.fields(approvals, 'approved_cluster_arn approved_private_subnet_ids approved_security_groups_by_job', 'INVALID_NETWORK_APPROVAL')
     parsed = load_catalog(rc.canonical(catalog).decode(), approved_cluster_arn=approvals['approved_cluster_arn'],
@@ -187,15 +194,17 @@ def build(selected, value, execution, vendor, root=ROOT):
     sources = {p.name:exact_file(root,p.relative_to(root).as_posix()) for p in sorted(source.glob('*.py'))}
     rm.require(sources and not set(sources) & set(files) and not {'runtime.json','catalog.json'} & set(files), 'PACKAGE_SOURCE_COLLISION')
     files.update(sources)
-    files['runtime.json'], files['catalog.json'] = rc.canonical(value['runtime']), rc.canonical(value['catalog'])
+    # The executable contains trusted constraints only. Retain the reviewed
+    # catalog as build evidence outside the ZIP, never as launch authority.
+    files['runtime.json'] = rc.canonical(value['runtime'])
     package = zip_bytes(files)
-    candidate = {'schema_version':1, 'execution_allowed':False, 'target_id':selected['id'],
+    candidate = {'schema_version':2, 'execution_allowed':False, 'target_id':selected['id'],
                  'selection_sha256':rc.digest(selected), 'release_sha256':rc.digest(value),
                  'application_id':selected['application']['application_id'], 'environment':selected['application']['environment'],
                  'account_id':selected['application']['account_id'], 'region':selected['application']['region'],
                  'source_release':value['source_release'], 'inventory':value['inventory'], 'approval':value['approval'],
-                 'admission_generation':value['catalog']['admission_generation'],
-                 'runtime_sha256':rm.sha256(files['runtime.json']), 'catalog_sha256':rm.sha256(files['catalog.json']),
+                 'build_catalog':value['catalog'], 'catalog_sha256':rc.digest(value['catalog']),
+                 'runtime_sha256':rm.sha256(files['runtime.json']),
                  'zip_sha256':rm.sha256(package), 'source_files':{k:rm.sha256(v) for k,v in sources.items()},
                  'sdk_lock_sha256':rm.sha256(exact_file(root,'modules/ecs_job_broker/lambda/requirements-sdk.lock')),
                  'build':{k:execution[k] for k in ('repository','workflow_ref','workflow_sha','commit_sha','run_id','run_attempt')}}
@@ -231,6 +240,10 @@ def publish(selected, value, execution, package, candidate, expected_digest, s3)
                and candidate['selection_sha256'] == rc.digest(selected) and candidate['release_sha256'] == rc.digest(value)
                and candidate['build'] == {k:execution[k] for k in ('repository','workflow_ref','workflow_sha','commit_sha','run_id','run_attempt')},
                'CANDIDATE_CHANGED')
+    rm.require(type(candidate['schema_version']) is int and candidate['schema_version'] == 2
+               and candidate['execution_allowed'] is False
+               and candidate['target_id'] == selected['id'], 'INVALID_BUILD_CANDIDATE')
+    _package_recipe(selected, candidate, package)
     storage = selected['application']['artifacts']
     prefix = f"{selected['key_prefix']}{execution['run_id']}/1/"
     package_ref = put_version(s3, storage, prefix+'broker.zip', package, 'application/zip')
@@ -244,9 +257,10 @@ def validate_promotion(target):
     rm.fields(promotion, 'manifest receipt', 'INVALID_PROMOTION')
     manifest, receipt = promotion['manifest'], promotion['receipt']
     rm.fields(receipt, 'schema_version execution_allowed status package manifest', 'INVALID_PUBLICATION_RECEIPT')
+    version = manifest['schema_version']
     rm.require(type(receipt['schema_version']) is int and receipt['schema_version'] == 1
                and receipt['execution_allowed'] is False and receipt['status'] == 'CANDIDATE_PUBLISHED'
-               and manifest['schema_version'] == 1 and manifest['execution_allowed'] is False
+               and type(version) is int and version in (1, 2) and manifest['execution_allowed'] is False
                and receipt['package'] == manifest['package'] and receipt['manifest']['sha256'] == rc.digest(manifest)
                and manifest['zip_sha256'] == receipt['package']['sha256']
                and all(manifest[k] == target[k] for k in ('application_id','environment','account_id','region')),
@@ -258,8 +272,17 @@ def validate_promotion(target):
         rm.require(reference['bucket'] == target['artifacts']['bucket'] and reference['key'] == prefix+filename
                    and rc.text(reference['version_id']) and reference['version_id'] != 'null'
                    and rc.is_digest(reference['sha256']), 'PROMOTED_OBJECT_CHANGED')
-    rm.require(all(rc.is_digest(manifest[k]) for k in ('runtime_sha256','catalog_sha256','sdk_lock_sha256')),
+    rm.require(all(rc.is_digest(manifest[k]) for k in ('runtime_sha256','catalog_sha256','sdk_lock_sha256','release_sha256')),
                'INVALID_PROMOTED_DIGEST')
+    if version == 1:
+        rm.require(job_launchers.SELECTION not in target
+                   and 'build_catalog' not in manifest and rc.text(manifest.get('admission_generation')),
+                   'INVALID_LEGACY_PROMOTION')
+    else:
+        catalog = _build_catalog(manifest)
+        inventory = manifest['inventory']['jobs']
+        rm.require(inventory == {k: job['binding'] for k, job in catalog['jobs'].items()}, 'JOB_IDENTITIES_CHANGED')
+        job_launchers.validate_selection(target, inventory)
     binding = manifest['source_release']['binding']
     rm.require(manifest['source_release']['state'] == 'COMPLETED' and manifest['source_release']['outcome'] == 'SUCCEEDED'
                and binding['scope'] == rm.scope(target) and binding['kind'] == 'application'
@@ -267,12 +290,35 @@ def validate_promotion(target):
     return promotion
 
 
-def promoted_inputs(target, source, foundation, generation):
+def _build_catalog(manifest):
+    catalog = manifest.get('build_catalog')
+    rm.require('admission_generation' not in manifest and isinstance(catalog, dict)
+               and rc.digest(catalog) == manifest['catalog_sha256'], 'BUILD_CATALOG_CHANGED')
+    return catalog
+
+
+def promoted_inputs(target, source, foundation, generation, *, target_id=None, proof=None):
+    """Select only a pinned ZIP. Release inputs never select a catalog or authorize opening."""
     promotion = validate_promotion(target)
     manifest = promotion['manifest']
-    rm.require(manifest['source_release']['binding']['source_revision'] == source['revision']
-               and manifest['source_release']['binding']['foundation'] == foundation
-               and generation == manifest['admission_generation'], 'STALE_BROKER_APPROVAL')
+    binding = manifest['source_release']['binding']
+    rm.require(binding['foundation'] == foundation, 'STALE_BROKER_APPROVAL')
+    if manifest['schema_version'] == 1:
+        # Legacy executables contain release data. Never reuse them for a new release.
+        rm.require(binding['source_revision'] == source['revision'] and generation == manifest['admission_generation'],
+                   'STALE_BROKER_APPROVAL')
+    else:
+        from job_admission import generation as generation_for
+        original = _source_proof(target, target_id, manifest['source_release'], manifest['build_catalog'])
+        # prepare_plan validates the current application proof before selection.
+        # A new closure may change the generation, but cannot replace the gate,
+        # ledger, initialization, or the policy under which they were reviewed.
+        rm.require(proof is not None and proof['mode'] == 'DRAINED'
+                   and all(proof[k] == original[k] for k in ('scope','target_id','policy_sha256','tables','initialization_id'))
+                   and (proof == original or (proof['closure_id'] != original['closure_id']
+                                              and proof['gate_revision'] > original['gate_revision']))
+                   and generation == generation_for(proof['scope'], proof['initialization_id'], proof['closure_id']),
+                   'BROKER_JOB_PROOF_CHANGED')
     return {k:promotion['receipt']['package'][k] for k in ('bucket','key','version_id')}
 
 
@@ -284,29 +330,48 @@ def fetch_promoted(target, s3):
     rm.require(len(body) <= MAX_PACKAGE and response.get('VersionId') == reference['version_id']
                and response.get('ServerSideEncryption') == 'aws:kms' and response.get('SSEKMSKeyId') == target['artifacts']['kms_key_id']
                and rm.sha256(body) == reference['sha256'], 'PROMOTED_PACKAGE_CHANGED')
+    selected = {'application':target, 'application_target':manifest['source_release']['binding']['target_id']}
+    return _package_recipe(selected, manifest, body)
+
+
+def _package_recipe(selected, manifest, body):
+    """Verify the exact reviewed recipe at both publication and Apply."""
     with ZipFile(BytesIO(body)) as archive:
         entries = archive.infolist()
         rm.require(sum(item.file_size for item in entries) <= MAX_PACKAGE and len({item.filename for item in entries}) == len(entries), 'INVALID_PACKAGE_ENTRIES')
         for item in entries:
             rm.relative_path(item.filename)
             rm.require((item.external_attr >> 16) & 0o170000 != 0o120000, 'PACKAGE_SYMLINK')
-        runtime, catalog = archive.read('runtime.json'), archive.read('catalog.json')
+        legacy = manifest['schema_version'] == 1
+        rm.require(('catalog.json' in archive.namelist()) == legacy and 'runtime.json' in archive.namelist(),
+                   'PACKAGE_LAYOUT_CHANGED')
+        runtime = archive.read('runtime.json')
+        catalog = archive.read('catalog.json') if legacy else rc.canonical(_build_catalog(manifest))
     rm.require(rm.sha256(runtime) == manifest['runtime_sha256'] and rm.sha256(catalog) == manifest['catalog_sha256'], 'PACKAGE_CONFIGURATION_CHANGED')
-    value = {k:manifest[k] for k in ('schema_version','source_release','inventory','approval')}
-    value.update(runtime=rm.json_bytes(runtime), catalog=rm.json_bytes(catalog))
-    recipe({'application':target,'application_target':manifest['source_release']['binding']['target_id']}, rc.canonical(value))
-    return value
+    value = {k:manifest[k] for k in ('source_release','inventory','approval')}
+    value.update(schema_version=1, runtime=rm.json_bytes(runtime), catalog=rm.json_bytes(catalog))
+    rm.require(rc.digest(value) == manifest['release_sha256'], 'BUILD_RECIPE_CHANGED')
+    return recipe(selected, rc.canonical(value))
 
 
-def check_deployment(values, prepared, value):
+def check_deployment(values, prepared, value, *, output_changes=None, resource_changes=(), applied=False):
     # A new Lambda makes the aggregate broker output unknown during Plan.
     # Require only established inventory outputs; inspect queue/ledger resources
     # directly and check the new function's known configuration below.
-    outputs = {k:values['outputs'][k]['value'] for k in ('jobs','scheduler','job_infrastructure','foundation')}
-    jobs = outputs['jobs']
-    bindings = {k:{'task_definition_arn':j['task_definition']['arn'], 'execution_role_arn':j['execution_role']['arn'],
-                   'task_role_arn':j['task_role']['arn'], 'launcher_role_arn':j['launcher_role']['arn']} for k,j in jobs.items()}
-    rm.require(bindings == value['inventory']['jobs'], 'PLANNED_JOB_IDENTITIES_CHANGED')
+    outputs = {k:values['outputs'][k]['value'] for k in ('scheduler','job_infrastructure','foundation')}
+    manifest = prepared['resolved']['configuration']['broker_artifact']['manifest']
+    if manifest['schema_version'] == 2:
+        rm.require(manifest['inventory'] == value['inventory'], 'PLANNED_JOB_IDENTITIES_CHANGED')
+        job_launchers.verify(values, prepared, output_changes=output_changes,
+                             resource_changes=resource_changes, applied=applied)
+    else:
+        jobs = values['outputs']['jobs']['value']
+        bindings = {k:{'task_definition_arn':j['task_definition']['arn'], 'execution_role_arn':j['execution_role']['arn'],
+                       'task_role_arn':j['task_role']['arn'], 'launcher_role_arn':j['launcher_role']['arn']} for k,j in jobs.items()}
+        rm.require(bindings == value['inventory']['jobs'], 'PLANNED_JOB_IDENTITIES_CHANGED')
+        if 'launcher_task_definition_arns' in values['outputs']:
+            rm.require(values['outputs']['launcher_task_definition_arns'].get('value') ==
+                       {k: b['task_definition_arn'] for k, b in bindings.items()}, 'LAUNCHER_SELECTION_CHANGED')
     roles = outputs['scheduler']['execution_roles']
     producers = value['inventory']['producer_roles']
     rm.require(all(producers.get(role['arn']) == role['unique_id'] for role in roles.values())

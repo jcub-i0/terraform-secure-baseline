@@ -86,16 +86,16 @@
   "inventory": {
     "jobs": {
       "archive": {
-        "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/archive:17",
-        "launcher_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-launcher",
-        "execution_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-execution",
-        "task_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-task"
+        "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-dev-reports-job-archive:17",
+        "launcher_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-archive-launcher",
+        "execution_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-archive-ecs-execution",
+        "task_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-archive-ecs-task"
       },
       "report": {
-        "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/report:17",
-        "launcher_role_arn": "arn:aws:iam::123456789012:role/jobs/report-launcher",
-        "execution_role_arn": "arn:aws:iam::123456789012:role/jobs/report-execution",
-        "task_role_arn": "arn:aws:iam::123456789012:role/jobs/report-task"
+        "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-dev-reports-job-report:17",
+        "launcher_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-report-launcher",
+        "execution_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-report-ecs-execution",
+        "task_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-report-ecs-task"
       }
     },
     "producer_roles": {
@@ -139,10 +139,10 @@
     "jobs": {
       "archive": {
         "binding": {
-          "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/archive:17",
-          "launcher_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-launcher",
-          "execution_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-execution",
-          "task_role_arn": "arn:aws:iam::123456789012:role/jobs/archive-task"
+          "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-dev-reports-job-archive:17",
+          "launcher_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-archive-launcher",
+          "execution_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-archive-ecs-execution",
+          "task_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-archive-ecs-task"
         },
         "network": {
           "subnet_ids": [
@@ -165,10 +165,10 @@
       },
       "report": {
         "binding": {
-          "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/report:17",
-          "launcher_role_arn": "arn:aws:iam::123456789012:role/jobs/report-launcher",
-          "execution_role_arn": "arn:aws:iam::123456789012:role/jobs/report-execution",
-          "task_role_arn": "arn:aws:iam::123456789012:role/jobs/report-task"
+          "task_definition_arn": "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-dev-reports-job-report:17",
+          "launcher_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-report-launcher",
+          "execution_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-report-ecs-execution",
+          "task_role_arn": "arn:aws:iam::123456789012:role/unit-dev-reports-report-ecs-task"
         },
         "network": {
           "subnet_ids": [

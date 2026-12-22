@@ -59,10 +59,12 @@ resource identity, network approvals and producer ownership. A matching digest i
 not proof of live AWS configuration. References are not fetched automatically.
 Do not include PII, credentials, secret values, plan contents or raw state.
 
-The builder installs only hash-locked binary SDK wheels, packages approved Python
-source and exact generated `runtime.json`/`catalog.json` bytes, and emits a
-candidate manifest. It has no AWS/OIDC authority. A separate job verifies the
-exact build-artifact handoff before using publisher credentials.
+The builder packages approved Python source, hash-locked binary SDK dependencies
+and canonical `runtime.json`. The ZIP excludes `catalog.json`. The schema-v2
+manifest retains the reviewed `build_catalog`, its canonical SHA-256 and the
+complete recipe digest as build evidence. Publication and Apply reconstruct
+and validate that recipe against the ZIP. The runtime never consumes the
+manifest as an approved catalog. The builder has no AWS/OIDC authority.
 
 ## Publication and protected promotion
 
@@ -86,13 +88,67 @@ Before a fresh application release, authorized platform review must:
    foundation Lambda environment key separately. Bootstrap updates the existing
    identity/boundary grants and the bucket/key reader restrictions.
 3. Put `{ "manifest": <published manifest>, "receipt": <publication receipt> }`
-   in the protected application target's optional `broker_artifact` field.
-4. Use a fresh reviewed application Plan/Apply. The application source revision,
-   foundation publication/epoch and admission generation must still match. The
-   runner checks package bytes and deployed/planned job/producer identities;
-   unknown or changed identities require a new candidate. Scheduler role IDs are
-   checked against Terraform outputs; externally owned on-demand role IDs still
-   require current protected review/qualification.
+   in the protected application target's optional `broker_artifact` field. For a
+   v2 manifest, review and supply the launcher selection below in the same target.
+4. Use a fresh reviewed application Plan/Apply. The runner checks package bytes
+   and deployed/planned job and producer identities. Scheduler role IDs are
+   checked against Terraform outputs. Externally owned on-demand role IDs still
+   require current protected review and qualification.
+
+### Reusing a promoted ZIP
+
+For v2, keep the exact approved object version when only application source or
+the drained closure changes. The foundation publication and eligibility epoch,
+application scope, job policy, table incarnations and initialization must still
+match. Plan requires the original drained proof or a later closure with a higher
+gate revision, and the generation derived from the current proof. The release
+manifest binds the current source and proof independently of the package build.
+Changing worker revisions leaves ZIP bytes stable.
+
+### Selecting launcher revisions
+
+For a v2 package, add this field **beside** `broker_artifact` in the protected
+application-release target. Keep it out of application-supplied inputs.
+
+```json
+{
+  "approved_launcher_task_definition_arns": {
+    "archive": "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-dev-reports-job-archive:17",
+    "report": "arn:aws:ecs:us-east-1:123456789012:task-definition/unit-dev-reports-job-report:17"
+  }
+}
+```
+
+Pin each current job to its independently reviewed, exact revision. Exclude
+retired families. Keep the selection unchanged while registering a new worker.
+After verifying the registered definition, image digests, roles and runtime
+settings, promote it by changing that job's pin in a fresh reviewed release.
+To roll back, select a retained, verified revision and repeat the review.
+Both operations reuse the approved ZIP version and change the saved-plan inputs.
+
+Plan, saved-plan verification and applied-state acceptance check the launcher
+output and rendered inline policy against the protected selection, cluster and
+approved roles. Terraform may mark the new registration ARN unknown during Plan.
+The applied state must contain an exact revision in the same family. A newly
+registered revision grants no automatic launcher permission. Legacy packages
+keep their original registration checks and omit the selection field.
+
+For v2, every standalone inline policy must have a known target role during
+Plan. Role names are compared without regard to case. Each launcher must have
+one approved inline policy. Terraform can also report it on the role itself.
+The verifier accepts the same named grant or, during promotion and rollback,
+the previous revision only when the saved plan proves the role is unchanged
+and that exact policy is being updated in place. The standalone grant must
+always match the selected revision. Extra grants block the release.
+
+**Keep delivery disabled.** Both formats require [independent catalog approval](../job-admission/README.md#independent-catalog-approval)
+before opening. The gate controller checks the approval against the current
+deployment. The updated broker verifies it at request time and ignores any
+embedded catalog. Existing ZIPs retain their original code. Promote the updated
+executable through the protected package procedure before relying on these checks.
+Independent publication and effective runtime enforcement still need qualification.
+Legacy v1 ZIPs retain their embedded catalog and exact source, foundation and
+generation checks. The two formats cannot be interchanged.
 
 Application inputs cannot select their own package. An approved package may create
 the Lambda and its mappings, but concurrency remains zero, mappings and schedules

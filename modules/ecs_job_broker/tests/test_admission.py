@@ -5,13 +5,17 @@ import hashlib
 import json
 import unittest
 
+from boto3.dynamodb.types import TypeSerializer
+
 from admission import (
     ExistingRequestDisposition as Disposition,
     InvalidLedgerRecord,
+    _key,
     classify_existing_request,
     prepare_admission,
 )
 from catalog import load_catalog
+from catalog_approval import verify_approval
 from producer_authorization import UnauthorizedProducer
 from request_schema import RejectedRequest
 
@@ -69,14 +73,53 @@ class AdmissionTests(unittest.TestCase):
             "ledger_table_arn": "arn:aws:dynamodb:us-east-1:123456789012:table/ledger",
         }
 
-    def prepare(self, *, body=None, document=None, **context):
-        catalog = load_catalog(
-            json.dumps(self.document if document is None else document),
-            **self.approvals,
+    def approval_items(self, document=None, raw=None):
+        """Independent synthetic control records in DynamoDB wire format."""
+        doc = self.document if document is None else document
+        text = json.dumps(doc) if raw is None else raw
+        scope = {k: doc[k] for k in ("application_id", "environment")}
+        scope.update(account_id="123456789012", region="us-east-1")
+        tables = {k: {"table_arn": self.context[k + "_table_arn"], "table_id": k + "-id"}
+                  for k in ("gate", "ledger")}
+        reference = {"uri": "s3://evidence/révision", "sha256": "a" * 64}
+        binding = {
+            "foundation": {"eligibility_epoch": 2, "publication": {
+                "name": "/unit/test/contracts/foundation/v1",
+                "arn": "arn:aws:ssm:us-east-1:123456789012:parameter/unit/test/contracts/foundation/v1",
+                "version": 1, "foundation_revision": "a" * 40,
+                "raw_value_sha256": "b" * 64, "terraform_value_sha256": "c" * 64,
+            }},
+            "deployment_operation_id": "a" * 64, "deployment_binding_sha256": "b" * 64,
+            "application_target_sha256": "c" * 64, "promotion_sha256": "d" * 64,
+            "deployment_workflow_sha": "e" * 40, "source_revision": "f" * 40,
+            "package": {"bucket": "b", "key": "broker.zip", "version_id": "1", "sha256": "f" * 64},
+            "admission_generation": doc["admission_generation"], "qualification_reference": reference,
+            "catalog_sha256": hashlib.sha256(text.encode()).hexdigest(), "proof_sha256": "b" * 64,
+        }
+        common = {"schema_version": 1, "initialization_id": "c" * 64,
+                  "execution_ledger_arn": self.context["ledger_table_arn"],
+                  "admission_generation": binding["admission_generation"], "catalog_sha256": binding["catalog_sha256"]}
+        gate = dict(common, pk=_key("gate", doc["application_id"], doc["environment"]),
+                    record_type="GATE", state="OPEN", revision=3, closure=None,
+                    approval_binding=binding, tables=tables, scope=scope, updated_at="synthetic",
+                    last_decision={"decision_id": "d" * 64, "reference": reference})
+        digest = hashlib.sha256(json.dumps(binding, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        row = dict(common, pk="catalog:v1:current", record_type="APPROVED_CATALOG", state="APPROVED",
+                   gate_revision=3, proof_sha256="b" * 64, approval_sha256=digest, catalog_json=text)
+        return tuple(TypeSerializer().serialize(item)["M"] for item in (gate, row))
+
+    def prepare(self, *, body=None, document=None, raw=None, **context):
+        doc = self.document if document is None else document
+        ctx = self.context | context
+        gate, row = self.approval_items(doc, raw)
+        approval = verify_approval(
+            gate, row, gate_key=gate["pk"]["S"], gate_table_arn=ctx["gate_table_arn"],
+            ledger_table_arn=ctx["ledger_table_arn"], application_id=doc["application_id"],
+            environment=doc["environment"], catalog_approvals=self.approvals,
         )
         return prepare_admission(
-            json.dumps(self.body if body is None else body), catalog=catalog,
-            **(self.context | context),
+            json.dumps(self.body if body is None else body), approval=approval,
+            producer_role_id=ctx["producer_role_id"], owner_invocation_id=ctx["owner_invocation_id"],
         )
 
     @staticmethod
@@ -91,30 +134,32 @@ class AdmissionTests(unittest.TestCase):
             result.append(action.get("Key", action.get("Item"))["pk"]["S"])
         return result
 
-    def test_transaction_reserves_all_four_records_with_fail_closed_conditions(self):
+    def test_transaction_reserves_all_five_records_with_fail_closed_conditions(self):
         prepared = self.prepare()
         transaction = prepared.transaction_request()
         actions = transaction["TransactItems"]
         self.assertEqual([list(action) for action in actions], [
-            ["ConditionCheck"], ["Put"], ["Update"], ["Update"],
+            ["ConditionCheck"], ["Put"], ["Update"], ["Update"], ["ConditionCheck"],
         ])
         self.assertEqual(self.keys(prepared), [
             "gate:v1:c25d7c931854b79548ce28775a893df3ab15f601b01307cc4d65efc47d2f3c6d",
             "request:v1:3d2dd2214fdbb685d3cc5512bb81ac451b936fea84a9573bd41050aff9817a82",
             "slot:v1:6725f476c8e2fd97c8b0b8b3e0c015644c4d30b18ee708affcc742a8af579bd8",
             "accounting:v1:c25d7c931854b79548ce28775a893df3ab15f601b01307cc4d65efc47d2f3c6d",
+            "catalog:v1:current",
         ])
-        gate, request, slot, accounting = [next(iter(a.values())) for a in actions]
+        gate, request, slot, accounting, catalog = [next(iter(a.values())) for a in actions]
         self.assertEqual(gate["TableName"], self.context["gate_table_arn"])
         for action in (request, slot, accounting):
             self.assertEqual(action["TableName"], self.context["ledger_table_arn"])
-        self.assertEqual(gate["ConditionExpression"],
-                         "#version = :version AND #kind = :kind AND #state = :open "
-                         "AND #generation = :generation AND #digest = :digest "
-                         "AND #ledger = :ledger")
-        self.assertEqual(gate["ExpressionAttributeValues"][":open"], {"S": "OPEN"})
-        self.assertEqual(gate["ExpressionAttributeValues"][":ledger"],
-                         {"S": self.context["ledger_table_arn"]})
+        for check, item in zip((gate, catalog), self.approval_items(), strict=True):
+            self.assertEqual(check["TableName"], self.context["gate_table_arn"])
+            self.assertEqual(check["Key"], {"pk": item["pk"]})
+            actual = {}
+            for clause in check["ConditionExpression"].split(" AND "):
+                name, value = clause.split(" = ")
+                actual[check["ExpressionAttributeNames"][name]] = check["ExpressionAttributeValues"][value]
+            self.assertEqual(actual, item)
         self.assertEqual(request["ConditionExpression"], "attribute_not_exists(#pk)")
         self.assertEqual(slot["ConditionExpression"],
                          "attribute_not_exists(#pk) OR "
@@ -128,8 +173,11 @@ class AdmissionTests(unittest.TestCase):
                          {"S": prepared.attempt_id})
         self.assertEqual(accounting["ConditionExpression"],
                          "attribute_exists(#pk) AND #version = :version "
-                         "AND #kind = :kind AND #pending >= :zero "
+                         "AND #kind = :kind AND #init = :init AND #scope = :scope "
+                         "AND #pending >= :zero "
                          "AND #occupied >= #pending")
+        for alias, name in ((":init", "initialization_id"), (":scope", "scope")):
+            self.assertEqual(accounting["ExpressionAttributeValues"][alias], self.approval_items()[0][name])
         self.assertEqual(accounting["UpdateExpression"],
                          "ADD #pending :one, #occupied :one")
         self.assertEqual(accounting["ExpressionAttributeValues"][":one"], {"N": "1"})
@@ -176,10 +224,9 @@ class AdmissionTests(unittest.TestCase):
                 catalog = load_catalog(text, **self.approvals)
                 expected = hashlib.sha256(text.encode("utf-8")).hexdigest()
                 self.assertEqual(catalog.source_sha256, expected)
-                prepared = prepare_admission(json.dumps(self.body), catalog=catalog,
-                                             **self.context)
+                prepared = self.prepare(raw=text)
                 gate = prepared.transaction_request()["TransactItems"][0]["ConditionCheck"]
-                self.assertEqual(gate["ExpressionAttributeValues"][":digest"], {"S": expected})
+                self.assertEqual(gate["ExpressionAttributeValues"][":catalog_sha256"], {"S": expected})
                 self.assertEqual(self.request_item(prepared)["catalog_sha256"], {"S": expected})
 
     def test_retry_payload_is_stable_but_new_delivery_has_a_new_attempt(self):
@@ -248,7 +295,8 @@ class AdmissionTests(unittest.TestCase):
         for field in ("application_id", "environment"):
             document = deepcopy(self.document)
             document[field] = "other"
-            self.assertTrue(set(self.keys(original)).isdisjoint(self.keys(self.prepare(document=document))))
+            # The fixed catalog key is local to its protected per-application gate table.
+            self.assertTrue(set(self.keys(original)[:4]).isdisjoint(self.keys(self.prepare(document=document))[:4]))
 
     def test_resolution_denials_prevent_preparation(self):
         with self.assertRaises(UnauthorizedProducer):

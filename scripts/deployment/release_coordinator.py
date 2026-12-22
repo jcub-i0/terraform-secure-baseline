@@ -377,13 +377,16 @@ class Coordinator:
             require(binding["foundation"] is None, "INVALID_FOUNDATION_BINDING")
 
     def _environment(self, record):
-        require(set(record) == ENVIRONMENT_FIELDS | ({"active_lifecycle_id"} if record.get("schema_version") == 2 else set())
+        require(set(record) - {"job_execution_claims"} == ENVIRONMENT_FIELDS | ({"active_lifecycle_id"} if record.get("schema_version") == 2 else set())
                 and record["pk"] == "ENVIRONMENT"
                 and type(record["schema_version"]) is int and record["schema_version"] in {1, 2}
                 and record["scope"] == self.scope and integer(record["revision"])
                 and integer(record["eligibility_epoch"]) and text(record["updated_at"])
                 and (record["active_operation_id"] is None or is_digest(record["active_operation_id"])),
                 "INVALID_ENVIRONMENT_RECORD")
+        claims = record.get("job_execution_claims", {})
+        require(isinstance(claims, dict) and all(text(app) and is_digest(operation_id)
+                for app, operation_id in claims.items()), "INVALID_JOB_EXECUTION_CLAIMS")
         if record["schema_version"] == 2:
             owner = record["active_lifecycle_id"]
             require(owner is None or (is_digest(owner) and record["eligibility"] == "BLOCKED"),
@@ -572,6 +575,13 @@ class Coordinator:
                 else:
                     require(environment["eligibility"] == "BLOCKED", "FOUNDATION_MUTATION_NOT_BLOCKED")
                 changed.update(state="EXECUTION_CLAIMED", execution_claim_id=str(uuid.uuid4()))
+                # Claim and supersession commit together, before effects are
+                # possible. Recovery cannot resurrect a previously accepted
+                # deployment. Unrelated applications retain their own history.
+                if binding["kind"] == "application" and binding["jobs"]:
+                    claims = updated.setdefault("job_execution_claims", {})
+                    for proof in binding["jobs"]:
+                        claims[proof["scope"]["application_id"]] = identifier
             elif command == "cancel-before-execution":
                 if operation["state"] != "RESERVED":
                     return result("REJECTED", "EXECUTION_MAY_HAVE_STARTED")
@@ -632,6 +642,7 @@ class Coordinator:
             return self._result(command, "ERROR", "INVALID_INPUT_OR_RECORD", identifier)
 
     def _block(self, environment):
+        environment.pop("job_execution_claims", None)
         environment.update(eligibility="BLOCKED", publication=None,
                            eligibility_epoch=environment["eligibility_epoch"] + 1)
 

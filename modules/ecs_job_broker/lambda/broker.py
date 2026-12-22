@@ -1,7 +1,8 @@
 """Broker orchestration and Lambda bootstrap; activation requires protected AWS delivery.
 
-The platform-approved ZIP contains this module, requirements-sdk.txt's installed
-dependencies, runtime.json and catalog.json. runtime.json supplies schema_version
+The platform-approved ZIP contains this module, installed SDK dependencies and
+runtime.json. Requests use the live gate and approved catalog, even if the ZIP
+contains a legacy catalog.json. runtime.json supplies schema_version
 1, application_id, environment, the unqualified function_arn, ledger_table_arn,
 request_queue_arn, completion_queue_arn (null until provisioned), and a requests
 object containing gate_table_arn and catalog_approvals. The latter has the same
@@ -23,8 +24,8 @@ import json
 from pathlib import Path
 
 from admission import launch_matches, prepare_admission
-from admission_executor import AdmissionOutcome, admission_client_config, execute_admission
-from catalog import InvalidCatalog, load_catalog
+from admission_executor import AdmissionOutcome, admission_client_config, execute_admission, read_approved_catalog
+from catalog import InvalidCatalog
 from completion import CompletionOutcome, _string, record_task_completion
 from dispatch import LaunchOutcome, WriteOutcome, dispatch_admitted
 from observability import emit_result, terminal_diagnostics
@@ -162,13 +163,13 @@ def _duplicate_result(admitted, prepared):
 def process_delivery(
     delivery: AuthenticatedDelivery, *, application_id: str, environment: str,
     owner_invocation_id: str, ledger_table_arn: str, ledger_client,
-    catalog_json=None, catalog_approvals=None, gate_table_arn=None,
+    catalog_approvals=None, gate_table_arn=None,
     launcher_client_factory=None, check_budget=None, evidence_capture=None,
 ) -> DeliveryResult:
     """Connect existing helpers for one authenticated delivery, without loops.
 
-    Scope, catalog bytes/approvals, table ARNs, invocation ID and clients must
-    come from protected runtime context. Requests load the supplied catalog;
+    Scope, resource approvals, table ARNs, invocation ID and clients must
+    come from protected runtime context. Requests load the current approval;
     completion does not depend on the current catalog, gate or launcher setup.
     Clients retain the helpers' approved retry/identity contracts. lambda_handler
     supplies SDK clients and a remaining-time guard; callers using this helper
@@ -214,13 +215,14 @@ def process_delivery(
         )
 
     try:
-        catalog = load_catalog(catalog_json, **(catalog_approvals or {}))
-        if (catalog.application_id, catalog.environment) != (application_id, environment):
-            return DeliveryResult(Disposition.RETRY, "CATALOG_SCOPE_MISMATCH")
+        approval = read_approved_catalog(
+            client=ledger_client, application_id=application_id, environment=environment,
+            gate_table_arn=gate_table_arn, ledger_table_arn=ledger_table_arn,
+            catalog_approvals=catalog_approvals, check_budget=check_budget,
+        )
         prepared = prepare_admission(
-            delivery.body, catalog=catalog, producer_role_id=delivery.producer_role_id,
-            owner_invocation_id=owner_invocation_id, gate_table_arn=gate_table_arn,
-            ledger_table_arn=ledger_table_arn,
+            delivery.body, approval=approval, producer_role_id=delivery.producer_role_id,
+            owner_invocation_id=owner_invocation_id,
         )
     except InvalidCatalog:
         return DeliveryResult(Disposition.RETRY, "INVALID_CATALOG")
@@ -401,8 +403,6 @@ def _bootstrap_runtime(config, function, delivery, context, check_budget):
         _scoped_resource(approvals["approved_cluster_arn"], function, "ecs", "cluster/")
         runtime.update(
             gate_table_arn=gate,
-            # Decode bytes directly: universal-newline translation changes the digest.
-            catalog_json=(_PACKAGE_ROOT / "catalog.json").read_bytes().decode("utf-8"),
             catalog_approvals={
                 "approved_cluster_arn": approvals["approved_cluster_arn"],
                 "approved_private_subnet_ids": frozenset(approvals["approved_private_subnet_ids"]),

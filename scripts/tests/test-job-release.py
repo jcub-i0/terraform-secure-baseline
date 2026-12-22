@@ -127,6 +127,71 @@ class JobReleaseTests(unittest.TestCase):
         self.assertEqual(self.execute('reserve')['status'], 'REJECTED')
         self.assertIsNone(self.store.records['ENVIRONMENT']['active_operation_id'])
 
+    def test_only_a_committed_claim_supersedes_its_own_application(self):
+        previous = {'billing': '1' * 64, 'reports': '2' * 64}
+        self.store.records['ENVIRONMENT']['job_execution_claims'] = deepcopy(previous)
+        self.assertEqual(self.execute('reserve')['status'], 'COMMITTED')
+        self.assertEqual(self.store.records['ENVIRONMENT']['job_execution_claims'], previous)
+        self.assertEqual(self.execute('claim-execution')['status'], 'EXECUTION_GRANTED')
+        self.assertEqual(self.store.records['ENVIRONMENT']['job_execution_claims'],
+                         dict(previous, reports=rc.operation_id(self.binding)))
+
+    def test_malformed_claim_inventory_prevents_reservation(self):
+        for claims in (None, [], {'reports': 'invalid'}, {'': '1' * 64}):
+            with self.subTest(claims=claims):
+                self.store.records['ENVIRONMENT']['job_execution_claims'] = claims
+                self.assertEqual(self.execute('reserve')['reason'], 'INVALID_INPUT_OR_RECORD')
+                self.assertFalse(self.store.actions)
+
+    def test_superseded_success_cannot_reopen_the_same_drained_closure(self):
+        # Both releases use the same source, catalog and closure. Only the
+        # accepted operation and saved plan change. Keep the first review.
+        release = old.CoordinatorTests()
+        release.setUp()
+        release.store = self.store
+        release.binding = deepcopy(self.f.operation['binding'])
+        release.binding['jobs'] = deepcopy(self.proofs)
+
+        def execute(command, **kwargs):
+            coordinator = release.coordinator(evidence=kwargs.get('evidence'))
+            coordinator.job_reader = self.reader
+            return coordinator.execute(command, binding=release.binding, **kwargs)
+
+        def succeed():
+            self.assertEqual(execute('reserve')['status'], 'COMMITTED')
+            claim = execute('claim-execution')
+            self.assertEqual(claim['status'], 'EXECUTION_GRANTED')
+            result = execute('record-outcome', execution_claim_id=claim['execution_claim_id'],
+                             evidence=release.evidence(claim))
+            self.assertEqual(result['outcome'], 'SUCCEEDED')
+            self.f.memory.data['environment'] = deepcopy(self.store.records['ENVIRONMENT'])
+            return self.store.records['OPERATION#' + claim['operation_id']]
+
+        first = succeed()
+        self.f.operation = self.f.memory.data['operation'] = first
+        self.f.open_binding = control.runner.reviewed_deployment(
+            self.selected, self.f.memory.data, self.f.evidence('open'), 'token', self.f.github)
+        self.f.memory.data['catalog'] = self.f.approved_catalog()
+        self.assertEqual(control.runner.deployment_binding(
+            self.selected, self.f.memory.data, self.f.evidence('open'), 'token', self.f.github), self.f.open_binding)
+        with patch.object(self.f, 'memory', deepcopy(self.f.memory)):
+            self.assertEqual(self.f.execute('open')['status'], 'COMMITTED')
+        release.binding['executor']['run_id'] = '457'
+        release.binding['artifact'].update(version_id='second-plan', plan_sha256='9'*64, bundle_sha256='8'*64)
+        second = succeed()
+        self.assertNotEqual(first['operation_id'], second['operation_id'])
+        self.assertEqual(first['binding']['jobs'], second['binding']['jobs'])
+        self.assertEqual(first['binding_sha256'], self.f.open_binding['deployment_binding_sha256'])
+        self.f.memory.calls.clear()
+        result = self.f.execute('open')
+        self.assertEqual(result['status'], 'REJECTED', result)
+        self.assertEqual(result['reason'], 'DEPLOYMENT_NOT_CURRENT')
+        with self.assertRaisesRegex(ValueError, 'DEPLOYMENT_NOT_CURRENT'):
+            control.runner.deployment_binding(
+                self.selected, self.f.memory.data, self.f.evidence('open'), 'token', self.f.github)
+        self.assertEqual(self.f.memory.data['gate']['state'], 'CLOSED')
+        self.assertFalse(self.f.memory.calls)
+
     def test_accounting_race_prevents_execution_and_preserves_reservation(self):
         self.execute('reserve')
         self.store.before_commit = lambda: self.f.memory.data['accounting'].update(unresolved_launches=1)
@@ -138,6 +203,7 @@ class JobReleaseTests(unittest.TestCase):
         self.execute('reserve')
         self.f.memory.data['gate']['closure']['id'] = 'f'*64
         self.assertFalse(self.execute('claim-execution')['execution_allowed'])
+        self.assertNotIn('job_execution_claims', self.store.records['ENVIRONMENT'])
 
     def test_nonzero_obligations_reject_before_any_ownership_write(self):
         for key in ('unresolved_launches', 'occupied_slots'):
@@ -396,6 +462,42 @@ class JobReleaseTests(unittest.TestCase):
         self.assertTrue(all('Put' in a for a in actions[:2]))
         accounting = actions[-1]['ConditionCheck']
         self.assertIn('#pending = :zero AND #occupied = :zero', accounting['ConditionExpression'])
+
+    def test_ordinary_coordinator_sessions_exclude_catalog_access_and_fit_sts(self):
+        deny = {'Effect': 'Deny', 'Resource': '*', 'Action': ['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'],
+                'Condition': {'ForAnyValue:StringEquals': {'dynamodb:LeadingKeys': ['catalog:v1:current']}}}
+        for name, policy in (
+            ('application', plan.status_policy(dict(self.selected, job_targets=self.specs))),
+            ('foundation', jobs.status_policy(self.selected)),
+            ('lifecycle', jobs.status_policy(self.selected, lifecycle=True)),
+            ('coordinator', jobs.coordinator_policy()),
+        ):
+            with self.subTest(session=name):
+                self.assertLessEqual(len(rc.canonical(policy)), 2048)
+                self.assertIn(deny, policy['Statement'])
+                self.assertIn({'Effect': 'Allow', 'Action': '*', 'Resource': '*'}, policy['Statement'])
+                limits = [s['NotAction'] for s in policy['Statement'] if 'NotAction' in s]
+                if name == 'coordinator':
+                    self.assertEqual(limits, [])
+                else:
+                    reads = {'dynamodb:GetItem', 'dynamodb:DescribeTable', 'dynamodb:Scan',
+                             'kms:Decrypt', 'kms:DescribeKey', 'ssm:GetParameter'}
+                    if name == 'lifecycle':
+                        reads.add('s3:GetObjectVersion')
+                    self.assertEqual([set(actions) for actions in limits], [reads])
+
+    def test_all_ordinary_coordinator_workflow_steps_apply_session_limits(self):
+        for workflow, read, writes in (('application-release', 'status_policy', 2),
+                                       ('foundation-release', 'status_policy', 2),
+                                       ('lifecycle', 'read_policy', 1)):
+            text = (ROOT / '.github/workflows' / (workflow + '.yml')).read_text()
+            steps = [step for step in text.split('      - name: ') if 'role-to-assume:' in step
+                     and '.coordination.coordinator_role_arn' in step]
+            with self.subTest(workflow=workflow):
+                self.assertEqual(len(steps), writes + 1)
+                self.assertIn('inline-session-policy: ${{ steps.select.outputs.' + read + ' }}', steps[0])
+                for step in steps[1:]:
+                    self.assertIn('inline-session-policy: ${{ steps.select.outputs.coordinator_policy }}', step)
 
     def test_workflow_carries_foundation_snapshot_and_keeps_aws_disabled(self):
         text = (ROOT/'.github/workflows/foundation-release.yml').read_text()

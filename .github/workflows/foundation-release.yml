@@ -259,6 +259,7 @@ jobs:
           role-duration-seconds: 900
           unset-current-credentials: true
           role-chaining: false
+          inline-session-policy: ${{ steps.select.outputs.coordinator_policy }}
       - name: Verify candidate and claim execution once
         id: admit
         env:
@@ -410,6 +411,7 @@ jobs:
           role-duration-seconds: 900
           unset-current-credentials: true
           role-chaining: false
+          inline-session-policy: ${{ steps.select.outputs.coordinator_policy }}
       - name: Record verified outcome or retain ownership for recovery
         id: outcome
         env:

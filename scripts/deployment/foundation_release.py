@@ -478,7 +478,7 @@ def main():
         selected = select_target(raw, (ROOT / ".github/application-release/coordinators.json").read_bytes(), env["RELEASE_TARGET"], execution)
         verify_application_registration(selected, (ROOT / ".github/application-release/targets.json").read_bytes())
         target = selected["resolved"]["configuration"]
-        from job_release import load, observe, status_policy, verify_selection, condition_reader
+        from job_release import load, observe, status_policy, coordinator_policy, verify_selection, condition_reader
         selected['job_targets'] = load(selected, ROOT, foundation=True)
         if args.command == 'status':
             apply.require_stage(execution, 'job-status')
@@ -491,6 +491,7 @@ def main():
         if args.command == "select":
             plan.emit("selected", selected, env)
             plan.emit("status_policy", status_policy(selected), env)
+            plan.emit("coordinator_policy", coordinator_policy(), env)
             return 0
         stages = {"prepare-packages": "plan", "plan": "plan", "publish": "plan", "approve": "approval", "seal-approval": "approval",
                   "admit": "admit", "download": "apply", "apply": "apply", "seal-outcome": "apply", "check-outcome": "apply", "outcome": "outcome"}

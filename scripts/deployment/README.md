@@ -460,14 +460,18 @@ and recovery contract](../../.github/release-operator/README.md) before activati
 
 `broker_artifact.py` builds an approved-source candidate without AWS credentials,
 then publishes and verifies encrypted object versions under a separate publisher
-identity. Its AWS job remains disabled. The package contains the existing broker
-modules, hash-locked SDK dependencies and schema-v1 runtime/catalog files.
+identity. Its AWS job remains disabled. The package contains the broker modules,
+hash-locked SDK dependencies and trusted runtime configuration. The v2 manifest
+retains the reviewed catalog as build evidence outside the ZIP.
 
 A protected release attestation supplies reviewed resource identities and policy.
 Publication produces a manifest and receipt, not deployment approval. Account
 bootstrap promotes the exact object version; a fresh application Plan/Apply binds
 it to the source, foundation publication/epoch, generation and resource inventory.
-No delivery is enabled. Read the [input, ownership and promotion contract](../../.github/broker-artifacts/README.md).
+For v2 packages, `job_launchers.py` verifies independently selected revisions,
+the registered task family, role bindings and rendered launcher permissions
+during Plan, before Apply and after deployment. Read the
+[input, ownership and promotion contract](../../.github/broker-artifacts/README.md).
 
 ### Protected job-admission control
 
@@ -477,8 +481,10 @@ retained evidence. The six commands are `status`, `initialize-closed`, `close`,
 `mark-fenced`, `mark-drained` and `open`. They reuse existing tables and evidence
 storage; counters remain owned by the broker after first-use initialization.
 
-Opening binds the promoted package, an accepted application deployment and the
-current foundation publication/epoch. Fence/drain observations cover tracked job
+Opening binds the promoted package, the latest claimed and accepted application
+deployment and the current foundation publication/epoch. The gate transaction
+checks the independent catalog on the same gate table. These runners have no
+catalog publication authority. Fence/drain observations cover tracked job
 obligations; they do not authorize deployment, stop tasks or replace independent
 writer fencing. AWS jobs remain disabled and the target registry stays empty.
 Read the [configuration and evidence contract](../../.github/job-admission/README.md).

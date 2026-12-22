@@ -58,11 +58,32 @@ override_data {
   }
 }
 
-# Keep both role ARNs known so only the task revision can defer the policy.
+# Model all established roles so every inline policy target is known.
+override_resource {
+  target          = module.ecs_job_broker.aws_iam_role.broker_execution[0]
+  override_during = plan
+  values = {
+    id  = "unit-staging-reports-job-broker-execution"
+    arn = "arn:aws:iam::123456789012:role/unit-staging-reports-job-broker-execution"
+  }
+}
+
+override_resource {
+  target          = module.ecs_job_broker.aws_iam_role.launcher["report"]
+  override_during = plan
+  values = {
+    id  = "unit-staging-reports-report-launcher"
+    arn = "arn:aws:iam::123456789012:role/unit-staging-reports-report-launcher"
+  }
+}
+
 override_resource {
   target          = module.ecs_workload_iam.aws_iam_role.ecs_task_execution_roles["report"]
   override_during = plan
-  values          = { arn = "arn:aws:iam::123456789012:role/unit-staging-reports-report-ecs-execution" }
+  values = {
+    id  = "unit-staging-reports-report-ecs-execution"
+    arn = "arn:aws:iam::123456789012:role/unit-staging-reports-report-ecs-execution"
+  }
 }
 
 override_resource {

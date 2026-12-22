@@ -95,7 +95,8 @@ class ObservabilityTests(unittest.TestCase):
     def test_nonzero_exit_is_attributed_to_its_own_container(self):
         self.terminal()
         self.flow.body["detail"]["containers"] = [{"name": "archive", "exitCode": 0}, {"name": "helper", "exitCode": 23}]
-        result, event = self.invoke(catalog_json="unavailable old catalog")
+        self.flow.catalog = None
+        result, event = self.invoke()
         self.assertEqual(result["disposition"], "ACK")
         self.assertTrue(event["TaskFailure"])
         self.assertEqual(event["task_diagnostics"]["containers"], [{"name": "archive", "exit_code": 0}, {"name": "helper", "exit_code": 23}])
@@ -189,6 +190,15 @@ class ObservabilityTests(unittest.TestCase):
         self.assertTrue(event["TaskFailure"] and event["RecoveryAttention"])
         self.assertEqual(event["recording_outcome"], "UNKNOWN")
         self.assertEqual(self.flow.item["status"], {"S": "LAUNCH_ACCEPTED"})
+
+    def test_catalog_rejection_does_not_expose_snapshots_or_approval_references(self):
+        self.flow.catalog["catalog_json"] = {"S": "PRIVATE_CATALOG"}
+        result, event = self.invoke()
+        self.assertEqual(result.reason, "INVALID_CATALOG")
+        self.assertTrue(event["BrokerFault"])
+        for text in ("PRIVATE_CATALOG", "s3://evidence/", "approval_binding", "proof_sha256"):
+            self.assertNotIn(text, repr(result) + json.dumps(event))
+        self.flow.ledger.transact_write_items.assert_not_called()
 
     def test_payloads_and_free_form_terminal_reasons_are_not_logged(self):
         self.flow.body["request_key"] = "PRIVATE_REQUEST"
