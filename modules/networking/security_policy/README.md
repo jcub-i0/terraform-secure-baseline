@@ -5,10 +5,10 @@
 The `security_policy` module centrally manages security group rules for the
 workload environment.
 
-This module does **not** create security groups. It receives security group IDs
-from the compute, ECS service, ALB, data, automation, and VPC endpoint layers
-and attaches the declared rules between them. The caller is responsible for
-supplying the correct groups; this module does not validate account, VPC,
+This module receives security group IDs from the networking, compute, ECS
+service, ALB, data, automation, and VPC endpoint modules and attaches rules
+to those groups. The caller must supply the correct groups.
+This module does not validate account, VPC,
 subnet placement, application identity, or the complete effective rule inventory.
 
 The module exports both the compute rule IDs that must exist before EC2
@@ -28,9 +28,9 @@ The module centralizes network access policy for:
 - Database ingress from compute
 - Conditional compute HTTPS egress through the configured egress path
 - Resource-level dependency readiness for compute EC2 instances
-- ECS task access to Interface Endpoints and the S3 Gateway Endpoint path
-- Conditional ECS task access to RDS and the shared ALB
-- Egress-mode-aware ECS application HTTPS egress
+- Interface Endpoint and S3 access for ECS services and standalone jobs
+- Optional RDS access for ECS services and standalone jobs
+- Optional ALB access and mode-dependent general HTTPS egress for ECS services
 - Resource-level dependency readiness for ECS services
 
 Keeping these rules in one module makes traffic policy easier to review and
@@ -110,21 +110,27 @@ separate checks. The quarantine SG itself is created by [compute](../../compute/
 
 ### ECS Task Rules
 
-For every entry in `ecs_security_policy_services`, the module creates:
+Each entry in `ecs_security_policy_services` or `ecs_security_policy_jobs`
+receives three TCP/443 rules.
 
-- task SG egress to the Interface Endpoint SG over TCP/443;
-- Interface Endpoint SG ingress from the task SG over TCP/443; and
-- task SG egress to the S3 managed prefix list over TCP/443.
+- Task SG egress to the Interface Endpoint SG
+- Interface Endpoint SG ingress from the task SG
+- Task SG egress to the S3 managed prefix list
 
 The S3 rule is independent of the Interface Endpoint relationship. ECR API and
 registry traffic uses the `ecr.api` and `ecr.dkr` Interface Endpoints, while ECR
 image layers use the existing S3 Gateway Endpoint.
 
-General task HTTPS egress to `0.0.0.0/0` exists only when the effective egress
-mode is `nat_only` or `network_firewall`. Database rules exist only when
-`database_access = true`. ALB-to-task rules exist only when `alb_access = true`.
-A null canonical image digest causes baseline to omit that service from this
-module's input map; an empty map creates no per-service ECS rules.
+For both services and jobs, `database_access = true` adds task SG egress
+to the data SG and matching data SG ingress on `db_port`. The default is `false`.
+
+**Standalone jobs.** Baseline creates a dedicated group for each
+[`ecs_job_networks` entry](../README.md#standalone-ecs-job-security-groups)
+independently of image availability. This module adds no inbound rules to
+the job group and no general HTTPS egress to `0.0.0.0/0` in any egress mode.
+
+**Services.** Baseline omits services with a null image digest. Only services
+with `alb_access = true` receive ALB-to-task rules.
 Baseline derives `alb_access` from the plan-time-known fact that service ingress
 is configured; filtering must not depend on the resource-derived `alb_sg_id`,
 which is unknown during planning.
@@ -142,11 +148,11 @@ count = var.egress_mode == "vpc_endpoints_only" ? 0 : 1
 The per-service `ecs_tasks_egress_to_internet_https` collection applies the
 same condition. Behavior by mode is:
 
-| Egress mode | General compute TCP/443 | General ECS task TCP/443 |
-|---|---|---|
-| `network_firewall` | Created | Created per service |
-| `nat_only` | Created | Created per service |
-| `vpc_endpoints_only` | Not created | Not created |
+| Egress mode | General compute TCP/443 | General ECS service TCP/443 | General standalone job TCP/443 |
+|---|---|---|---|
+| `network_firewall` | Created | Created per service | Not created |
+| `nat_only` | Created | Created per service | Not created |
+| `vpc_endpoints_only` | Not created | Not created | Not created |
 
 The rule permits TCP/443 at the security group layer; it does not validate the
 application protocol, certificate, destination hostname, or encryption.
@@ -167,16 +173,17 @@ The intended integrated HTTPS path is controlled by the networking architecture:
 
 | Name | Type | Description | Required |
 |---|---|---|---:|
-| `egress_mode` | `string` | Effective egress mode controlling conditional compute and ECS HTTPS egress | Yes |
+| `egress_mode` | `string` | Effective egress mode controlling general HTTPS egress for compute and ECS services | Yes |
 | `compute_sg_id` | `string` | Security group ID for EC2 compute instances | Yes |
 | `data_sg_id` | `string` | Security group ID for the database or data layer | Yes |
 | `lambda_ec2_isolation_sg_id` | `string` | Security group ID for the EC2 Isolation Lambda | Yes |
 | `lambda_ec2_rollback_sg_id` | `string` | Security group ID for the EC2 Rollback Lambda | Yes |
 | `interface_endpoints_sg_id` | `string` | Security group ID for Interface VPC Endpoints | Yes |
-| `db_port` | `string` | Database port allowed between compute and data resources | Yes |
+| `db_port` | `string` | Database listener port used by compute and authorized ECS services and jobs | Yes |
 | `quarantine_sg_id` | `string` | EC2 quarantine security group ID | Yes |
-| `ecs_security_policy_services` | `map(object(...))` | Per-service task SG, port, optional ALB SG, and database/ALB intent | No; default `{}` |
-| `s3_prefix_list_id` | `string` | Resource-backed S3 prefix-list ID; defaults to `null`, which is rejected when the service map is nonempty | Conditional |
+| `ecs_security_policy_services` | `map(object(...))` | Per-service task SG, port, optional ALB SG, and database/ALB intent | No, defaults to `{}` |
+| `ecs_security_policy_jobs` | `map(object(...))` | Dedicated task SG and database access setting keyed by standalone job name | No, defaults to `{}` |
+| `s3_prefix_list_id` | `string` | S3 managed prefix list ID. Required when either the service map or the job map is nonempty. Defaults to `null`. | Conditional |
 
 Expected `egress_mode` values:
 
@@ -198,7 +205,16 @@ map(object({
 }))
 ```
 
-The eight non-service string inputs have no defaults. The module does not
+The `ecs_security_policy_jobs` map uses the following schema.
+
+```hcl
+map(object({
+  task_sg_id      = string
+  database_access = optional(bool, false)
+}))
+```
+
+The eight required string inputs have no defaults. The module does not
 independently check `alb_access` against a non-null ALB SG or validate port
 ranges and group/region ownership. Its S3 validation is a non-null check, not
 an AWS lookup of the supplied prefix list. The integrated caller supplies those
@@ -246,7 +262,7 @@ Output shape (descriptive notation, not executable HCL):
 
 ### `ecs_sg_rule_ids`
 
-Exports a map keyed by the same canonical ECS service names. Each entry
+Exports a map keyed by ECS service name. Standalone jobs are excluded. Each entry
 contains the Interface Endpoint ingress/egress IDs, S3 egress ID, and nullable
 internet, database, and ALB rule IDs (descriptive notation):
 
@@ -288,7 +304,7 @@ This resource-level dependency chain allows the compute security group to be
 created before the security-policy rules while preventing EC2 instances from
 launching until those rules exist.
 
-ECS uses the same resource-granular pattern:
+ECS services use the same resource-granular pattern:
 
 ```text
 ECS task SG
@@ -330,9 +346,10 @@ module "security_policy" {
   interface_endpoints_sg_id  = module.vpc_endpoints.interface_endpoints_sg_id
   db_port                    = tostring(module.database.rds_port)
   quarantine_sg_id           = module.compute.quarantine_sg_id
+  s3_prefix_list_id          = module.vpc_endpoints.s3_prefix_list_id
 
   ecs_security_policy_services = local.ecs_security_policy_services
-  s3_prefix_list_id            = module.vpc_endpoints.s3_prefix_list_id
+  ecs_security_policy_jobs     = local.ecs_security_policy_jobs
 }
 ```
 
@@ -368,14 +385,14 @@ destination SG is not a reverse traffic flow; security groups are stateful.
 | Compute SG | Egress | Data SG | `db_port` | Always |
 | Data SG | Ingress | Compute SG | `db_port` | Always |
 | Compute SG | Egress | `0.0.0.0/0` | 443 | Not `vpc_endpoints_only` |
-| ECS task SG | Egress | Interface Endpoints SG | 443 | Per configured ECS service |
-| Interface Endpoints SG | Ingress | ECS task SG | 443 | Per configured ECS service |
-| ECS task SG | Egress | S3 managed prefix list | 443 | Per configured ECS service |
-| ECS task SG | Egress | `0.0.0.0/0` | 443 | Per service; not `vpc_endpoints_only` |
-| ECS task SG | Egress | Data SG | `db_port` | `database_access = true` |
-| Data SG | Ingress | ECS task SG | `db_port` | `database_access = true` |
-| ECS task SG | Ingress | ALB SG | Service port | `alb_access = true` |
-| ALB SG | Egress | ECS task SG | Service port | `alb_access = true` |
+| ECS service or job SG | Egress | Interface Endpoints SG | 443 | Per service or job |
+| Interface Endpoints SG | Ingress | ECS service or job SG | 443 | Per service or job |
+| ECS service or job SG | Egress | S3 managed prefix list | 443 | Per service or job |
+| ECS service or job SG | Egress | Data SG | `db_port` | `database_access = true` |
+| Data SG | Ingress | ECS service or job SG | `db_port` | `database_access = true` |
+| ECS service SG | Egress | `0.0.0.0/0` | 443 | Service only, in `nat_only` or `network_firewall` |
+| ECS service SG | Ingress | ALB SG | Service port | `alb_access = true` |
+| ALB SG | Egress | ECS service SG | Service port | `alb_access = true` |
 
 ---
 
@@ -471,8 +488,8 @@ caller composition.
   configured.
 - Lambda automation security groups are granted only TCP/443 access to Interface
   VPC Endpoints.
-- ECS service intent is derived from the canonical `ecs_services` map; operators
-  do not maintain a separate security-policy service map.
+- Baseline derives service rules from `ecs_services` and standalone job rules
+  from `ecs_job_networks`. Operators configure these inputs in the workload root.
 - The readiness output exposes resource IDs for dependency ordering; it does not
   grant additional network access.
 

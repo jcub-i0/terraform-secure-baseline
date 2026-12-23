@@ -21,7 +21,7 @@ The module creates:
 
 - One Application Load Balancer
 - One ALB security group
-- One HTTPS ingress security-group rule
+- One HTTPS ingress security group rule per IPv4 CIDR in `ingress_cidrs`
 - One HTTPS listener
 - One target group per configured service
 - One listener rule per configured service
@@ -362,7 +362,7 @@ This module owns:
 
 - Application Load Balancer
 - ALB security group
-- Public HTTPS ingress rule
+- Public HTTPS ingress rules
 - HTTPS listener
 - Fixed default listener response
 - Target groups
