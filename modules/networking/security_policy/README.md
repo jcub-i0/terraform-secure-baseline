@@ -41,10 +41,16 @@ VPC endpoint modules.
 
 ## Resources Created
 
-This module creates `aws_security_group_rule` resources only. Its [resource
-definitions](main.tf) are authoritative for the following rule inventory.
+This module uses `aws_vpc_security_group_ingress_rule` for inbound traffic and
+`aws_vpc_security_group_egress_rule` for outbound traffic. Each rule references
+one security group, IPv4 CIDR, or prefix list. The [resource definitions](main.tf)
+specify which group owns each rule and when Terraform creates it.
 It does not create routes, endpoints, Network Firewall rules, IAM policies,
 database credentials, or TLS configuration.
+
+If your state already contains rules from an earlier version, review the plan
+before applying. The resource types change the Terraform addresses even when
+the traffic permissions stay the same.
 
 ### Interface VPC Endpoint Rules
 
@@ -212,12 +218,12 @@ output "compute_sg_rule_ids" {
   description = "Security Group rule IDs that must exist before compute EC2 instances launch"
 
   value = {
-    endpoints_ingress_from_compute = aws_security_group_rule.endpoints_ingress_from_compute.id
-    compute_egress_to_endpoints    = aws_security_group_rule.compute_egress_to_endpoints.id
-    compute_egress_to_db           = aws_security_group_rule.compute_egress_to_db.id
+    endpoints_ingress_from_compute = aws_vpc_security_group_ingress_rule.endpoints_ingress_from_compute.id
+    compute_egress_to_endpoints    = aws_vpc_security_group_egress_rule.compute_egress_to_endpoints.id
+    compute_egress_to_db           = aws_vpc_security_group_egress_rule.compute_egress_to_db.id
 
     compute_egress_to_internet_https = try(
-      aws_security_group_rule.compute_egress_to_internet_https[0].id,
+      aws_vpc_security_group_egress_rule.compute_egress_to_internet_https[0].id,
       null
     )
   }
@@ -439,12 +445,12 @@ terraform -chdir="environments/${ENVIRONMENT:?Select dev, staging, or prod}" sta
   'module.baseline.module.compute.terraform_data.compute_security_policy_ready'
 
 terraform -chdir="environments/${ENVIRONMENT:?Select dev, staging, or prod}" state show \
-  'module.baseline.module.security_policy.aws_security_group_rule.compute_egress_to_endpoints'
+  'module.baseline.module.security_policy.aws_vpc_security_group_egress_rule.compute_egress_to_endpoints'
 ```
 
 The sibling `security_policy` module is called by `baseline`; it is not nested
 inside `module.networking`. The conditional internet rule has address
-`module.baseline.module.security_policy.aws_security_group_rule.compute_egress_to_internet_https[0]`
+`module.baseline.module.security_policy.aws_vpc_security_group_egress_rule.compute_egress_to_internet_https[0]`
 only when created. State inspection reports stored Terraform values, not a fresh
 AWS packet-path test. Adapt parent prefixes only for a deliberately different
 caller composition.
