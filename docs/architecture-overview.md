@@ -1085,7 +1085,9 @@ This supports confidentiality, integrity, and separation of encryption domains.
 
 ## RDS resilience
 
-The data plane contains one PostgreSQL `aws_db_instance`, not Aurora or an RDS Multi-AZ DB cluster. The baseline configures engine version `17.10`, a caller-supplied instance class, encrypted storage, private data-subnet placement, and 14-day RDS-native automated-backup retention. A three-AZ subnet group does not mean three database servers. Production enforces Multi-AZ; non-production resolves the supported override/default.
+The data plane uses one PostgreSQL `aws_db_instance` with a caller-supplied instance class, encrypted storage, private data-subnet placement, and 14 days of RDS-native automated backups. The subnet group defines the available placement zones. Production enforces Multi-AZ for the DB instance. Other profiles use their default or the caller's override.
+
+The [database module](../modules/database/README.md#postgresql-version-selection) defaults `rds_engine_version` to `"17.10"`. Setting it to `"16"` lets RDS select the starting PostgreSQL 16 minor release. Automatic minor upgrades remain enabled. The workload's `rds_configuration` output exposes the engine name (`engine`) and full version last recorded in state (`engine_version_actual`).
 
 Normal production enables deletion protection, requires a final snapshot, and retains automated backups on deletion. Retirement disables native deletion protection but preserves the final-snapshot and automated-backup intent. The source database's RDS backup policy is independent of AWS Backup scheduling.
 

@@ -282,6 +282,12 @@ An explicit `backup_enabled=false` is accepted even for production and also disa
 profile-derived Restore Testing. RDS-native automated backups are separate and
 remain configured with 14-day retention.
 
+All profiles default to PostgreSQL `17.10`. To request PostgreSQL 16 for a new
+instance, set `rds_engine_version = "16"` locally or `RDS_ENGINE_VERSION` to `16`
+in the workload's GitHub Plan environment. See the
+[PostgreSQL version override](docs/quickstart.md#postgresql-version-override)
+for setup and verification.
+
 Default networking uses three AZs for production and two for development/minimal.
 `main_vpc_cidr` must be a canonical IPv4 `/16`; default subnet families are derived
 as `/24`s. Additional AZs require complete explicit subnet-family input. Service
