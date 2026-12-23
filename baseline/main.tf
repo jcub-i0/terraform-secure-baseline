@@ -80,6 +80,8 @@ module "networking" {
 
   egress_mode = local.effective_egress_mode
 
+  ecs_job_names = toset(keys(var.ecs_job_networks))
+
   firewall_endpoint_ids_by_az = (
     local.effective_egress_mode == "network_firewall"
     ? module.firewall[0].firewall_endpoint_ids_by_az
@@ -101,6 +103,7 @@ module "security_policy" {
   s3_prefix_list_id          = module.vpc_endpoints.s3_prefix_list_id
 
   ecs_security_policy_services = local.ecs_security_policy_services
+  ecs_security_policy_jobs     = local.ecs_security_policy_jobs
 
   restore_validation_enabled = var.restore_validation_enabled
   restore_test_db_sg_id      = module.database.restore_test_db_sg_id

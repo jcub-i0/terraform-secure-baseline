@@ -34,6 +34,21 @@ resource "aws_default_security_group" "default" {
   }
 }
 
+# STANDALONE ECS JOB SECURITY GROUPS
+resource "aws_security_group" "ecs_job" {
+  for_each = var.ecs_job_names
+
+  name        = "${var.name_prefix}-${each.key}-ECS-Job-SG"
+  description = "Security group for standalone ECS job ${each.key}"
+  vpc_id      = aws_vpc.main.id
+
+  tags = {
+    Name        = "${var.name_prefix}-${each.key}-ECS-Job-SG"
+    Environment = var.environment
+    Terraform   = "true"
+  }
+}
+
 # CREATE SUBNETS
 ## INGRESS PUBLIC SUBNETS
 resource "aws_subnet" "ingress_public" {

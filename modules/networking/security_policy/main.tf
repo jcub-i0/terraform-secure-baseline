@@ -245,6 +245,78 @@ resource "aws_security_group_rule" "alb_egress_to_ecs_tasks" {
 }
 
 ###############################################
+# STANDALONE ECS JOB SECURITY GROUP RULES
+###############################################
+
+locals {
+  ecs_jobs_with_database_access = {
+    for job_name, job in var.ecs_security_policy_jobs :
+    job_name => job
+    if job.database_access
+  }
+}
+
+resource "aws_security_group_rule" "ecs_jobs_egress_to_endpoints" {
+  for_each = var.ecs_security_policy_jobs
+
+  type                     = "egress"
+  security_group_id        = each.value.task_sg_id
+  from_port                = 443
+  to_port                  = 443
+  protocol                 = "tcp"
+  source_security_group_id = var.interface_endpoints_sg_id
+  description              = "ECS jobs to Interface VPC Endpoints over HTTPS"
+}
+
+resource "aws_security_group_rule" "endpoints_ingress_from_ecs_jobs" {
+  for_each = var.ecs_security_policy_jobs
+
+  type                     = "ingress"
+  security_group_id        = var.interface_endpoints_sg_id
+  from_port                = 443
+  to_port                  = 443
+  protocol                 = "tcp"
+  source_security_group_id = each.value.task_sg_id
+  description              = "ECS jobs to Interface VPC Endpoints over HTTPS"
+}
+
+resource "aws_security_group_rule" "ecs_jobs_egress_to_s3" {
+  for_each = var.ecs_security_policy_jobs
+
+  type              = "egress"
+  security_group_id = each.value.task_sg_id
+  from_port         = 443
+  to_port           = 443
+  protocol          = "tcp"
+  prefix_list_ids   = [var.s3_prefix_list_id]
+  description       = "ECS jobs to S3 over HTTPS"
+}
+
+resource "aws_security_group_rule" "ecs_jobs_egress_to_db" {
+  for_each = local.ecs_jobs_with_database_access
+
+  type                     = "egress"
+  security_group_id        = each.value.task_sg_id
+  from_port                = each.value.db_port
+  to_port                  = each.value.db_port
+  protocol                 = "tcp"
+  source_security_group_id = var.data_sg_id
+  description              = "ECS jobs to PostgreSQL"
+}
+
+resource "aws_security_group_rule" "db_ingress_from_ecs_jobs" {
+  for_each = local.ecs_jobs_with_database_access
+
+  type                     = "ingress"
+  security_group_id        = var.data_sg_id
+  from_port                = each.value.db_port
+  to_port                  = each.value.db_port
+  protocol                 = "tcp"
+  source_security_group_id = each.value.task_sg_id
+  description              = "PostgreSQL access from ECS jobs"
+}
+
+###############################################
 # RDS RESTORE TESTING SECURITY GROUP RULES
 ###############################################
 
