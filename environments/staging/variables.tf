@@ -493,6 +493,17 @@ variable "ecs_job_networks" {
   nullable = false
 }
 
+variable "ecs_job_handoff" {
+  description = "Standalone ECS job and ECR repository selected for the application foundation handoff."
+
+  type = object({
+    job_name       = string
+    repository_key = string
+  })
+
+  default = null
+}
+
 variable "fargate_platform_version" {
   description = "AWS Fargate platform version. Defaults to the latest available platform."
   type        = string

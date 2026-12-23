@@ -291,6 +291,16 @@ output "ecs_cluster" {
   }
 }
 
+output "guardduty_fargate_agent_ecr_repository_arn" {
+  description = "Regional GuardDuty Fargate agent ECR repository ARN, or null when runtime monitoring is disabled."
+  value       = local.guardduty_fargate_agent_ecr_repository_arn
+}
+
+output "ecs_job_security_group_ids" {
+  description = "Dedicated standalone ECS job security group IDs keyed by job name."
+  value       = module.networking.ecs_job_security_group_ids
+}
+
 output "ecs_services" {
   description = "ECS service metadata keyed by service name"
   value       = module.ecs_service.services
