@@ -52,8 +52,9 @@ resource "aws_db_instance" "main" {
   identifier = local.rds_identifier
 
   engine         = "postgres"
-  engine_version = "17.10"
+  engine_version = var.rds_engine_version
   instance_class = var.rds_instance_class
+  port           = var.db_port
 
   allocated_storage     = 50
   max_allocated_storage = 200

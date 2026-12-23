@@ -55,12 +55,11 @@ AWS WAF protection for the shared HTTPS ALB. WAF starts disabled; when enabled,
 requested. ALB logging defaults on only for production-profile deployments with
 a deployable ingress ALB.
 
-The [v1.13.0 release notes](CHANGELOG.md#v1130--recovery-assurance--edge-protection)
-record historical M1–M3 live qualification, subsequent regression checks, and
-their limits. Review the [upgrade guidance](docs/quickstart.md#v1130-opt-in-configuration-and-upgrade),
-especially the changed dev-root profile default. These documents describe the
-v1.13.0 change set; consult [GitHub Releases](https://github.com/jcub-i0/terraform-secure-baseline/releases)
-for tag and publication status.
+Review the [v1.13.0 release notes](CHANGELOG.md#v1130--recovery-assurance--edge-protection)
+and [upgrade guidance](docs/quickstart.md#v1130-opt-in-configuration-and-upgrade),
+especially the changed dev-root profile default. Consult
+[GitHub Releases](https://github.com/jcub-i0/terraform-secure-baseline/releases)
+for available releases.
 
 ## v1.12.0 upgrade context
 
@@ -86,17 +85,12 @@ complements ALB target health and is independent of GuardDuty coverage. PrivateL
 DNS/TLS reachability does not establish IAM authorization or Bedrock inference.
 Optional endpoints add AWS charges and share the existing endpoint SG access paths.
 
-The [v1.12.0 release notes](CHANGELOG.md#v1120--application-runtime-extensibility)
-summarize the 53 offline scenarios verified in CI, historical live observations,
-and test limitations. Each deployment needs evidence for its actual configuration
-and application behavior.
-
 ## What This Project Provides
 
 ### Governance and identity
 
 - AWS Organizations OU separation for `Security`, `Workloads/NonProd`, and `Workloads/Prod`
-- Centralized IAM Identity Center management of workload `SecOps-Operator` and security-operations `SecOps-Administrator`; additional workforce access is customer-owned
+- Centralized IAM Identity Center access for workload `SecOps-Operator` and optional `AccountAdministrator` groups, with customer-managed membership
 - Dedicated `SecOps-Administrator` access for security operations
 - Environment-specific workload access boundaries
 - GitHub Actions OIDC federation for Terraform and application publication
@@ -127,6 +121,7 @@ and application behavior.
 - EC2 hosting with dependency-safe first boot and scheduled patching
 - One ECS cluster per workload environment
 - Generic long-running Fargate services using digest-pinned ECR images
+- [Standalone dev Fargate job](applications/synthetic/dev/README.md) with application-owned Terraform state and operator-initiated execution
 - Conditional shared HTTPS Application Load Balancer
 - Separate task execution and application task IAM roles
 - Per-service task security groups and encrypted logs
@@ -180,7 +175,7 @@ Workloads OU
 The platform separates three Terraform ownership domains:
 
 | Domain | Primary responsibilities |
-|---|---|
+| --- | --- |
 | Control plane | Organizations structure, account placement, trusted-service access, delegated-administrator registration, IAM Identity Center, and management-account prerequisites |
 | Security operations | Delegated-administrator-side Security Hub CSPM, GuardDuty, and Security Hub V2 organization policy configuration |
 | Workload environments | Networking, EC2, ECS/Fargate, ECR, logging, AWS Config, Inspector, remediation, automation, storage, backup, patching, and workload IAM |
@@ -226,7 +221,7 @@ checksums so the separate Apply runner can restore the reviewed packages.
 
 ### Resource-granular readiness
 
-EC2 and ECS/Fargate launch paths use resource-level dependency chains for required
+EC2 and ECS service launch paths use resource-level dependency chains for required
 security-policy, IAM, and endpoint resources. Terraform dependency completion is
 not proof of successful image pulls, OS bootstrap, agent enrollment, application
 health, DNS resolution, or end-to-end connectivity.
@@ -244,7 +239,7 @@ A service with `scaling = null` remains fixed-count and Terraform owns `desired_
 ## Deployment Profiles and Egress Modes
 
 | `deployment_profile` | Default `egress_mode` | AWS Config | Scheduled Backup | Inspector | GuardDuty Fargate Runtime Monitoring | Log retention | Intended use |
-|---|---|---:|---:|---:|---:|---:|---|
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `production` | `network_firewall` | Enabled | Enabled | Enabled | Enabled | 90 days | Production resilience and inspected compute egress defaults |
 | `development` | `nat_only` | Enabled | Disabled | Enabled | Enabled | 30 days | Lower-cost development/testing with production-aligned runtime detection |
 | `minimal` | `vpc_endpoints_only` | Disabled | Disabled | Disabled | Disabled | 14 days | Reduced-service, private AWS-only testing |
@@ -252,7 +247,7 @@ A service with `scaling = null` remains fixed-count and Terraform owns `desired_
 Explicit egress behavior:
 
 | `egress_mode` | Network Firewall | NAT Gateway | Compute-private default route |
-|---|---:|---:|---|
+| --- | ---: | ---: | --- |
 | `network_firewall` | Yes | Yes | Network Firewall endpoint |
 | `nat_only` | No | Yes | NAT Gateway |
 | `vpc_endpoints_only` | No | No | No default route |
@@ -282,6 +277,12 @@ An explicit `backup_enabled=false` is accepted even for production and also disa
 profile-derived Restore Testing. RDS-native automated backups are separate and
 remain configured with 14-day retention.
 
+All profiles default to PostgreSQL `17.10`. To request PostgreSQL 16 for a new
+instance, set `rds_engine_version = "16"` locally or `RDS_ENGINE_VERSION` to `16`
+in the workload's GitHub Plan environment. See the
+[PostgreSQL version override](docs/quickstart.md#postgresql-version-override)
+for setup and verification.
+
 Default networking uses three AZs for production and two for development/minimal.
 `main_vpc_cidr` must be a canonical IPv4 `/16`; default subnet families are derived
 as `/24`s. Additional AZs require complete explicit subnet-family input. Service
@@ -304,7 +305,7 @@ requests to AbuseIPDB bypass VPC Network Firewall inspection.
 The baseline combines centralized security governance with workload-local enforcement.
 
 | Service / capability | Primary Terraform ownership | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | Security Hub CSPM | `bootstrap/security_operations/security_services` | Central policy, standards, finding aggregation, workload associations |
 | GuardDuty organization policy | `bootstrap/security_operations/security_services` | Organization enrollment, protection plans, Runtime Monitoring and automated agent policy |
 | ECS Runtime Monitoring intent | Workload | `GuardDutyManaged` cluster participation, exact task-execution IAM, networking, validation |
@@ -356,7 +357,7 @@ detection and coverage visibility, not a task-level quarantine mechanism.
 ### Security boundaries requiring adoption review
 
 | Area | Implemented boundary and remaining responsibility |
-|---|---|
+| --- | --- |
 | CI/CD privileges | Plan includes broad read access plus custom state-write and selected secret permissions; Apply attaches `AdministratorAccess`. Role separation is not a universal least-privilege ceiling. Review trust, all grants, and GitHub protection settings. |
 | Human recovery access | The Identity Center caller and workload automation derive the same prefixed SecOps bus name. The workload bus policy scopes `custom.rollback` publication to matching `AWSReservedSSO_SecOps-Operator-<env>_*` IAM roles and explicitly denies other publishers; `aws.securityhub` forwarding remains separate. Verify effective grants and group membership in each account; dev testing does not qualify other environments. |
 | Approval and partial response | Rollback approver/ticket fields are event data, not an authenticated approval check. Isolation requests snapshots without waiting, changes groups before writing recovery tags, and can return handled errors. Rollback also sets `IsolationAllowed=true`. Preserve independent pre-state and verify each outcome. |
@@ -374,7 +375,26 @@ validation run. Report suspected vulnerabilities through [SECURITY.md](SECURITY.
 
 ## ECS/Fargate Runtime and Operations
 
-ECS/Fargate uses a single canonical application-service model for deployment, scaling, networking, and Runtime Monitoring prerequisites.
+### Standalone jobs
+
+Use the [standalone Fargate job runbook](applications/synthetic/dev/README.md)
+to run a single PostgreSQL query over verified TLS from a private subnet.
+The dev foundation supplies the cluster, network, ECR repository, database
+and shared keys through `ecs_job_foundation`.
+
+1. Publish the image to ECR and supply its digest and the restricted database
+   secret ARN to the application root.
+2. Apply the application plan to register the task definition and create its
+   roles, execution policy and encrypted log group in separate Terraform state.
+3. Review `ecs_job_launch` and invoke ECS `RunTask` once. Check the application
+   container's exit code and its CloudWatch log stream.
+
+[Removing the job](applications/synthetic/dev/README.md#remove-only-the-application)
+leaves the foundation running. Shared resources continue to incur charges.
+
+### Long-running services
+
+The foundation uses a single canonical application-service model for deployment, scaling, networking, and Runtime Monitoring prerequisites.
 
 The runtime remains composed from:
 
@@ -420,9 +440,8 @@ Container Insights performance logs use:
 Both logging paths are Terraform-owned and use the effective workload retention policy and logs CMK.
 
 The workload `fargate_platform_version` input defaults to `LATEST` and is passed
-through baseline to the ECS service module. The development sample remains
-registered but unreleased (`image_digest = null`); its temporary qualification
-image was removed from the sample after testing.
+through baseline to the ECS service module. Leave the development sample's
+`image_digest = null` when running only the standalone job.
 
 ### Scaling ownership
 
@@ -565,7 +584,9 @@ Archive entries use normalized `0644` modes to avoid permission-driven hash drif
 
 ### Application publication
 
-Application publication is separate from Terraform infrastructure deployment:
+The application publication workflow updates long-running services. The
+[standalone job](applications/synthetic/dev/README.md) consumes its image
+digest directly in the application root.
 
 ```text
 application source + Dockerfile
@@ -652,7 +673,7 @@ For detailed deployment instructions, use [`docs/quickstart.md`](docs/quickstart
 The repository uses four read-only validation layers:
 
 | Layer | Validator | Evidence exporter |
-|---|---|---|
+| --- | --- | --- |
 | Control plane | `validate-control-plane.sh` | `export-control-plane.sh` |
 | Security operations | `validate-security-operations.sh` | `export-security-operations.sh` |
 | Workload bootstrap | `validate-bootstrap.sh <env>` | `export-bootstrap.sh <env>` |
@@ -678,33 +699,11 @@ audit. Restore Testing configuration, actual execution, application validation, 
 temporary-resource cleanup are separate results; some warning states can coexist
 with a passing script.
 
-Generated packages contain Markdown, JSON, and logs. Preserve the actual source
-commit, effective non-secret inputs, account/Region, selected image digests,
-execution time, warnings, and reviewer decisions with the evidence. The summaries
-do not automatically establish every item of provenance or a signed custody chain.
-Earlier qualification remains associated with its original configuration and run;
-this README does not relabel it as fresh testing of the current checkout.
-
-For v1.11.1, [evidence run 38680334147](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38680334147)
-recorded **16/16 PASS** on October 15, 2026 at `c3bc2e6c`: `dev`, `us-east-1`,
-`development` / `nat_only`, one service and three protected Fargate tasks, with
-no ALB and scheduled AWS Backup disabled. After #861 restored the null-digest
-sample, the maintainer separately confirmed cleanup, a no-change plan, and local
-validation before intentional dev teardown. These are historical, distinct
-configurations; no active infrastructure is required to review their evidence.
-The separate October 16 production lifecycle completed publication, deployment,
-**16/16 PASS, 0 failures** validation with ALB and three protected Fargate tasks,
-retirement, and intentional destruction.
-[Production evidence run 38942204719](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38942204719)
-at `4598219b31c9f904ec3e644523c24c699d364c15` retained
-`baseline-validation-prod-38942204719-1` (ID `12063493033`), with validation
-timestamp **2026-10-16T17:46:25Z**. #866 then restored the production
-sample digest to `null` after the qualification image was deleted.
-The [changelog](CHANGELOG.md) retains full SHAs, timestamps, artifact identifiers,
-workflow links, Checkov counts, and the remaining qualification limits. Static
-Analysis success includes Checkov report-integrity checks but does not mean
-zero Checkov failures; remaining findings are tracked in
-[#688](https://github.com/jcub-i0/terraform-secure-baseline/issues/688).
+Generated packages contain Markdown, JSON and logs. Review warnings and skipped
+checks against the resources you deployed. For a standalone job, inspect the
+[task result and logs](applications/synthetic/dev/README.md#check-completion-and-logs)
+directly. A service inventory can be empty while a standalone task runs.
+Review the Checkov findings themselves even when the report integrity check passes.
 
 Detailed guidance:
 
@@ -773,6 +772,7 @@ Review environment-specific usage and AWS pricing before treating the default pr
 ```text
 bootstrap/       account, state, Organizations, Identity Center, and security-operations roots
 environments/    dev, staging, and prod workload roots
+applications/    independently deployed application roots and image sources
 modules/         reusable infrastructure modules
 scripts/         bootstrap, deployment, and validation tooling
 docs/            architecture, adoption, validation, assurance, and runtime design
@@ -784,8 +784,9 @@ docs/            architecture, adoption, validation, assurance, and runtime desi
 ## Documentation
 
 | Document | Purpose |
-|---|---|
+| --- | --- |
 | [`docs/quickstart.md`](docs/quickstart.md) | End-to-end deployment guide |
+| [Standalone Fargate job](applications/synthetic/dev/README.md) | Publish, register, run and remove the synthetic dev job |
 | [`docs/architecture-overview.md`](docs/architecture-overview.md) | Architecture and ownership boundaries |
 | [`docs/design-principles.md`](docs/design-principles.md) | Design rationale and tradeoffs |
 | [`docs/adoption-guide.md`](docs/adoption-guide.md) | Guidance for adapting the baseline |
@@ -873,15 +874,15 @@ for the exact inputs, approval gates, and recovery boundaries.
 
 ## Extension Boundaries
 
-The supplied runtime is for long-running ECS services and standalone EC2 hosts.
-It does not provide first-class scheduled/run-to-completion ECS jobs, inline
-application IAM policy authoring, multi-container application services, ECS Exec,
+The supplied runtime supports long-running ECS services, manually launched
+standalone Fargate jobs and standalone EC2 hosts. It does not provide job
+scheduling or automated retries, inline application IAM policy authoring, ECS Exec,
 application database-user/migration lifecycle, general-purpose WAF policy
 management, Terraform-managed DNS zone/record ownership, or cross-Region
 application recovery. Automatic ECS/Fargate containment is also absent.
 
 These are separate design and implementation decisions, not promised deliverables.
-A downstream application must fit the actual service interface or provide reviewed
+A downstream application must fit the applicable runtime interface or provide reviewed
 extensions with their own ownership, permissions, operations, and validation.
 Historical changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 

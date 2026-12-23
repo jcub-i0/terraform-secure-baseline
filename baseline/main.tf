@@ -6,8 +6,8 @@
 #
 # This code is made publicly viewable for demonstration purposes only.
 # No license is granted to use, copy, modify, or distribute this code
-# without explicit written permission.
-# ====================================================================
+# without explicit written permission.                                  
+# ==================================================================== 
 
 data "aws_partition" "current" {}
 
@@ -80,6 +80,8 @@ module "networking" {
 
   egress_mode = local.effective_egress_mode
 
+  ecs_job_names = toset(keys(var.ecs_job_networks))
+
   firewall_endpoint_ids_by_az = (
     local.effective_egress_mode == "network_firewall"
     ? module.firewall[0].firewall_endpoint_ids_by_az
@@ -96,11 +98,12 @@ module "security_policy" {
   lambda_ec2_isolation_sg_id = module.automation.lambda_ec2_isolation_sg_id
   lambda_ec2_rollback_sg_id  = module.automation.lambda_ec2_rollback_sg_id
   interface_endpoints_sg_id  = module.vpc_endpoints.interface_endpoints_sg_id
-  db_port                    = var.db_port
+  db_port                    = tostring(module.database.rds_port)
   quarantine_sg_id           = module.compute.quarantine_sg_id
   s3_prefix_list_id          = module.vpc_endpoints.s3_prefix_list_id
 
   ecs_security_policy_services = local.ecs_security_policy_services
+  ecs_security_policy_jobs     = local.ecs_security_policy_jobs
 
   restore_validation_enabled = var.restore_validation_enabled
   restore_test_db_sg_id      = module.database.restore_test_db_sg_id
@@ -128,7 +131,7 @@ module "compute" {
   interface_endpoint_ids    = module.vpc_endpoints.interface_endpoint_ids
   interface_endpoints_sg_id = module.vpc_endpoints.interface_endpoints_sg_id
   data_sg_id                = module.database.data_sg_id
-  db_port                   = var.db_port
+  db_port                   = tostring(module.database.rds_port)
   patch_tag_value           = var.patch_tag_value
 }
 
@@ -138,6 +141,8 @@ module "database" {
   name_prefix                      = local.name_prefix
   environment                      = var.environment
   vpc_id                           = module.networking.vpc_id
+  db_port                          = tonumber(var.db_port)
+  rds_engine_version               = var.rds_engine_version
   rds_multi_az                     = local.effective_rds_multi_az
   rds_deletion_protection          = local.effective_rds_deletion_protection
   rds_skip_final_snapshot          = local.effective_rds_skip_final_snapshot
@@ -224,20 +229,6 @@ module "security" {
   secops_topic_arn               = module.monitoring.secops_topic_arn
   secops_event_bus_name          = module.automation.secops_event_bus_name
   sec_notifs_eventbridge_dlq_arn = module.monitoring.sec_notifs_eventbridge_dlq_arn
-
-  job_admission_applications      = var.job_admission_applications
-  job_encryption_applications     = var.job_encryption_applications
-  job_scheduler_dlq_schedule_keys = var.job_scheduler_dlq_schedule_keys
-}
-
-module "job_admission_gate" {
-  source          = "../modules/ecs_job_admission_gate"
-  retirement_mode = var.job_retirement_mode
-  for_each        = var.job_admission_applications
-
-  name_prefix            = "${local.name_prefix}-${each.key}"
-  environment            = var.environment
-  admission_gate_cmk_arn = module.security.job_admission_gate_cmk_arns[each.key]
 }
 
 module "logging" {
@@ -518,69 +509,7 @@ module "restore_validation" {
   cloudwatch_retention_days = local.effective_cloudwatch_retention_days
 
   db_name = module.database.rds_database_name
-  db_port = tonumber(var.db_port)
+  db_port = module.database.rds_port
 
   secops_topic_arn = module.monitoring.secops_topic_arn
-}
-
-module "foundation_application_contract" {
-  source = "../modules/foundation_application_contract"
-  count  = var.foundation_application_contract == null ? 0 : 1
-
-  cloud_name          = var.cloud_name
-  environment         = var.environment
-  foundation_revision = var.foundation_application_contract.foundation_revision
-
-  foundation = {
-    network = {
-      vpc_id                           = module.networking.vpc_id
-      compute_private_subnet_ids_by_az = module.networking.compute_private_subnet_ids_map
-      ingress_public_subnet_ids_by_az  = module.networking.ingress_public_subnet_ids_map
-      endpoint_security_group_id       = module.vpc_endpoints.interface_endpoints_sg_id
-      s3_prefix_list_id                = module.vpc_endpoints.s3_prefix_list_id
-      effective_egress_mode            = local.effective_egress_mode
-    }
-    database = {
-      identifier        = module.database.rds_configuration.identifier
-      arn               = module.database.rds_configuration.arn
-      address           = module.database.rds_address
-      port              = module.database.rds_port
-      database_name     = module.database.rds_database_name
-      security_group_id = module.database.data_sg_id
-      engine            = module.database.rds_engine.engine
-      engine_version    = module.database.rds_engine.engine_version
-    }
-    ecs = {
-      cluster_name                          = module.ecs_cluster.cluster_name
-      cluster_arn                           = module.ecs_cluster.cluster_arn
-      guardduty_runtime_monitoring_expected = local.effective_guardduty_fargate_runtime_monitoring_enabled
-      guardduty_agent_ecr_repository_arn    = local.guardduty_fargate_agent_ecr_repository_arn
-    }
-    ecr_repositories = {
-      for key in var.foundation_application_contract.ecr_repository_keys : key => {
-        name           = module.ecr.repositories[key].name
-        arn            = module.ecr.repositories[key].arn
-        repository_url = module.ecr.repositories[key].repository_url
-      }
-    }
-    security = {
-      logs_kms_key_arn    = module.security.logs_cmk_arn
-      secrets_kms_key_arn = module.security.secrets_manager_cmk_arn
-      lambda_kms_key_arn  = module.security.lambda_cmk_arn
-    }
-    logging = {
-      cloudwatch_retention_days = local.effective_cloudwatch_retention_days
-    }
-    monitoring = {
-      alarm_topic_arn = module.monitoring.secops_topic_arn
-    }
-    application_job_keys = {
-      for application in var.foundation_application_contract.job_encryption_applications :
-      application => module.security.application_job_cmk_arns[application]
-    }
-    job_admission_gates = {
-      for application in var.foundation_application_contract.job_admission_applications :
-      application => module.job_admission_gate[application].admission_gate
-    }
-  }
 }

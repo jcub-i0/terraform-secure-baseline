@@ -49,27 +49,8 @@ jobs:
           for root in \
             modules/ecs_service \
             modules/ecs_task \
-            modules/ecs_job_scheduler \
-            modules/ecs_job_admission_gate \
-            modules/ecs_job_broker \
             modules/ecs_workload_iam \
             modules/iam \
-            modules/access_recovery \
-            modules/application_state_backend \
-            modules/application_github_iam \
-            modules/platform_github_iam \
-            modules/foundation_application_contract \
-            modules/application_foundation_contract \
-            modules/application_jobs \
-            modules/release_coordination \
-            examples/application_jobs \
-            bootstrap/control_plane/identity_center \
-            bootstrap/dev/account \
-            bootstrap/staging/account \
-            bootstrap/prod/account \
-            bootstrap/dev/state \
-            bootstrap/staging/state \
-            bootstrap/prod/state \
             baseline \
             environments/dev \
             environments/staging \
@@ -135,63 +116,6 @@ jobs:
           python3 -m unittest \
             scripts/tests/test-ecs-execution-policy.py \
             -v 2>&1 | tee test-evidence/iam-python.log
-
-      - name: Set up Python for offline runtime tests
-        id: broker_python
-        if: ${{ !cancelled() }}
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Test broker offline runtime contracts
-        if: ${{ !cancelled() && steps.broker_python.outcome == 'success' }}
-        shell: bash
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-          PYTHONPATH: ${{ github.workspace }}/modules/ecs_job_broker/lambda
-        run: |
-          set -euo pipefail
-          mkdir -p test-evidence
-
-          python --version 2>&1 \
-            | tee test-evidence/ecs-job-broker-python.log
-
-          python -m pip install --disable-pip-version-check --only-binary=:all: \
-            -r modules/ecs_job_broker/lambda/requirements-sdk.txt
-
-          python -m unittest discover \
-            -s modules/ecs_job_broker/tests \
-            -p 'test_*.py' \
-            -v 2>&1 | tee -a test-evidence/ecs-job-broker-python.log
-
-      - name: Test coordinated release and operator contracts
-        if: ${{ !cancelled() && steps.broker_python.outcome == 'success' }}
-        shell: bash
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: |
-          set -euo pipefail
-          mkdir -p test-evidence
-
-          python -m pip install --disable-pip-version-check --only-binary=:all: \
-            -r scripts/deployment/requirements-coordinator.txt
-
-          python -m unittest scripts/tests/test-release-coordinator.py \
-            scripts/tests/test-lifecycle-operation-records.py \
-            scripts/tests/test-lifecycle-workflow.py \
-            scripts/tests/test-release-manifest.py \
-            scripts/tests/test-application-release-plan.py \
-            scripts/tests/test-application-release-apply.py \
-            scripts/tests/test-foundation-release.py \
-            scripts/tests/test-release-operator.py \
-            scripts/tests/test-broker-artifact.py \
-            scripts/tests/test-job-admission-control.py \
-            scripts/tests/test-job-release.py \
-            scripts/tests/test-job-revision-registration.py \
-            scripts/tests/test-launcher-mediation.py \
-            scripts/tests/test-job-recovery.py \
-            scripts/tests/test-job-fencing.py \
-            -v 2>&1 | tee test-evidence/release-contracts.log
 
       - name: Upload test evidence
         if: always()

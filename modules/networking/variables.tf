@@ -42,3 +42,10 @@ variable "egress_mode" {
     error_message = "egress_mode must be one of: network_firewall, nat_only, vpc_endpoints_only."
   }
 }
+
+variable "ecs_job_names" {
+  description = "Standalone ECS job names requiring dedicated security groups."
+  type        = set(string)
+  default     = []
+  nullable    = false
+}

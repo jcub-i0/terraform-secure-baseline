@@ -400,6 +400,14 @@ locals {
     }
   }
 
+  ecs_security_policy_jobs = {
+    for job_name, job in var.ecs_job_networks :
+    job_name => {
+      task_sg_id      = module.networking.ecs_job_security_group_ids[job_name]
+      database_access = job.database_access
+    }
+  }
+
   ecs_security_policy_rule_ids = {
     for service_name, rules in module.security_policy.ecs_sg_rule_ids :
     service_name => toset(compact([

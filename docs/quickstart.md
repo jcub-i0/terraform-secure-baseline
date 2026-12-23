@@ -42,24 +42,26 @@ staging
 prod
 ```
 
-The repository is organized into four major deployment areas:
+The repository separates bootstrap, workload foundations and applications into these deployment areas.
 
 ```text
 bootstrap/control_plane
 bootstrap/security_operations
 bootstrap/<env>
 environments/<env>
+applications/synthetic/dev
 ```
 
 At a high level:
 
 | Area | Purpose |
-|------|---------|
+| ------ | --------- |
 | `bootstrap/control_plane` | AWS Organizations, Identity Center, control-plane state, and control-plane OIDC resources |
 | `bootstrap/security_operations` | Security-operations state/OIDC resources and centralized Security Hub, GuardDuty, and Security Hub V2 administration |
 | `bootstrap/<env>/state` | Two-phase bootstrap stack that creates its state bucket and CMK locally, then migrates its own state to S3 |
 | `bootstrap/<env>/account` | Creates GitHub OIDC roles for a workload environment |
 | `environments/<env>` | Deploys the workload-local security baseline |
+| [`applications/synthetic/dev`](../applications/synthetic/dev/README.md) | Registers an on-demand Fargate job in separate Terraform state |
 
 The `state` stacks are applied locally first because they create the remote backend resources that later Terraform stacks depend on. After each initial apply, its state is migrated to S3 with `scripts/bootstrap/migrate-state-stack.sh`.
 
@@ -72,7 +74,7 @@ Before deploying an environment baseline, decide which deployment profile and eg
 Deployment profiles provide cost/security defaults and production resilience policy. The table below shows defaults, not proof of live controls or a complete compliance program. Inspect effective Terraform outputs and the supported overrides before relying on any setting.
 
 | `deployment_profile` | Default `egress_mode` | AWS Config | Backup scheduling | Inspector | GuardDuty Fargate Runtime Monitoring | CloudWatch retention | Intended use |
-|---|---|---:|---:|---:|---:|---:|---|
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `production` | `network_firewall` | Enabled | Enabled | Enabled | Enabled | 90 days | Full security baseline for sensitive workloads |
 | `development` | `nat_only` | Enabled | Disabled | Enabled | Enabled | 30 days | Lower-cost development and testing with production-aligned runtime detection |
 | `minimal` | `vpc_endpoints_only` | Disabled | Disabled | Disabled | Disabled | 14 days | Lowest-cost/private AWS-only testing |
@@ -84,7 +86,7 @@ The Backup column refers to scheduled AWS Backup behavior. The encrypted environ
 The `egress_mode` controls private compute subnet outbound routing.
 
 | `egress_mode` | Network Firewall | NAT Gateway | Compute private default route |
-|---|---:|---:|---|
+| --- | ---: | ---: | --- |
 | `network_firewall` | Yes | Yes | Network Firewall endpoint |
 | `nat_only` | No | Yes | NAT Gateway |
 | `vpc_endpoints_only` | No | No | No default route |
@@ -92,7 +94,7 @@ The `egress_mode` controls private compute subnet outbound routing.
 Recommended starting values:
 
 | Environment | Recommended `deployment_profile` | Recommended `egress_mode` |
-|---|---|---|
+| --- | --- | --- |
 | `dev` | `development` | `auto` |
 | `staging` | `development` for this quickstart; review retirement limitations before choosing `production` | `auto` |
 | `prod` | `production` | `auto` |
@@ -125,7 +127,7 @@ When `egress_mode = "vpc_endpoints_only"`, NAT Gateways and Network Firewall are
 These are distinct contracts:
 
 | Setting | Authority and effect |
-|---|---|
+| --- | --- |
 | Workload/account `primary_region` | AWS service/provider region; provider-backed assertions reject a mismatch where implemented |
 | State-root `state_region` | Region used to create the state S3 bucket and CMK; default `us-east-1` |
 | S3 backend `region` | Explicit backend configuration; it is not automatically rewritten when either Terraform variable changes |
@@ -657,7 +659,7 @@ Each workload `account` stack creates the GitHub OIDC execution roles used by Gi
 The roles are intentionally separated:
 
 | Role | Primary purpose | Trust model |
-|---|---|---|
+| --- | --- | --- |
 | Plan role | Terraform planning and validation/evidence operations | `repo:<owner>/<repo>:environment:<env>-plan` |
 | Apply role | Apply reviewed workload plans | Configure the matching `<env>` GitHub Environment subject for this workflow path; the module also supports branch trust when no Apply environment is supplied |
 | Image Publisher role | Publish/query application images in the environment ECR registry | Exact branch-based GitHub OIDC subjects |
@@ -713,7 +715,7 @@ For more detail, see `bootstrap/<env>/account/README.md` and `modules/platform_g
 Workload Terraform uses paired GitHub Environments for Plan and Apply:
 
 | Plan environment | Apply environment |
-|---|---|
+| --- | --- |
 | `dev-plan` | `dev` |
 | `staging-plan` | `staging` |
 | `prod-plan` | `prod` |
@@ -755,7 +757,7 @@ Plan and Apply's internal Plan job forward this value; protected Apply uses its
 saved plan. See [opt-in configuration and upgrade](#v1120-opt-in-configuration-and-upgrade)
 for usage, cost and configuration precedence.
 
-Workload plan-producing jobs also read optional `MAIN_VPC_CIDR`, `RDS_INSTANCE_CLASS`, `ALB_CERTIFICATE_ARN`, and `ALB_INGRESS_CIDRS`. The workflow exports the supplied values to the corresponding Terraform inputs. Keep these consistent across normal Apply, standalone Plan, and Destroy; in particular, a custom-CIDR deployment must not be destroyed using a reconstructed default configuration. `ALB_INGRESS_CIDRS` is a JSON array, not a shell list. With no supplied CIDR override, the baseline default is `10.0.0.0/16`.
+Workload plan-producing jobs also read optional `MAIN_VPC_CIDR`, `RDS_INSTANCE_CLASS`, [`RDS_ENGINE_VERSION`](#postgresql-version-override), `ALB_CERTIFICATE_ARN`, and `ALB_INGRESS_CIDRS`. The workflow exports the supplied values to the corresponding Terraform inputs. Keep these consistent across normal Apply, standalone Plan, and Destroy; in particular, a custom-CIDR deployment must not be destroyed using a reconstructed default configuration. `ALB_INGRESS_CIDRS` is a JSON array, not a shell list. With no supplied CIDR override, the baseline default is `10.0.0.0/16`.
 
 `STATE_STACK_BACKEND_KEY` is the state root's own key, distinct from the workload/account keys. Reconciliation materializes that backend using the **state template's region**, not `PRIMARY_REGION`. The reconciliation workflow does not introduce a parallel GitHub `STATE_REGION` setting.
 
@@ -796,7 +798,19 @@ egress_mode        = "auto"
 
 The effective settings are exposed as Terraform outputs after deployment.
 
-Run these commands from the repository root.
+## PostgreSQL version override
+
+Leave the version unset to use the [database module's default](../modules/database/README.md#postgresql-version-selection) of PostgreSQL `17.10` in any profile. To create a PostgreSQL 16 instance and let RDS choose the minor release, use the setting for your deployment method.
+
+| Deployment method | PostgreSQL 16 example |
+| --- | --- |
+| Local workload `.tfvars` file | `rds_engine_version = "16"` |
+| Local shell | `export TF_VAR_rds_engine_version="16"` |
+| GitHub Actions | Set the GitHub Environment variable `RDS_ENGINE_VERSION` to `16` in `dev-plan`, `staging-plan`, or `prod-plan` for the target workload. Enter a single line without quotes. |
+
+Standalone Plan, the Plan job in Apply, and both Destroy planning jobs export `TF_VAR_rds_engine_version` only when `RDS_ENGINE_VERSION` is nonempty. Protected Apply uses the saved plan. Local shell settings do not carry over to Actions. Keep the same override through retirement and destroy.
+
+For a local deployment, run the commands for your environment from the repository root.
 
 ## Dev
 
@@ -865,6 +879,14 @@ lifecycle_protection
 ```
 
 These outputs confirm how profile defaults and explicit overrides resolved for the environment. In the centralized deployment, the three `effective_manage_*_locally` security-service outputs should be `false`.
+
+This command shows the engine and full version recorded in the dev workload's Terraform state after deployment.
+
+```bash
+terraform -chdir=environments/dev output -json rds_configuration | jq '{engine, engine_version_actual}'
+```
+
+For a PostgreSQL 16 deployment, expect `engine` to be `postgres` and `engine_version_actual` to start with `16.`. To compare state with the running instance, see [scoped read-only RDS inspection](validation-checklist.md#scoped-read-only-rds-inspection).
 
 ### v1.12.0 opt-in configuration and upgrade
 
@@ -1000,20 +1022,23 @@ protections can change. Workload GitHub Actions Plan already requires an explici
 
 Before upgrading, review a saved plan for newly enabled resources, permissions,
 schedule/cost changes, log bucket lifecycle, and WAF protection settings. No
-feature-specific state migration is intended. After approved deployment, run the
-existing workload validation suite; preserve real recovery/log-delivery/WAF
-behavioral evidence separately. The documented M1–M3 tests apply only to their
-recorded configurations.
+feature-specific state migration is intended. After deployment, run the workload
+validation suite and review the recovery, log delivery and WAF settings you enabled.
 
 ### Optional ECS/Fargate Application Runtime
 
-EC2 remains supported. For modern long-running SaaS services, use the canonical tracked workload configuration:
+Choose the deployment path that matches how the application runs.
+
+- **On-demand job.** Follow the [standalone Fargate job runbook](../applications/synthetic/dev/README.md). The dev inventory already selects a private job network and a repository. Deploy the foundation first, then pass `ecs_job_foundation` to the separate application root. Review `ecs_job_launch` before calling ECS `RunTask`. The job needs no service release PR.
+- **Long-running service.** Follow the steps below when ECS should maintain the desired number of tasks. EC2 remains available for host-based workloads.
+
+The foundation reads both workload types from the tracked inventory.
 
 ```text
 environments/<env>/container-workloads.auto.tfvars.json
 ```
 
-Operators maintain one `ecs_services` map. Baseline derives the narrower ECR, IAM, ALB, security-policy, and ECS-runtime inputs; do not create a second operator-maintained service inventory.
+Keep all long-running services in one `ecs_services` map. Baseline derives the ECR, IAM, ALB, security policy and ECS service inputs. Merge the examples below into your inventory, preserving existing repositories, services, `ecs_job_networks` and `ecs_job_handoff`.
 
 A service can be **registered but unreleased** by setting its digest to `null`:
 
@@ -1123,7 +1148,7 @@ At least one target-tracking metric must be configured when `scaling` is non-nul
 
 Terraform-owned operational alarms are separate from AWS-managed target-tracking alarms. When Container Insights is enabled, each deployable service receives a task-deficit alarm. Each deployable ingress service receives an ALB unhealthy-target alarm. Both notify the SecOps SNS topic on ALARM and OK transitions.
 
-The normal application release lifecycle is:
+For a long-running service, release a new image in this order.
 
 ```text
 registered ecs_services entry (image_digest = null or previous digest)
@@ -1262,20 +1287,23 @@ Saved Terraform plan files may contain sensitive configuration values. Store loc
 
 The Identity Center stack is deployed from the control plane and manages workforce access to both workload accounts and the centralized security-operations account.
 
-It uses two consolidated Terraform inputs:
+The stack requires two Terraform inputs.
 
 ```text
 identity_center_workloads
 identity_center_secops
 ```
 
-The workload map contains `dev`, `staging`, and `prod`. Each workload receives `SecOps-Operator` access for the approved rollback workflow. The security-operations object enables `SecOps-Administrator`. Customers provision additional workforce identities and permission sets outside this stack.
+The workload map contains `dev`, `staging`, and `prod`. Each workload receives `SecOps-Operator` access for the approved rollback workflow. The security-operations object enables `SecOps-Administrator`. Customers manage users and group membership.
 
-For GitHub Actions, the matching control-plane environment variables are:
+The optional `enable_account_admin` flag defaults to `false`. Set it to `true` in private inputs to grant or retain [workload administration](../bootstrap/control_plane/identity_center/README.md#enable_account_admin). Each configured workload then receives a separate administrator group with account-wide `AdministratorAccess` and one-hour sessions. Omitting or disabling a previously enabled flag plans removal of that access.
+
+For the standalone Plan workflow, keep the `control-plane-plan` GitHub Environment variables consistent with the deployment inputs. `ENABLE_ACCOUNT_ADMIN` falls back to `false` when unset.
 
 ```text
 IDENTITY_CENTER_WORKLOADS
 IDENTITY_CENTER_SECOPS
+ENABLE_ACCOUNT_ADMIN
 ```
 
 For local deployment, create `bootstrap/control_plane/identity_center/terraform.tfvars` from its example only when no local file already exists. Review `cloud_name` (default `tf-secure-baseline`) and set it explicitly if needed to match the workload roots; populate the workload account IDs and Regions and the security-operations account ID. Review rather than overwrite an existing configuration.
@@ -1351,15 +1379,15 @@ Recommended validation order:
 
 ---
 
-## Evidence and release qualification boundaries
+## Review the deployment
 
-Keep the four validation/evidence layers separate: control plane, centralized security operations, workload bootstrap, and workload baseline. A `16/16` workload pass does not prove the other three layers passed, nor that every possible RDS attribute or application behavior was checked.
+Review each validation layer separately for the control plane, centralized security operations, workload bootstrap and workload baseline. Check warnings and skipped operations against your deployed configuration.
 
-For production, retain the effective input set, implementation SHA, profile, region/CIDR/AZ topology, selected image digest, live task placement, target health, validator logs, and no-change plan. The shipped null digest is intentionally different from the digest-selected service used in application qualification.
+For a running service, check the deployed image, task placement and target health. For an on-demand job, [inspect the application container and its log stream](../applications/synthetic/dev/README.md#check-completion-and-logs). The service inventory can be empty while a job runs.
 
-`validate-backup.sh` can pass with warnings when a fresh environment has no restore-test jobs or no current recovery points. Treat restore configuration, actual restore execution, temporary-resource cleanup, and application-data correctness as different claims. Earlier R8 failover/restore/task-replacement evidence must keep its original provenance; do not relabel it as a test against a different commit or configuration.
+`validate-backup.sh` can pass with warnings when a fresh environment has no restore-test jobs or no current recovery points. Check the restore schedule, completed jobs and cleanup of temporary resources separately. Verify recovered data against the application's requirements.
 
-A final normal-operation no-change plan should use the same effective configuration as the deployment. It does not replace separately approved retirement/destroy qualification. Do not run destructive or fault-injection tests merely because an account-wide informational command completed.
+Use the same effective configuration for the final no-change plan as for deployment. Retirement and destructive operations require separate approval.
 
 ## Deployment Order Summary
 
@@ -1390,7 +1418,7 @@ After GitHub OIDC roles and environment variables are configured, CI/CD can mana
 Expected workflows:
 
 | Workflow | Purpose |
-|---------|---------|
+| --------- | --------- |
 | Terraform Static Analysis | Runs static Terraform validation and scanning |
 | Docs Validation | Runs documentation linting and link checks |
 | Terraform Plan | Runs independent informational/review plans for workload, selected control-plane, and security-operations security-services stacks; this plan is not consumed by Terraform Apply |
@@ -1569,9 +1597,13 @@ A state root must never destroy the S3 bucket holding its own active state. Movi
 
 ## Workload Environment Destruction
 
+First [remove any standalone application](../applications/synthetic/dev/README.md#remove-only-the-application) that depends on the foundation. The workload workflow cannot remove resources in a separate application state. Review externally managed database logins and secrets before withdrawing database access or scheduling key deletion.
+
 ### Development and minimal profiles
 
-Use the reviewed `Terraform Destroy` workflow with the intended environment, `confirm=DESTROY`, and `delete_durable_retirement_data=false`. Keep the exact deployed inputs, including a non-default `MAIN_VPC_CIDR`, aligned with the plan path.
+These profiles allow deletion of nonempty ECR repositories, Backup vaults and centralized log buckets. RDS skips the final snapshot and deletes automated backups. Preserve any required data, images, logs and usable encryption keys outside the deletion scope before approval.
+
+Use the reviewed `Terraform Destroy` workflow with the intended environment, `confirm=DESTROY`, and `delete_durable_retirement_data=false`. Keep the exact deployed inputs, including any `MAIN_VPC_CIDR` and `RDS_ENGINE_VERSION` overrides, aligned with the plan path.
 
 Local teardown is a separate operator-controlled path. Resolve the intended AWS caller and Terraform root, remove only the relevant optional Identity Center policy dependencies, and review the full destroy plan before approving. A conceptual local command after those prerequisites is:
 

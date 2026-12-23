@@ -27,6 +27,7 @@ This parent module owns:
 
 - The main workload VPC
 - The AWS-created default VPC security group (managed with no ingress or egress rules)
+- One dedicated security group per configured standalone ECS job
 - Ingress-public subnets
 - Egress-public subnets
 - Compute-private subnets
@@ -163,6 +164,27 @@ Name        = <name_prefix>-Main
 Environment = <environment>
 Terraform   = true
 ```
+
+### Standalone ECS Job Security Groups
+
+Baseline passes the keys of `ecs_job_networks` to this module as `ecs_job_names`.
+Each name creates one `aws_security_group.ecs_job` instance in the workload VPC.
+The default empty set creates no job security groups.
+
+For example, the following baseline input requests two groups and grants
+database connectivity only to `migration`.
+
+```hcl
+ecs_job_networks = {
+  migration    = { database_access = true }
+  housekeeping = {}
+}
+```
+
+This module returns the group IDs by job name. Baseline combines each ID
+with its job's `database_access` setting and passes the result to
+[security_policy](security_policy/README.md#ecs-task-rules), which owns the rules.
+Changing database access leaves the job's security group in place.
 
 ### Subnets
 
@@ -548,6 +570,7 @@ In this mode:
 | `main_vpc_cidr` | `string` | none | Yes | CIDR block assigned to the main VPC. |
 | `environment` | `string` | none | Yes | Environment value applied to resource tags. |
 | `cloud_name` | `string` | none | Yes | Declared module input. `main.tf` and `outputs.tf` do not currently reference this value. |
+| `ecs_job_names` | `set(string)` | `[]` | No | Standalone ECS job names used as security group instance keys. |
 | `azs` | `list(string)` | none | Yes | Availability Zones used to create per-AZ subnets, route tables, NAT resources, and route associations. |
 | `subnet_cidrs` | `map(list(string))` | none | Yes | CIDR lists for each subnet tier, indexed according to `azs`. |
 | `firewall_endpoint_ids_by_az` | `map(string)` | `{}` | Conditional | Network Firewall endpoint IDs keyed by Availability Zone. Required for every configured AZ when `egress_mode = "network_firewall"`. |
@@ -623,6 +646,12 @@ For `nat_only` and `vpc_endpoints_only`, the default empty map is valid because 
 | `vpc_id` | Main VPC ID |
 | `main_vpc_cidr` | Resource-backed main VPC IPv4 CIDR |
 | `internet_gateway_id` | Internet Gateway ID |
+
+### Standalone ECS Job Security Group IDs
+
+| Output | Value |
+|---|---|
+| `ecs_job_security_group_ids` | Security group IDs keyed by job name. Empty when no jobs are configured. |
 
 ### NAT Gateway Outputs
 

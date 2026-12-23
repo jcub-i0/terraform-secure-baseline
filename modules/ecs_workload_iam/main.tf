@@ -30,9 +30,8 @@ data "aws_iam_policy_document" "ecs_tasks_assume_role" {
 resource "aws_iam_role" "ecs_task_execution_roles" {
   for_each = var.workloads
 
-  name                 = "${var.name_prefix}-${each.key}-ecs-execution"
-  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume_role.json
-  permissions_boundary = each.value.execution_permissions_boundary_arn
+  name               = "${var.name_prefix}-${each.key}-ecs-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume_role.json
 
   tags = {
     Name        = "${var.name_prefix}-${each.key}-ecs-execution"
@@ -44,9 +43,8 @@ resource "aws_iam_role" "ecs_task_execution_roles" {
 resource "aws_iam_role" "ecs_task_roles" {
   for_each = var.workloads
 
-  name                 = "${var.name_prefix}-${each.key}-ecs-task"
-  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume_role.json
-  permissions_boundary = each.value.task_permissions_boundary_arn
+  name               = "${var.name_prefix}-${each.key}-ecs-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume_role.json
 
   tags = {
     Name        = "${var.name_prefix}-${each.key}-ecs-task"
@@ -130,9 +128,16 @@ data "aws_iam_policy_document" "ecs_task_execution_policies" {
     for_each = each.value.log_cmk_arn == null ? [] : [each.value.log_cmk_arn]
 
     content {
-      sid       = "AllowLogKeyUse"
-      effect    = "Allow"
-      actions   = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]
+      sid    = "AllowLogKeyUse"
+      effect = "Allow"
+
+      actions = [
+        "kms:Encrypt",
+        "kms:Decrypt",
+        "kms:ReEncrypt*",
+        "kms:GenerateDataKey*",
+      ]
+
       resources = [statement.value]
 
       condition {

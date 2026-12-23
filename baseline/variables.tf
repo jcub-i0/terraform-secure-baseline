@@ -257,9 +257,9 @@ variable "subnet_cidrs" {
 }
 
 variable "db_port" {
-  description = "Port used by the database (Postgres=5432, MySQL=3306)"
+  description = "Optional PostgreSQL listener port override."
   type        = string
-  default     = "5432"
+  default     = null
 }
 
 variable "db_username" {
@@ -484,6 +484,12 @@ variable "delete_backups_after_days" {
 
     error_message = "delete_backups_after_days must be at least 1 when configured."
   }
+}
+
+variable "rds_engine_version" {
+  description = "Optional PostgreSQL engine version override."
+  type        = string
+  default     = null
 }
 
 variable "rds_multi_az" {
@@ -1002,6 +1008,17 @@ variable "ecs_services" {
   }
 }
 
+variable "ecs_job_networks" {
+  description = "Private network connectivity for standalone ECS jobs keyed by stable workload name."
+
+  type = map(object({
+    database_access = optional(bool, false)
+  }))
+
+  default  = {}
+  nullable = false
+}
+
 variable "fargate_platform_version" {
   description = "AWS Fargate platform version. Defaults to the latest available platform."
   type        = string
@@ -1022,43 +1039,4 @@ variable "additional_interface_endpoint_services" {
 
     error_message = "Only bedrock-runtime is currently supported as an additional Interface VPC Endpoint."
   }
-}
-
-variable "job_admission_applications" {
-  description = "Stable application IDs requiring foundation-owned job admission gates. Empty creates no gates or keys."
-  type        = set(string)
-  default     = []
-  nullable    = false
-}
-
-variable "foundation_application_contract" {
-  description = "Opt-in foundation publication. Select only the ECR repositories, admission gates, and job keys required by approved application consumers."
-  type = object({
-    foundation_revision         = string
-    ecr_repository_keys         = optional(set(string), [])
-    job_admission_applications  = optional(set(string), [])
-    job_encryption_applications = optional(set(string), [])
-  })
-  default = null
-}
-
-variable "job_encryption_applications" {
-  description = "Stable application IDs requiring foundation-owned request, completion, ledger, and log CMKs. Empty creates no job keys."
-  type        = set(string)
-  default     = []
-  nullable    = false
-}
-
-variable "job_scheduler_dlq_schedule_keys" {
-  description = "Approved Scheduler schedule keys by application ID, used only to scope request-key access to exact Scheduler DLQs."
-  type        = map(set(string))
-  default     = {}
-  nullable    = false
-}
-
-variable "job_retirement_mode" {
-  description = "Protected lifecycle preparation only; permits subsequent admission-gate deletion while leaving admission records unchanged."
-  type        = bool
-  default     = false
-  nullable    = false
 }

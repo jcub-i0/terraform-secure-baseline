@@ -110,8 +110,6 @@ jobs:
       TF_VAR_environment_apply_github: ${{ inputs.environment }}
       TF_VAR_enable_image_publisher_role_github: "true"
       TF_VAR_branches_image_publisher_github: ${{ vars.BRANCHES_IMAGE_PUBLISHER_GITHUB || '["main"]' }}
-      TF_VAR_enable_access_recovery: ${{ vars.ENABLE_ACCESS_RECOVERY || 'false' }}
-      TF_VAR_access_recovery_trusted_role_arn_patterns: ${{ vars.ACCESS_RECOVERY_TRUSTED_ROLE_ARN_PATTERNS || '[]' }}
 
     steps:
       - name: Checkout
@@ -179,23 +177,6 @@ jobs:
             echo "AWS_DEFAULT_REGION=${PRIMARY_REGION}"
             echo "EXPECTED_ACCOUNT_ID=${EXPECTED_ACCOUNT_ID}"
           } >> "${GITHUB_ENV}"
-
-      - name: Checkout current protected mutation guard
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-            ref: ${{ github.event.repository.default_branch }}
-            path: .foundation-release-guard
-            persist-credentials: false
-
-      - name: Reject unsupported mutations for registered environments
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        env:
-            GUARDED_ENVIRONMENT: ${{ inputs.environment }}
-            GUARDED_OPERATION: ${{ inputs.operation == 'plan-and-apply' && 'reconcile-apply' || 'reconcile-plan' }}
-        run: |
-            python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
-              --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
 
       - name: Configure AWS credentials from GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v6
@@ -421,23 +402,6 @@ jobs:
             echo "AWS_DEFAULT_REGION=${PRIMARY_REGION}"
             echo "EXPECTED_ACCOUNT_ID=${EXPECTED_ACCOUNT_ID}"
           } >> "${GITHUB_ENV}"
-
-      - name: Checkout current protected mutation guard
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-            ref: ${{ github.event.repository.default_branch }}
-            path: .foundation-release-guard
-            persist-credentials: false
-
-      - name: Reject unsupported mutations for registered environments
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        env:
-            GUARDED_ENVIRONMENT: ${{ inputs.environment }}
-            GUARDED_OPERATION: ${{ inputs.operation == 'plan-and-apply' && 'reconcile-apply' || 'reconcile-plan' }}
-        run: |
-            python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
-              --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
 
       - name: Configure AWS credentials from GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v6

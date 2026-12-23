@@ -7,6 +7,15 @@ output "main_vpc_cidr" {
   value       = aws_vpc.main.cidr_block
 }
 
+output "ecs_job_security_group_ids" {
+  description = "Dedicated standalone ECS job security group IDs keyed by job name."
+
+  value = {
+    for job_name, sg in aws_security_group.ecs_job :
+    job_name => sg.id
+  }
+}
+
 output "subnet_cidrs_by_az" {
   description = "Terraform-managed subnet CIDRs keyed by subnet family and Availability Zone."
 

@@ -207,8 +207,8 @@ output "effective_inspector_resource_types" {
 }
 
 output "db_port" {
-  description = "Port used by the database (Postgres=5432, MySQL=3306)"
-  value       = var.db_port
+  description = "Actual PostgreSQL listener port."
+  value       = tostring(module.database.rds_port)
 }
 
 output "secops_topic_arn" {
@@ -289,6 +289,16 @@ output "ecs_cluster" {
       module.ecs_cluster.guardduty_managed_tag_value
     )
   }
+}
+
+output "guardduty_fargate_agent_ecr_repository_arn" {
+  description = "Regional GuardDuty Fargate agent ECR repository ARN, or null when runtime monitoring is disabled."
+  value       = local.guardduty_fargate_agent_ecr_repository_arn
+}
+
+output "ecs_job_security_group_ids" {
+  description = "Dedicated standalone ECS job security group IDs keyed by job name."
+  value       = module.networking.ecs_job_security_group_ids
 }
 
 output "ecs_services" {
@@ -550,22 +560,4 @@ output "restore_validation" {
 output "backup_vault_configuration" {
   description = "Validator-relevant Terraform-managed Backup vault configuration."
   value       = module.backup.backup_vault_configuration
-}
-
-output "job_admission_gates" {
-  description = "Foundation-owned gate table and key ARNs by application ID, for protected publication."
-  value = {
-    for application, gate in module.job_admission_gate :
-    application => gate.admission_gate
-  }
-}
-
-output "foundation_application_contract" {
-  description = "Foundation publication metadata, or null when disabled; not deployment approval."
-  value       = var.foundation_application_contract == null ? null : module.foundation_application_contract[0].publication
-}
-
-output "application_job_cmk_arns" {
-  description = "Foundation-owned application job key ARNs keyed by application ID."
-  value       = module.security.application_job_cmk_arns
 }

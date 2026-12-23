@@ -90,6 +90,7 @@ jobs:
             ALB_INGRESS_CIDRS: ${{ vars.ALB_INGRESS_CIDRS }}
             ALB_ACCESS_LOGS_ENABLED: ${{ vars.ALB_ACCESS_LOGS_ENABLED }}
             ALB_ACCESS_LOGS_RETENTION_DAYS: ${{ vars.ALB_ACCESS_LOGS_RETENTION_DAYS }}
+            RDS_ENGINE_VERSION: ${{ vars.RDS_ENGINE_VERSION }}
             RDS_INSTANCE_CLASS: ${{ vars.RDS_INSTANCE_CLASS }}
             MAIN_VPC_CIDR: ${{ vars.MAIN_VPC_CIDR }}
             TF_VAR_additional_interface_endpoint_services: ${{ vars.ADDITIONAL_INTERFACE_ENDPOINT_SERVICES || '[]' }}
@@ -207,6 +208,15 @@ jobs:
                     echo "TF_VAR_alb_access_logs_retention_days=${ALB_ACCESS_LOGS_RETENTION_DAYS}" >> "${GITHUB_ENV}"
                   fi
 
+                  if [[ -n "${RDS_ENGINE_VERSION:-}" ]]; then
+                    if [[ "${RDS_ENGINE_VERSION}" == *$'\n'* || "${RDS_ENGINE_VERSION}" == *$'\r'* ]]; then
+                      echo "::error::RDS_ENGINE_VERSION must be a single line."
+                      exit 1
+                    fi
+
+                    printf 'TF_VAR_rds_engine_version=%s\n' "${RDS_ENGINE_VERSION}" >> "${GITHUB_ENV}"
+                  fi
+
                   if [[ -n "${RDS_INSTANCE_CLASS:-}" ]]; then
                     if [[ ! "${RDS_INSTANCE_CLASS}" =~ ^db\.[a-z0-9]+(\.[a-z0-9]+)*$ ]]; then
                       echo "::error::RDS_INSTANCE_CLASS must use RDS DB instance-class syntax such as db.t4g.micro."
@@ -230,23 +240,6 @@ jobs:
                     echo "primary_region=${AWS_REGION}"
                     echo "deployment_profile=${TF_VAR_deployment_profile}"
                   } >> "${GITHUB_OUTPUT}"
-
-            - name: Checkout current protected mutation guard
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-              with:
-                  ref: ${{ github.event.repository.default_branch }}
-                  path: .foundation-release-guard
-                  persist-credentials: false
-
-            - name: Reject unsupported mutations for registered environments
-              shell: bash
-              working-directory: ${{ github.workspace }}
-              env:
-                  GUARDED_ENVIRONMENT: ${{ inputs.environment }}
-                  GUARDED_OPERATION: legacy-apply
-              run: |
-                  python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
-                    --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
 
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
@@ -470,23 +463,6 @@ jobs:
                     exit 1
                   }
 
-            - name: Checkout current protected mutation guard
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-              with:
-                  ref: ${{ github.event.repository.default_branch }}
-                  path: .foundation-release-guard
-                  persist-credentials: false
-
-            - name: Reject unsupported mutations for registered environments
-              shell: bash
-              working-directory: ${{ github.workspace }}
-              env:
-                  GUARDED_ENVIRONMENT: ${{ inputs.environment }}
-                  GUARDED_OPERATION: legacy-apply
-              run: |
-                  python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
-                    --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
-
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
               with:
@@ -664,23 +640,6 @@ jobs:
                     echo "::error::PLAN_ROLE_GITHUB_ARN belongs to the wrong AWS account."
                     exit 1
                   }
-
-            - name: Checkout current protected mutation guard
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-              with:
-                  ref: ${{ github.event.repository.default_branch }}
-                  path: .foundation-release-guard
-                  persist-credentials: false
-
-            - name: Reject unsupported mutations for registered environments
-              shell: bash
-              working-directory: ${{ github.workspace }}
-              env:
-                  GUARDED_ENVIRONMENT: ${{ inputs.environment }}
-                  GUARDED_OPERATION: legacy-apply
-              run: |
-                  python3 .foundation-release-guard/scripts/deployment/foundation_release.py guard \
-                    --environment "$GUARDED_ENVIRONMENT" --operation "$GUARDED_OPERATION"
 
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
