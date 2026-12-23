@@ -10,7 +10,7 @@ ECS/Fargate is the preferred modern SaaS/application runtime. EC2 remains a supp
 
 ## Implemented module boundaries
 
-The reusable container platform is intentionally divided across four sibling modules rather than one monolithic ECS module:
+The foundation composes the following modules for long-running services.
 
 ```text
 modules/ecr
@@ -21,13 +21,32 @@ modules/ecs_service
 
 `baseline` composes these modules with `modules/ecs_workload_iam`, `modules/networking/security_policy`, `modules/vpc_endpoints`, `modules/security`, and existing workload infrastructure. ECR repositories are N-per-environment, the ECS cluster is one-per-environment, the shared ALB is zero-or-one-per-environment, and ECS services are N-per-environment.
 
-Do not move ECR into bootstrap, introduce a second service map, or split foundation/runtime Terraform state merely to reduce applies.
+Keep the existing `ecs_services` map and service resources in the foundation state. ECR stays in the foundation so an operator can publish the first image before deploying either kind of workload.
+
+### Standalone jobs and state ownership
+
+The [synthetic dev application](../applications/synthetic/dev/README.md) has an independent deployment and removal lifecycle. Its [root module](../applications/synthetic/dev/main.tf) calls [`ecs_workload_iam`](../modules/ecs_workload_iam/README.md) and [`ecs_task`](../modules/ecs_task/README.md) directly. Both deployment patterns use the same foundation cluster and shared infrastructure.
+
+| Responsibility | Long-running service | Standalone synthetic job |
+| --- | --- | --- |
+| Declaration | Foundation `ecs_services` entry | Application root with one selected foundation job |
+| Task definition, roles, execution policy and log group | Foundation state | Application state |
+| Task security group | Foundation `ecs_service` module | Foundation `networking` module |
+| Endpoint, S3 and optional database rules | Foundation security policy | Foundation security policy |
+| Execution | ECS service maintains desired count | Trusted operator runs one registered revision |
+| Removal | Change the service configuration and review its plan | Remove the application resources while retaining the foundation |
+
+1. The foundation creates a group for each `ecs_job_networks` key before image publication. The optional `ecs_job_handoff` selects one job and one repository by key. The [`ecs_job_foundation` output](../environments/dev/outputs.tf) includes database metadata only for a job with `database_access = true`. Omitting the selector leaves the output null.
+2. The foundation operator passes only that named output to the application as `foundation`. The application combines those references with an image digest and a restricted database secret ARN. It needs no `terraform_remote_state` data source. Separate state keys in the dev bucket give independent lifecycles. Bucket and key permissions still determine which identities can read each state.
+3. Application Terraform registers a task definition and publishes [`ecs_job_launch`](../applications/synthetic/dev/outputs.tf). Its `run_task` object selects the revision ARN, cluster, private subnets and job security group. The operator reviews the request and invokes ECS directly after both applies complete. The output describes the intended launch. ECS callers can submit different network settings or container overrides, so launch authority stays with a trusted operator.
+
+This dev configuration has been validated locally. The historical service qualification below covers a different deployment path. Live qualification of the synthetic job is pending.
 
 ## Network placement
 
 Fargate tasks use `awsvpc`, run in `compute_private` subnets, and receive no public IP. An optional shared internet-facing ALB uses only the Terraform-owned `ingress_public` subnet set. NAT Gateways use the separate `egress_public` subnet family, so ALB-to-task traffic remains VPC-local instead of sharing the stateful Network Firewall return-routing domain. Interface VPC Endpoints, including `ecr.api`, `ecr.dkr`, and `guardduty-data`, use `endpoint_private` subnets. ECR image layers use the S3 Gateway Endpoint. GuardDuty Runtime Monitoring telemetry uses the Terraform-owned `guardduty-data` Interface Endpoint rather than a GuardDuty-created duplicate endpoint.
 
-Application HTTPS egress follows the effective workload egress mode: `development` defaults to `nat_only`, `production` defaults to `network_firewall`, and `minimal` defaults to `vpc_endpoints_only`. The task-security-policy path is derived from the same effective mode rather than using a separate ECS egress model.
+Long-running service HTTPS egress follows the effective workload egress mode. `development` defaults to `nat_only`, `production` defaults to `network_firewall`, and `minimal` defaults to `vpc_endpoints_only`. [Standalone job rules](../modules/networking/security_policy/README.md#ecs-task-rules) allow private endpoint and S3 access, plus optional RDS access on the configured listener port. They grant no general internet HTTPS egress in any mode.
 
 Production defaults to three eligible AZs and development/minimal to two. Default `/24` families derive from the canonical `/16` `main_vpc_cidr`; service `primary_region` is distinct from the state backend Region. Region/topology configurability does not itself prove multi-Region qualification or a safe in-place migration. See the [networking reference](../modules/networking/README.md).
 
@@ -174,7 +193,7 @@ Terraform manages that log group's retention, workload logs-CMK encryption, tags
 GuardDuty Fargate Runtime Monitoring participation is derived by baseline from `deployment_profile`:
 
 | `deployment_profile` | Runtime Monitoring | ECS cluster tag |
-|---|---:|---|
+| --- | ---: | --- |
 | `production` | Enabled | `GuardDutyManaged=true` |
 | `development` | Enabled | `GuardDutyManaged=true` |
 | `minimal` | Disabled | `GuardDutyManaged=false` |
@@ -223,7 +242,7 @@ provides adoption examples.
 Terraform defines secure infrastructure and enforces architectural policies; it does not reproduce AWS API validation. New exceptions need a concrete security or composition benefit.
 
 | Responsibility | Owner |
-|---|---|
+| --- | --- |
 | Required attributes and types | Typed Terraform module and environment schemas |
 | AWS ranges, naming, formats, CPU/memory sizes and platform features | Provider and AWS APIs |
 | Immutable images, dependency integrity, mount safety and IAM scope | Terraform modules |
@@ -267,7 +286,7 @@ For every deployable service whose canonical `scaling` object is non-null, `modu
 Optional target-tracking policies are materialized from the same scaling object:
 
 | Canonical field | AWS predefined metric |
-|---|---|
+| --- | --- |
 | `cpu_target_percent` | `ECSServiceAverageCPUUtilization` |
 | `memory_target_percent` | `ECSServiceAverageMemoryUtilization` |
 | `alb_requests_per_target` | `ALBRequestCountPerTarget` |
@@ -295,6 +314,8 @@ Each deployable service receives a Terraform-owned application log group:
 ```
 
 The log group uses the effective profile-driven CloudWatch retention period and the workload logs CMK. Task definitions reference the resource-backed log-group name directly and do not rely on `awslogs-create-group`.
+
+For a standalone job, application state owns `/aws/ecs/<name-prefix>/jobs/<job>`. The application supplies the same foundation logging key to the task module and execution policy. It derives the exact group ARN from the naming convention so IAM can be composed before the task definition consumes its role ARNs.
 
 The cluster-owned Container Insights performance log group uses `/aws/ecs/containerinsights/<cluster-name>/performance` and follows the same effective retention/logs-CMK policy. Service log groups and the cluster performance log group have different resource owners, but both are part of the workload logging contract.
 
@@ -332,14 +353,15 @@ Baseline-generated ECS IAM grants do not include `iam:PassRole`, and the module 
 Security-group ownership remains split by resource owner:
 
 | Object or rule | Owner |
-|---|---|
+| --- | --- |
 | ALB SG object | `modules/application_load_balancer` |
-| ECS task SG objects | `modules/ecs_service` |
+| ECS service task SG objects | `modules/ecs_service` |
+| Standalone job SG objects | `modules/networking` |
 | RDS/data SG object | `modules/database` |
 | Interface Endpoint SG object | `modules/vpc_endpoints` |
 | Cross-component SG rules | `modules/networking/security_policy` |
 
-Every deployable task receives the required Interface Endpoint and S3 relationships. Database access rules exist only when `database_access = true`. ALB/task rules exist only for deployable ingress services. Application HTTPS egress exists for `nat_only` and `network_firewall` and is absent for `vpc_endpoints_only`.
+Every deployable service and each configured job receives the required Interface Endpoint and S3 relationships. Database access rules exist only when `database_access = true`. ALB/task rules exist only for deployable ingress services. General service HTTPS egress exists for `nat_only` and `network_firewall` and is absent for `vpc_endpoints_only`.
 
 Launch readiness is resource-granular: IAM execution-policy IDs and security-policy rule IDs feed `terraform_data` readiness checkpoints, and ECS service launch waits on those checkpoints. The task-security-group objects remain independently creatable so cross-component rules can reference them without creating module dependency cycles.
 
@@ -384,7 +406,7 @@ ECS services may reference explicitly approved Secrets Manager and SSM ARNs. The
 
 ## Application publication and release lifecycle
 
-Application artifact delivery is implemented outside Terraform through `scripts/deployment/` and `.github/workflows/deploy-application.yml`.
+The following release workflow applies to long-running services. The standalone job consumes a separately published digest through the [application runbook](../applications/synthetic/dev/README.md). Service artifact delivery uses `scripts/deployment/` and `.github/workflows/deploy-application.yml`.
 
 The implemented flow is:
 
@@ -631,7 +653,7 @@ standalone top-level enable/disable variable.
 The implemented defaults are:
 
 | `deployment_profile` | Fargate Runtime Monitoring | ECS cluster intent |
-|---|---:|---|
+| --- | ---: | --- |
 | `production` | Enabled | `GuardDutyManaged=true` |
 | `development` | Enabled | `GuardDutyManaged=true` |
 | `minimal` | Disabled | `GuardDutyManaged=false` |
@@ -803,14 +825,13 @@ must not be coupled to an unproven containment mechanism.
 
 ## Deferred capabilities
 
-The following capabilities remain unimplemented:
+The following work remains outside the current implementation and qualification scope.
 
 - fail-closed ECS task containment/remediation
-- application-specific reference deployment
+- automated scheduling and retries for standalone tasks
+- live qualification of the synthetic job and deployment of the reference application
 
-Other potential extensions include scheduled/run-to-completion task abstractions, migration-aware releases, first-class Route53/ACM ownership, general-purpose WAF policy authoring, audited ECS Exec, application database-user lifecycle, Windows Fargate, and more sophisticated historical ECR retention. Generic multi-container service support is merged and was owner-accepted on November 13, 2026, for M1's documented qualification scope; untested optional interfaces remain outside that acceptance.
-
-No `modules/ecs_task` module is part of the current architecture.
+Other potential extensions include migration-aware releases, first-class Route53/ACM ownership, general-purpose WAF policy authoring, audited ECS Exec, application database-user lifecycle, Windows Fargate, and more sophisticated historical ECR retention. Generic multi-container service support is merged and was owner-accepted on November 13, 2026, for M1's documented qualification scope. Untested optional interfaces remain outside that acceptance.
 
 ## Implementation references
 
