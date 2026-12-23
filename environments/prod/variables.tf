@@ -178,6 +178,12 @@ variable "restore_validation_secret_arn" {
   default     = null
 }
 
+variable "rds_engine_version" {
+  description = "Optional PostgreSQL engine version override."
+  type        = string
+  default     = null
+}
+
 variable "rds_multi_az" {
   description = "Whether the RDS DB instance uses a Multi-AZ deployment. Set to null to use the deployment_profile default."
   type        = bool
@@ -476,6 +482,28 @@ variable "ecs_services" {
   default = {}
 }
 
+variable "ecs_job_networks" {
+  description = "Private network connectivity for standalone ECS jobs keyed by stable workload name."
+
+  type = map(object({
+    database_access = optional(bool, false)
+  }))
+
+  default  = {}
+  nullable = false
+}
+
+variable "ecs_job_handoff" {
+  description = "Standalone ECS job and ECR repository selected for the application foundation handoff."
+
+  type = object({
+    job_name       = string
+    repository_key = string
+  })
+
+  default = null
+}
+
 variable "fargate_platform_version" {
   description = "AWS Fargate platform version. Defaults to the latest available platform."
   type        = string
@@ -496,43 +524,4 @@ variable "additional_interface_endpoint_services" {
 
     error_message = "Only bedrock-runtime is currently supported as an additional Interface VPC Endpoint."
   }
-}
-
-variable "job_admission_applications" {
-  description = "Stable application IDs requiring foundation-owned job admission gates. Empty creates no gates or keys."
-  type        = set(string)
-  default     = []
-  nullable    = false
-}
-
-variable "foundation_application_contract" {
-  description = "Opt-in foundation publication. Select only the ECR repositories, admission gates, and job keys required by approved application consumers."
-  type = object({
-    foundation_revision         = string
-    ecr_repository_keys         = optional(set(string), [])
-    job_admission_applications  = optional(set(string), [])
-    job_encryption_applications = optional(set(string), [])
-  })
-  default = null
-}
-
-variable "job_encryption_applications" {
-  description = "Stable application IDs requiring foundation-owned request, completion, ledger, and log CMKs. Empty creates no job keys."
-  type        = set(string)
-  default     = []
-  nullable    = false
-}
-
-variable "job_scheduler_dlq_schedule_keys" {
-  description = "Approved Scheduler schedule keys by application ID, used only to scope request-key access to exact Scheduler DLQs."
-  type        = map(set(string))
-  default     = {}
-  nullable    = false
-}
-
-variable "job_retirement_mode" {
-  description = "Protected lifecycle preparation; defaults keep gate deletion protection enabled."
-  type        = bool
-  default     = false
-  nullable    = false
 }

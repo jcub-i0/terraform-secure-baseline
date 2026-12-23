@@ -1026,7 +1026,7 @@ Modify workload account stacks carefully and reconcile them when required. Do no
 
 Identity Center access is centralized from the control plane.
 
-The control-plane Identity Center stack manages only workload `SecOps-Operator` and security-operations `SecOps-Administrator` access. It does not manage generic customer workforce permission sets or group assignments.
+The [Identity Center stack](../bootstrap/control_plane/identity_center/README.md) manages workload `SecOps-Operator` and security-operations `SecOps-Administrator` access. Optional `AccountAdministrator` groups grant account-wide `AdministratorAccess` in every configured workload. To retain those groups in an existing deployment, preserve `enable_account_admin = true` in private inputs and `ENABLE_ACCOUNT_ADMIN=true` in `control-plane-plan`. Both default to false. Customers manage users and group membership.
 
 The intended pattern is:
 

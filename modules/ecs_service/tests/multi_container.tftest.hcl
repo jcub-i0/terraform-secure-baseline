@@ -2,10 +2,9 @@
 mock_provider "aws" {}
 
 variables {
-  retain_task_definitions = true
-  name_prefix             = "unit-test"
-  environment             = "dev"
-  primary_region          = "us-east-1"
+  name_prefix    = "unit-test"
+  environment    = "dev"
+  primary_region = "us-east-1"
 
   vpc_id       = "vpc-0123456789abcdef0"
   cluster_name = "unit-test-cluster"
@@ -39,11 +38,6 @@ variables {
 
 run "multi_container_task" {
   command = plan
-
-  assert {
-    condition     = aws_ecs_task_definition.task_definitions["api"].skip_destroy
-    error_message = "Protected service revisions must survive replacement without deregistration."
-  }
 
   variables {
     services = {

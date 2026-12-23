@@ -1,13 +1,4 @@
 locals {
-  registered_task_definition_arns = {
-    for key, task in aws_ecs_task_definition.task_definitions : key => task.arn
-  }
-  service_task_definition_arns = (
-    var.approved_service_task_definition_arns == null
-    ? local.registered_task_definition_arns
-    : var.approved_service_task_definition_arns
-  )
-
   # Fixed-count services remain on the original aws_ecs_service.services
   # resource address so Terraform continues to own desired_count and existing
   # v1.8 state addresses remain stable.
@@ -62,7 +53,6 @@ resource "aws_security_group" "task_security_groups" {
 resource "aws_ecs_task_definition" "task_definitions" {
   for_each = var.services
 
-  skip_destroy             = var.retain_task_definitions
   family                   = "${var.name_prefix}-${each.key}"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
@@ -327,7 +317,7 @@ resource "aws_ecs_service" "services" {
 
   name            = "${var.name_prefix}-${each.key}"
   cluster         = var.cluster_arn
-  task_definition = local.service_task_definition_arns[each.key]
+  task_definition = aws_ecs_task_definition.task_definitions[each.key].arn
   desired_count   = each.value.desired_count
 
   availability_zone_rebalancing = var.availability_zone_rebalancing
@@ -384,7 +374,7 @@ resource "aws_ecs_service" "autoscaled_services" {
 
   name            = "${var.name_prefix}-${each.key}"
   cluster         = var.cluster_arn
-  task_definition = local.service_task_definition_arns[each.key]
+  task_definition = aws_ecs_task_definition.task_definitions[each.key].arn
   desired_count   = each.value.desired_count
 
   availability_zone_rebalancing = var.availability_zone_rebalancing

@@ -37,7 +37,9 @@ read-only credential secret; it does not receive this module's master password.
 | Setting | Configuration |
 |---|---|
 | Identifier | `${name_prefix}-saas-db` |
-| Engine | PostgreSQL `17.10` |
+| Engine | PostgreSQL (`postgres`) |
+| Engine version | Optional `rds_engine_version` input, default `"17.10"` |
+| Listener port | Optional `db_port` input, default `5432` |
 | Instance class | Required `rds_instance_class` input |
 | Storage | 50 GiB allocated, 200 GiB autoscaling maximum, `gp3`, encrypted |
 | Placement | Supplied private data subnets and source database SG |
@@ -54,17 +56,47 @@ read-only credential secret; it does not receive this module's master password.
 | Minor version upgrades | Automatic |
 | Snapshot tags | Copied from the instance |
 
-The resource omits both an explicit `port` and a database-storage `kms_key_id`.
-Baseline's `db_port` controls consumer/security-rule configuration; changing it
-alone does not migrate the RDS listener. `rds_port` reports the actual resource
-port. Neither the logs key nor the Secrets Manager key is explicitly assigned to
-RDS storage encryption.
+The resource leaves `kms_key_id` unset for RDS storage encryption. It does
+not assign the logs or Secrets Manager key to database storage.
 
 Log groups retain the names `/aws/rds/instance/<identifier>/postgresql` and
 `/aws/rds/instance/<identifier>/upgrade`, use `logs_cmk_arn`, and apply the supplied
 retention. RDS explicitly depends on both log groups and the Enhanced Monitoring
 policy attachment. The monitoring role trusts `monitoring.rds.amazonaws.com`;
 its policy ARN uses the module-local AWS partition lookup.
+
+### PostgreSQL version selection
+
+The workload roots and baseline pass `null` by default, so the database module
+selects `"17.10"` for every deployment profile. For a new instance, set
+`rds_engine_version = "16"` to let RDS select a PostgreSQL 16 minor release.
+Specify a major and minor version as a string to request a particular starting
+release. Check availability for the target AWS Region and instance class.
+Automatic minor upgrades remain enabled in either case.
+
+Review the plan before changing or removing an override on an existing database.
+Moving from PostgreSQL 17 to 16 requires a separate data migration. RDS cannot
+downgrade the instance in place. See the
+[quickstart](../../docs/quickstart.md#postgresql-version-override) for local and
+GitHub Actions configuration.
+
+### PostgreSQL listener port
+
+The database module sets `aws_db_instance.main.port` from its numeric `db_port`
+input. Omitting the input or passing `null` selects `5432`. The dev, staging, and
+prod roots use this default. Direct callers of the [baseline](../../baseline/main.tf)
+module can pass a string such as `db_port = "5433"`. Baseline converts it to a
+number before passing it to the database module.
+
+Baseline uses the port reported by RDS for security group rules, compute, and
+Restore Validation. Baseline and the workload roots expose the same port as
+`rds_port` (number) and `db_port` (string) for compatibility.
+
+**Before upgrading an existing deployment**, review the plan for a listener
+change if you previously set a nondefault baseline `db_port`. Earlier versions
+applied that override only to consumers. Changing the listener
+[restarts the DB instance](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_ModifyDBInstance.html)
+even when `ApplyImmediately` is false. Coordinate the change with database clients.
 
 ## Credentials
 
@@ -118,6 +150,8 @@ match the extracted interface; `cloudwatch_retention_days` remains a `string`.
 | `environment` | `string` | Required | Tags and master-username suffix |
 | `vpc_id` | `string` | Required | VPC for both security groups |
 | `data_private_subnet_ids_list` | `list(string)` | Required | DB subnet-group membership |
+| `rds_engine_version` | `string` | `"17.10"` | Requested PostgreSQL major or major.minor version |
+| `db_port` | `number` | `5432`, non-nullable | PostgreSQL listener port |
 | `rds_instance_class` | `string` | Required | Instance class |
 | `rds_multi_az` | `bool` | Required | Source database Multi-AZ setting |
 | `db_username` | `string` | Required | Master-username base |
@@ -144,9 +178,15 @@ match the extracted interface; `cloudwatch_retention_days` remains a `string`.
 | `rds_database_name` | Initial database name |
 | `rds_master_username` | Configured master username |
 | `rds_master_secret_arn` | Secret ARN only; no credential value |
-| `rds_configuration` | Resource-backed identity, monitoring, networking, resilience and lifecycle metadata |
+| `rds_configuration` | Resource-backed identity, engine, version, monitoring, networking, resilience and lifecycle metadata |
 
-`rds_configuration` preserves these fields: `identifier`, `arn`,
+The baseline and workload roots forward `rds_configuration` unchanged.
+`engine` reports `postgres`. `engine_version_actual` reports the full version
+the AWS provider last recorded in Terraform state. For example, a request for
+`"16"` resolves to a specific `16.x` release. The recorded version can lag
+behind an automatic minor upgrade.
+
+The other fields are `identifier`, `arn`,
 `monitoring_interval`, `monitoring_role_arn`, `performance_insights_enabled`,
 `performance_insights_kms_key_id`, `multi_az`, `instance_class`,
 `db_subnet_group_name`, `vpc_security_group_ids`, `deletion_protection`,
@@ -168,8 +208,10 @@ For a separately authorized deployed workload,
 resource-backed identity, Multi-AZ, subnet-group name, SG set, deletion protection,
 backup retention, public access, encryption, Enhanced Monitoring, and Insights
 configuration. It checks final-snapshot and automated-backup deletion settings
-as Terraform intent. It does not compare every engine/version, instance-class,
-storage or subnet-membership setting, run SQL, or force failover.
+as Terraform intent. To compare the engine, version, or instance class with
+live RDS values, use the [scoped read-only RDS inspection](../../docs/validation-checklist.md#scoped-read-only-rds-inspection).
+The validator also omits some storage and subnet-membership checks and does
+not run SQL or force failover.
 
 Networking and compute/ECS validators check their own subnet and SG contracts.
 The optional Restore Validation workflow provides separate SQL recovery checks.

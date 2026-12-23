@@ -21,7 +21,7 @@ The module creates:
 
 - One Application Load Balancer
 - One ALB security group
-- One HTTPS ingress security-group rule
+- One HTTPS ingress security group rule per IPv4 CIDR in `ingress_cidrs`
 - One HTTPS listener
 - One target group per configured service
 - One listener rule per configured service
@@ -165,7 +165,7 @@ The health-check path can be overridden per service through `health_check_path`.
 
 This module owns the Application Load Balancer security-group object.
 
-It also owns public HTTPS ingress into that security group from `ingress_cidrs`.
+The module creates one `aws_vpc_security_group_ingress_rule.https_ingress` instance per IPv4 CIDR in `ingress_cidrs`. Each rule permits TCP/443 and uses the CIDR as its Terraform instance key.
 
 `ingress_cidrs` is an environment-level set on the shared ALB SG. It therefore represents the client CIDR union for every ingress-enabled service; the current module does not implement per-service source-IP isolation. Service separation at the listener is routing separation through explicit host-header and/or path-pattern conditions, not a per-service authorization boundary.
 
@@ -362,7 +362,7 @@ This module owns:
 
 - Application Load Balancer
 - ALB security group
-- Public HTTPS ingress rule
+- Public HTTPS ingress rules
 - HTTPS listener
 - Fixed default listener response
 - Target groups

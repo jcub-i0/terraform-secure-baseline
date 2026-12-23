@@ -2710,7 +2710,7 @@ If backup is explicitly enabled for `development` or `minimal`, the default sche
 
 RDS-native automated backups are separate from the AWS Backup schedule and Restore Testing. The production database is a PostgreSQL **DB instance**, not Aurora or a Multi-AZ DB cluster. The production source is Multi-AZ; the temporary Restore Testing override is private and Single-AZ. Neither a three-AZ subnet group nor its name proves three database servers.
 
-This is not an exhaustive RDS configuration validator. In particular, it does not compare every engine/version, DB instance class, storage/parameter-group setting, or exact member-subnet set, and it does not log in to PostgreSQL or force failover. The `instance_class` output alone is not proof that the live `DBInstanceClass` was compared.
+`validate-backup.sh` does not compare the `engine`, `engine_version_actual`, or `instance_class` fields in `rds_configuration` with live RDS values. Its checks also omit some storage and parameter-group settings, exact subnet membership, PostgreSQL login, and forced failover.
 
 When Restore Testing is disabled, the validator returns without requiring live Restore Testing configuration. It does **not** inventory all live restore plans and prove their absence. When enabled, interpret the latest job as follows:
 
@@ -2728,10 +2728,11 @@ A `validate-backup.sh` PASS may therefore coexist with an unexecuted restore, fa
 
 ### Scoped read-only RDS inspection
 
-Read the resource-backed identifier first, then inspect only that DB instance. The fields below include operator spot checks beyond the automated RDS equality subset; their presence in this command does not add them to `validate-backup.sh`:
+Read the engine and version from Terraform state, then use the recorded identifier to inspect only that DB instance. Compare `engine` and `engine_version_actual` with the live query's `Engine` and `Version` fields. After an automatic minor upgrade, RDS may report a newer version than Terraform last recorded.
 
 ```bash
 RDS_CONFIG_JSON="$(terraform -chdir="environments/${ENVIRONMENT}" output -json rds_configuration)" || exit 1
+jq '{engine, engine_version_actual}' <<<"${RDS_CONFIG_JSON}"
 RDS_IDENTIFIER="$(jq -er '.identifier' <<<"${RDS_CONFIG_JSON}")" || exit 1
 aws rds describe-db-instances \
   --profile "${AWS_PROFILE}" --region "${AWS_REGION}" \

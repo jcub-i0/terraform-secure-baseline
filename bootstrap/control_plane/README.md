@@ -68,7 +68,7 @@ SecOps-Operator-Prod
 SecOps-Administrator
 ```
 
-Only baseline-specific workload Operator and security-operations Administrator access is provisioned here; customers manage other workforce roles. The root consumes `identity_center_workloads` and `identity_center_secops`, not the old individual workload account-ID inputs. Workload module instances follow the configured map keys; the complete platform validation path expects dev, staging, prod, and the security-operations configuration.
+The root uses `identity_center_workloads` and `identity_center_secops`. The complete platform validation path expects dev, staging, prod and security operations. Setting `enable_account_admin = true` adds a separate administrator group with account-wide `AdministratorAccess` to every configured workload. This option defaults to `false`. Customers manage users, group memberships and other workforce roles.
 
 This Terraform root looks up an existing Identity Center instance through its module; enabling the account's Identity Center service is a prerequisite, not an account-vending operation. Use the [quickstart](../../docs/quickstart.md) and [Identity Center root](identity_center/README.md) for the detailed access sequence.
 

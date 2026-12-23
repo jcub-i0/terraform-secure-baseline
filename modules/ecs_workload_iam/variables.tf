@@ -31,24 +31,9 @@ variable "workloads" {
     execution_ssm_parameter_arns  = optional(set(string), [])
     task_execution_kms_key_arns   = optional(set(string), [])
     task_role_managed_policy_arns = optional(set(string), [])
-
-    # Account-bootstrap owns these policies; this module only attaches them.
-    execution_permissions_boundary_arn = optional(string)
-    task_permissions_boundary_arn      = optional(string)
   }))
 
   default = {}
-
-  # An explicit empty string is treated as an absent boundary by the provider.
-  validation {
-    condition = alltrue(flatten([
-      for workload in values(var.workloads) : [
-        for arn in [workload.execution_permissions_boundary_arn, workload.task_permissions_boundary_arn] :
-        arn == null ? true : length(trimspace(arn)) > 0
-      ]
-    ]))
-    error_message = "Omit an optional workload boundary with null; an explicitly supplied boundary must not be empty."
-  }
 
   # Both pull inventories are IAM Resources. GuardDuty repositories may belong
   # to another account; require exact repository ARNs without restricting owner.
@@ -105,19 +90,31 @@ variable "workloads" {
     error_message = "execution_secret_arns must contain exact full Secrets Manager secret ARNs, including the six-character suffix, without wildcard resources or ECS selectors."
   }
 
-  # A supplied log key grants service-mediated use only for exact workload groups.
+  # Logging CMK access requires exact workload log groups and must remain
+  # separate from the execution role's general KMS decryption permissions.
   validation {
     condition = alltrue([
-      for workload in values(var.workloads) : workload.log_cmk_arn == null ? true : (
-        can(regex("^arn:${data.aws_partition.current.partition}:kms:${var.primary_region}:${var.account_id}:key/[A-Za-z0-9-]+$", workload.log_cmk_arn)) &&
+      for workload in values(var.workloads) :
+      workload.log_cmk_arn == null ? true : (
+        can(regex(
+          "^arn:${data.aws_partition.current.partition}:kms:${var.primary_region}:${var.account_id}:key/[A-Za-z0-9-]+$",
+          workload.log_cmk_arn
+        )) &&
+        !contains(
+          workload.task_execution_kms_key_arns,
+          workload.log_cmk_arn
+        ) &&
         length(workload.log_group_arns) > 0 &&
         alltrue([
           for arn in workload.log_group_arns :
-          startswith(arn, "arn:${data.aws_partition.current.partition}:logs:${var.primary_region}:${var.account_id}:log-group:") &&
-          length(regexall("[*?]", arn)) == 0
+          can(regex(
+            "^arn:${data.aws_partition.current.partition}:logs:${var.primary_region}:${var.account_id}:log-group:[A-Za-z0-9._/#-]+$",
+            arn
+          ))
         ])
       )
     ])
-    error_message = "An optional log CMK must be an exact same-account/Region key ARN with nonempty, exact same-account/Region log group ARNs."
+
+    error_message = "A logging CMK requires an exact same-account, same-Region key ARN and at least one exact workload log-group ARN. The logging CMK must be excluded from task_execution_kms_key_arns."
   }
 }

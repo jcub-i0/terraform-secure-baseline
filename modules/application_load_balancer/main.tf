@@ -10,13 +10,14 @@ resource "aws_security_group" "load_balancer" {
   }
 }
 
-resource "aws_security_group_rule" "https_ingress" {
-  type              = "ingress"
+resource "aws_vpc_security_group_ingress_rule" "https_ingress" {
+  for_each = var.ingress_cidrs
+
   security_group_id = aws_security_group.load_balancer.id
   from_port         = 443
   to_port           = 443
-  protocol          = "tcp"
-  cidr_blocks       = var.ingress_cidrs
+  ip_protocol       = "tcp"
+  cidr_ipv4         = each.value
   description       = "Allow HTTPS ingress to the Application Load Balancer"
 }
 

@@ -44,6 +44,18 @@ variable "ecs_security_policy_services" {
   default = {}
 }
 
+variable "ecs_security_policy_jobs" {
+  description = "Standalone ECS job security group and database access relationships."
+
+  type = map(object({
+    task_sg_id      = string
+    database_access = optional(bool, false)
+  }))
+
+  default  = {}
+  nullable = false
+}
+
 variable "s3_prefix_list_id" {
   description = "AWS-managed S3 prefix list ID used for private S3 access"
   type        = string
@@ -51,11 +63,14 @@ variable "s3_prefix_list_id" {
 
   validation {
     condition = (
-      length(var.ecs_security_policy_services) == 0 ||
+      (
+        length(var.ecs_security_policy_services) == 0 &&
+        length(var.ecs_security_policy_jobs) == 0
+      ) ||
       var.s3_prefix_list_id != null
     )
 
-    error_message = "s3_prefix_list_id must be provided when ECS security-policy services are configured."
+    error_message = "s3_prefix_list_id must be provided when ECS services or standalone jobs are configured."
   }
 }
 

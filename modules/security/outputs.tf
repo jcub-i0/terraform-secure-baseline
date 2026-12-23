@@ -64,24 +64,3 @@ output "tamper_detection_rule_name" {
 output "tamper_detection_rule_arn" {
   value = module.tamper_detection.tamper_detection_rule_arn
 }
-
-output "job_admission_gate_cmk_arns" {
-  description = "Foundation-owned job admission CMK ARNs keyed by application ID."
-
-  value = {
-    for application, key in aws_kms_key.job_admission_gate :
-    application => key.arn
-  }
-}
-
-output "application_job_cmk_arns" {
-  description = "Foundation-owned, application-dedicated job key ARNs keyed by application ID."
-  value = {
-    for application in var.job_encryption_applications : application => {
-      request_queue_cmk_arn    = aws_kms_key.application_job_requests[application].arn
-      completion_queue_cmk_arn = aws_kms_key.application_job_completion[application].arn
-      execution_ledger_cmk_arn = aws_kms_key.application_job_ledger[application].arn
-      logs_cmk_arn             = aws_kms_key.application_job_logs[application].arn
-    }
-  }
-}

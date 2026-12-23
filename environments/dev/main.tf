@@ -21,13 +21,13 @@ module "baseline" {
   restore_testing_schedule               = var.restore_testing_schedule
   restore_validation_enabled             = var.restore_validation_enabled
   restore_validation_secret_arn          = var.restore_validation_secret_arn
+  rds_engine_version                     = var.rds_engine_version
   rds_multi_az                           = var.rds_multi_az
   rds_instance_class                     = var.rds_instance_class
   inspector_enabled                      = var.inspector_enabled
   inspector_resource_types               = var.inspector_resource_types
   deployment_profile                     = var.deployment_profile
   production_retirement_mode             = var.production_retirement_mode
-  job_retirement_mode                    = var.job_retirement_mode
   egress_mode                            = var.egress_mode
   allowed_egress_domains                 = var.allowed_egress_domains
   break_glass_trusted_principal_arns     = var.break_glass_trusted_principal_arns
@@ -49,10 +49,7 @@ module "baseline" {
   waf_rate_limit_requests                = var.waf_rate_limit_requests
   waf_sampled_requests_enabled           = var.waf_sampled_requests_enabled
   ecs_services                           = var.ecs_services
-  job_admission_applications             = var.job_admission_applications
-  job_encryption_applications            = var.job_encryption_applications
-  job_scheduler_dlq_schedule_keys        = var.job_scheduler_dlq_schedule_keys
-  foundation_application_contract        = var.foundation_application_contract
+  ecs_job_networks                       = var.ecs_job_networks
   fargate_platform_version               = var.fargate_platform_version
   additional_interface_endpoint_services = var.additional_interface_endpoint_services
 }

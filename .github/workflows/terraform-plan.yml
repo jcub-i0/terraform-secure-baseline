@@ -96,6 +96,7 @@ jobs:
       ALB_INGRESS_CIDRS: ${{ vars.ALB_INGRESS_CIDRS }}
       ALB_ACCESS_LOGS_ENABLED: ${{ vars.ALB_ACCESS_LOGS_ENABLED }}
       ALB_ACCESS_LOGS_RETENTION_DAYS: ${{ vars.ALB_ACCESS_LOGS_RETENTION_DAYS }}
+      RDS_ENGINE_VERSION: ${{ vars.RDS_ENGINE_VERSION }}
       RDS_INSTANCE_CLASS: ${{ vars.RDS_INSTANCE_CLASS }}
       MAIN_VPC_CIDR: ${{ vars.MAIN_VPC_CIDR }}
       TF_VAR_additional_interface_endpoint_services: ${{ vars.ADDITIONAL_INTERFACE_ENDPOINT_SERVICES || '[]' }}
@@ -267,6 +268,15 @@ jobs:
               exit 1
             fi
             echo "TF_VAR_alb_access_logs_retention_days=${ALB_ACCESS_LOGS_RETENTION_DAYS}" >> "${GITHUB_ENV}"
+          fi
+
+          if [[ -n "${RDS_ENGINE_VERSION:-}" ]]; then
+            if [[ "${RDS_ENGINE_VERSION}" == *$'\n'* || "${RDS_ENGINE_VERSION}" == *$'\r'* ]]; then
+              echo "::error::RDS_ENGINE_VERSION must be a single line."
+              exit 1
+            fi
+
+            printf 'TF_VAR_rds_engine_version=%s\n' "${RDS_ENGINE_VERSION}" >> "${GITHUB_ENV}"
           fi
 
           if [[ -n "${RDS_INSTANCE_CLASS:-}" ]]; then

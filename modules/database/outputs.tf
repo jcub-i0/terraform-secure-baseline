@@ -55,6 +55,9 @@ output "rds_configuration" {
     performance_insights_enabled    = aws_db_instance.main.performance_insights_enabled
     performance_insights_kms_key_id = aws_db_instance.main.performance_insights_kms_key_id
 
+    engine                = aws_db_instance.main.engine
+    engine_version_actual = aws_db_instance.main.engine_version_actual
+
     multi_az       = aws_db_instance.main.multi_az
     instance_class = aws_db_instance.main.instance_class
 
@@ -93,13 +96,5 @@ output "rds_configuration" {
     final_snapshot_identifier = (
       aws_db_instance.main.final_snapshot_identifier
     )
-  }
-}
-
-output "rds_engine" {
-  description = "Database engine and actual version observed during provider refresh."
-  value = {
-    engine         = aws_db_instance.main.engine
-    engine_version = aws_db_instance.main.engine_version_actual
   }
 }
