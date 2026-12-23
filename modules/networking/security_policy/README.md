@@ -84,11 +84,11 @@ egress_mode = "vpc_endpoints_only"
 
 ### Data Rules
 
-Allows the database or data security group to receive traffic from the compute
-security group on `var.db_port`, and from each ECS task group whose
-`database_access` flag is true. These are TCP rules, not SQL-user provisioning
-or a database-authentication test. The database module omits the RDS resource's `port` argument; changing this rule input
-alone does not change the database listener. See the [database reference](../../database/README.md).
+The database module configures the [PostgreSQL listener port](../../database/README.md#postgresql-listener-port).
+Baseline passes the port reported by RDS to this module as `db_port`.
+The database security group allows TCP connections on that port from the
+compute security group and from ECS service and job security groups with
+`database_access = true`. Database credentials and grants are managed separately.
 
 ### Lambda Automation Rules
 
@@ -328,7 +328,7 @@ module "security_policy" {
   lambda_ec2_isolation_sg_id = module.automation.lambda_ec2_isolation_sg_id
   lambda_ec2_rollback_sg_id  = module.automation.lambda_ec2_rollback_sg_id
   interface_endpoints_sg_id  = module.vpc_endpoints.interface_endpoints_sg_id
-  db_port                    = var.db_port
+  db_port                    = tostring(module.database.rds_port)
   quarantine_sg_id           = module.compute.quarantine_sg_id
 
   ecs_security_policy_services = local.ecs_security_policy_services
