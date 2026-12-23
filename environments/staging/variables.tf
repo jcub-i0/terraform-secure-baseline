@@ -181,7 +181,6 @@ variable "restore_validation_secret_arn" {
 variable "rds_engine_version" {
   description = "PostgreSQL engine version requested for the RDS instance."
   type        = string
-  default     = "17.10"
   nullable    = false
 }
 
