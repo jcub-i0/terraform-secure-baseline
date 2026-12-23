@@ -486,6 +486,13 @@ variable "delete_backups_after_days" {
   }
 }
 
+variable "rds_engine_version" {
+  description = "PostgreSQL engine version requested for the RDS instance."
+  type        = string
+  default     = "17.10"
+  nullable    = false
+}
+
 variable "rds_multi_az" {
   description = "Whether the RDS DB instance uses a Multi-AZ deployment. Set to null to use the deployment_profile default"
   type        = bool

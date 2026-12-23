@@ -21,6 +21,7 @@ module "baseline" {
   restore_testing_schedule               = var.restore_testing_schedule
   restore_validation_enabled             = var.restore_validation_enabled
   restore_validation_secret_arn          = var.restore_validation_secret_arn
+  rds_engine_version                     = var.rds_engine_version
   rds_multi_az                           = var.rds_multi_az
   rds_instance_class                     = var.rds_instance_class
   inspector_enabled                      = var.inspector_enabled

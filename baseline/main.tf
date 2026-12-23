@@ -138,6 +138,7 @@ module "database" {
   name_prefix                      = local.name_prefix
   environment                      = var.environment
   vpc_id                           = module.networking.vpc_id
+  rds_engine_version               = var.rds_engine_version
   rds_multi_az                     = local.effective_rds_multi_az
   rds_deletion_protection          = local.effective_rds_deletion_protection
   rds_skip_final_snapshot          = local.effective_rds_skip_final_snapshot
