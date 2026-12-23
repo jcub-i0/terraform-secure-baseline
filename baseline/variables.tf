@@ -487,9 +487,9 @@ variable "delete_backups_after_days" {
 }
 
 variable "rds_engine_version" {
-  description = "PostgreSQL engine version requested for the RDS instance."
+  description = "Optional PostgreSQL engine version override."
   type        = string
-  nullable    = false
+  default     = null
 }
 
 variable "rds_multi_az" {
