@@ -1,12 +1,10 @@
 # ECS/Fargate Application Runtime Design
 
-## Status and purpose
+## Choose a runtime
 
-This document describes the implemented ECS/Fargate runtime, including production availability, retirement, GuardDuty Fargate Runtime Monitoring, ownership boundaries, scaling, deployment health, release lifecycle, and validation. The qualification section below records historical results; this document is not proof that those tests were repeated. Qualification claims depend on the tested commit, effective configuration, and retained evidence.
-
-M1 multi-container implementation is merged, with scoped live staging qualification complete: positive readiness, a negative `SUCCESS` prerequisite, and a final 16/16 baseline-validator pass. Staging workload Destroy completed successfully; the owner accepted M1's documented scope on November 13, 2026. The [M1 implementation and acceptance record](../v1-15-0/v1_15_0_M1_IMPLEMENTATION_STATUS.md#e-live-qualification-and-closeout) distinguishes the tested commits, evidence provenance, untested optional interfaces, and remaining closeout work from the historical Runtime Monitoring qualification below.
-
-ECS/Fargate is the preferred modern SaaS/application runtime. EC2 remains a supported host-based workload pattern.
+- Use a [long-running ECS service](#canonical-service-interface) when ECS should maintain a desired count, replace stopped tasks or route traffic through an ALB.
+- Use a [standalone Fargate job](#standalone-jobs-and-state-ownership) when an operator should start a task that exits after completing its work. Each execution uses a specific task definition revision.
+- Use [EC2](../modules/compute/README.md) for a host-based workload.
 
 ## Implemented module boundaries
 
@@ -40,7 +38,9 @@ The [synthetic dev application](../applications/synthetic/dev/README.md) has an 
 2. The foundation operator passes only that named output to the application as `foundation`. The application combines those references with an image digest and a restricted database secret ARN. It needs no `terraform_remote_state` data source. Separate state keys in the dev bucket give independent lifecycles. Bucket and key permissions still determine which identities can read each state.
 3. Application Terraform registers a task definition and publishes [`ecs_job_launch`](../applications/synthetic/dev/outputs.tf). Its `run_task` object selects the revision ARN, cluster, private subnets and job security group. The operator reviews the request and invokes ECS directly after both applies complete. The output describes the intended launch. ECS callers can submit different network settings or container overrides, so launch authority stays with a trusted operator.
 
-This dev configuration has been validated locally. The historical service qualification below covers a different deployment path. Live qualification of the synthetic job is pending.
+For the synthetic job, [check the application container and its log stream](../applications/synthetic/dev/README.md#check-completion-and-logs) after each launch. A normal run reaches `STOPPED` when the essential container exits. Use the container name to distinguish the application's exit code from the GuardDuty agent's exit code.
+
+When retiring the job, let active tasks finish and [remove the application resources](../applications/synthetic/dev/README.md#remove-only-the-application) first. The foundation still owns the network rules, repository and shared keys. Refresh the handoff before deploying against a rebuilt foundation.
 
 ## Network placement
 
@@ -48,14 +48,13 @@ Fargate tasks use `awsvpc`, run in `compute_private` subnets, and receive no pub
 
 Long-running service HTTPS egress follows the effective workload egress mode. `development` defaults to `nat_only`, `production` defaults to `network_firewall`, and `minimal` defaults to `vpc_endpoints_only`. [Standalone job rules](../modules/networking/security_policy/README.md#ecs-task-rules) allow private endpoint and S3 access, plus optional RDS access on the configured listener port. They grant no general internet HTTPS egress in any mode.
 
-Production defaults to three eligible AZs and development/minimal to two. Default `/24` families derive from the canonical `/16` `main_vpc_cidr`; service `primary_region` is distinct from the state backend Region. Region/topology configurability does not itself prove multi-Region qualification or a safe in-place migration. See the [networking reference](../modules/networking/README.md).
+Production defaults to three eligible AZs and development/minimal to two. Default `/24` families derive from the canonical `/16` `main_vpc_cidr`. Configure the service `primary_region` separately from the state backend Region. Review the [networking reference](../modules/networking/README.md) and the replacement actions in the plan before changing either.
 
 ### Optional private AWS service access
 
-v1.12.0 adds workload-level `additional_interface_endpoint_services`, default `[]`,
-with `bedrock-runtime` as the sole approved addition to the 16 mandatory Interface
-Endpoints. It is independent of `ecs_services`: a null-digest registration does
-not prevent an explicitly enabled shared endpoint from being created or billed.
+Use `additional_interface_endpoint_services` to add `bedrock-runtime` to the
+mandatory Interface Endpoints. The default is `[]`. An enabled endpoint incurs
+charges even if every service has a null digest.
 All endpoints reuse private DNS, endpoint-private subnets, and the shared SG with
 existing TCP/443 paths. No application-specific endpoint policy or authorization
 logic is created. Existing service-keyed Terraform addresses remain stable.
@@ -64,15 +63,14 @@ Configure the same input locally and through GitHub
 `ADDITIONAL_INTERFACE_ENDPOINT_SERVICES` where `<env>-plan` resolves its variables.
 Plan and Apply's internal Plan job default it to `[]`; resetting an enabled set
 removes the optional endpoint. Review the exact plan, costs and regional service
-availability. Private DNS/TLS/HTTP success proves reachability, not permitted
-application API calls or successful inference. The historical M3 Fargate probe
-used a temporary task with the compute SG, not the canonical task SG.
+availability. When troubleshooting connectivity, use the task's actual security
+group and check API permissions separately from DNS and TLS connectivity.
 
 ## Canonical service interface
 
 Operators maintain exactly one `ecs_services` map. Baseline derives the narrower ECR, IAM, ALB, security-policy, and ECS-runtime maps from it.
 
-The following excerpt shows the service-wide and primary-container settings. M1 also exposes `sidecars`, `depends_on`, `task_volumes`, `mount_points`, `ephemeral_storage_gib`, and container start/stop timeouts. See the [canonical declarations](../baseline/variables.tf) for the complete type and the [module usage reference](../modules/ecs_service/README.md#multi-container-configuration) for these additions.
+The following excerpt shows the service-wide and primary-container settings. The service configuration also supports `sidecars`, `depends_on`, `task_volumes`, `mount_points`, `ephemeral_storage_gib`, and container start/stop timeouts. See the [canonical declarations](../baseline/variables.tf) for the complete type and the [module usage reference](../modules/ecs_service/README.md#multi-container-configuration) for these additions.
 
 ```hcl
 variable "ecs_services" {
@@ -148,7 +146,7 @@ Baseline derives `deployable_ecs_services` by filtering the canonical map to ent
 
 Therefore a registered-but-unreleased service preserves/creates its primary and configured sidecar ECR repositories without creating a task definition or ECS service. Selecting valid digests later materializes the runtime from the same service entry. Registered-but-unreleased services also create no Application Auto Scaling targets or policies and no ECS operational alarms.
 
-All three tracked `test` registrations use `image_digest=null`. The shared ECS cluster and enabled Container Insights performance log group still exist. Earlier live qualification used a selected digest; a fresh baseline apply with those null digests does not reproduce those running tasks or an ALB.
+The sample `test` services use `image_digest = null`. The shared cluster and its Container Insights log group (when enabled) can exist with no running services. Publishing a standalone job image leaves those service registrations unchanged.
 
 ### Fixed versus autoscaled desired-count ownership
 
@@ -214,7 +212,7 @@ so validation can compare Terraform intent, live cluster tags, and deployment-pr
 
 Task definitions use Fargate, `awsvpc`, Linux, and either `X86_64` or `ARM64`. The module validates supported Fargate CPU/memory combinations. The platform version is explicit, defaults to `LATEST`, and is exposed from the resource as `ecs_services[service].platform_version` for exact validation.
 
-Each task definition uses separate per-service task execution and application task roles, shared by every configured container. It contains one essential primary container named for the stable service key, with one TCP port mapping, plaintext environment values, approved ECS-native secret references, and the `awslogs` driver. M1 adds up to nine Terraform-configured generic sidecars. Omitting the new inputs preserves the legacy single-container definition and service resource addresses.
+Each task definition uses separate per-service task execution and application task roles, shared by every configured container. It contains one essential primary container named for the stable service key, with one TCP port mapping, plaintext environment values, approved ECS-native secret references, and the `awslogs` driver. A service can include up to nine sidecars. Omit `sidecars` for a single application container.
 
 Sidecars have digest-pinned images, optional resource settings, health checks, command/entry-point overrides, port mappings, root-filesystem mode, mounts, and start/stop timeouts. Primary command/entry-point and per-container resource overrides are not exposed. Task CPU/memory cover all containers; configured sidecar CPU and memory reservations must leave capacity within those task limits. Containers share task networking and the service's encrypted CloudWatch log group, with `awslogs` configured for each container. ALB integration continues to target only the primary.
 
@@ -323,7 +321,7 @@ The cluster-owned Container Insights performance log group uses `/aws/ecs/contai
 
 Baseline calls [`modules/ecs_workload_iam`](../modules/ecs_workload_iam/README.md) with its derived `ecs_iam_services` map to create separate execution and application task roles for deployable services only. Application roots can call the same module directly for standalone jobs.
 
-The task execution role is used by ECS/Fargate for platform operations. Its custom policy scopes primary and sidecar ECR pulls, CloudWatch Logs writes, declared Secrets Manager/SSM references, and optional KMS decrypt authority required to retrieve startup configuration. Baseline unions the configured containers' repository and secret/parameter resources; Secrets Manager selectors remain in `valueFrom` but are removed from IAM resource ARNs. Explicit startup-secret KMS authorization remains service-wide. The application task role is used by primary and sidecar code for runtime AWS API calls and has no policies by default; M1 does not provide per-container IAM isolation. Optional `task_role_managed_policy_arns` attaches selected AWS-managed or same-account customer-managed IAM policies only to that task role. The baseline creates **the role and attachments**, not the application-specific managed policies: application owners provision and review their policies separately, then provide plan-known ARNs. No policy ARN is needed on first bootstrap. A registered null-digest service creates no task role or attachments, and ECS service launch waits for configured attachments when the digest is selected.
+The task execution role is used by ECS/Fargate for platform operations. Its custom policy scopes primary and sidecar ECR pulls, CloudWatch Logs writes, declared Secrets Manager/SSM references, and optional KMS decrypt authority required to retrieve startup configuration. Baseline unions the configured containers' repository and secret/parameter resources; Secrets Manager selectors remain in `valueFrom` but are removed from IAM resource ARNs. Explicit startup-secret KMS authorization remains service-wide. The application task role is used by primary and sidecar code for runtime AWS API calls and has no policies by default. All containers in the task share its permissions. Optional `task_role_managed_policy_arns` attaches selected AWS-managed or same-account customer-managed IAM policies only to that task role. The baseline creates **the role and attachments**, not the application-specific managed policies: application owners provision and review their policies separately, then provide plan-known ARNs. No policy ARN is needed on first bootstrap. A registered null-digest service creates no task role or attachments, and ECS service launch waits for configured attachments when the digest is selected.
 
 The optional `task_execution_kms_key_arns` field controls **ECS startup-secret decryption**. Its default empty set omits the `AllowExecutionKMSDecrypt` statement. Supply only the customer-managed KMS key ARNs needed to retrieve declared ECS-native Secrets Manager or SSM SecureString references. Resolve each key from the referenced secret or parameter metadata. Direct application SDK operations require application task-role authorization. Key policies and other KMS authorization constraints still apply.
 
@@ -398,11 +396,14 @@ account     = the workload account
 The rule has exactly one target: the existing workload SecOps SNS topic. Delivery uses the shared security-notification EventBridge DLQ with three retry attempts and a maximum event age of 3600 seconds.
 
 The input transformer preserves the workload account, Region, ECS cluster name, current and previous coverage status, GuardDuty issue text, GuardDuty update time, and EventBridge event time. This is a coverage-health notification path only; it does not implement automatic ECS/Fargate containment.
+
 ## Database outputs and secret handling
 
 Database outputs expose non-secret RDS consumer metadata such as address, endpoint, port, database name, master username, master secret ARN, and data security-group ID. Secret values and credential-bearing DSNs are not emitted.
 
 ECS services may reference explicitly approved Secrets Manager and SSM ARNs. The generic runtime does not create application database users, rotate application credentials, run schema migrations, or grant broad application AWS permissions.
+
+For the standalone job, `ecs_job_foundation.database` supplies the address, port, database name and Secrets Manager key ARN. The database operator [provisions a restricted login and separate secret](../applications/synthetic/dev/README.md#provision-the-restricted-database-credential). Pass the full secret ARN to the application. The execution role reads that secret and ECS injects its JSON fields at startup. Start a new task to pick up a changed credential.
 
 ## Application publication and release lifecycle
 
@@ -445,13 +446,13 @@ Workload Plan/Apply paths pass and validate `DEPLOYMENT_PROFILE`. Missing or inv
 
 ## Validation contract
 
-ECS/Fargate remains inside the existing workload-baseline validation layer. There are four validation/evidence layers total and 16 validators in the workload baseline suite. Retirement helpers are separate deployment gates, not a fifth evidence layer or a seventeenth workload validator.
+The workload validators inspect the shared foundation and its ECS services. For standalone jobs, [check the individual task and its logs](../applications/synthetic/dev/README.md#check-completion-and-logs). The service inventory cannot tell you whether a job completed.
 
 `validate-ecr.sh` verifies repository identity, immutable tags, KMS encryption against the exact workload ECR CMK, the approved untagged-only lifecycle rule, and Terraform-backed profile lifecycle intent. `force_delete` is a Terraform/provider deletion behavior, not an ECR service attribute that can independently be read back as that flag.
 
 `validate-ecs-runtime.sh` remains the single workload-baseline ECS validator entry point. Its helpers under `scripts/validation/lib/ecs-runtime/` split contract, cluster, service, GuardDuty, autoscaling, ingress, alarm, and summary checks without creating another validation layer.
 
-The runtime validator verifies:
+For the cluster and its services, the runtime validator checks the following.
 
 - deployment-profile-derived Runtime Monitoring intent;
 - exact live `GuardDutyManaged` cluster tag;
@@ -556,33 +557,6 @@ With no deployable services, coverage lookup is not required. With protected ser
 
 `validate-security-operations.sh` owns the centralized organization contract. It compares the Terraform-managed GuardDuty feature subset exactly with AWS and also fails if AWS reports any additional organization feature or additional configuration as enabled outside the Terraform-managed contract.
 
-### Historical Runtime Monitoring qualification
-
-Development qualification confirmed the implemented enabled-state path with a real Fargate service:
-
-- `deployment_profile = development`;
-- `GuardDutyManaged=true` in Terraform and live ECS;
-- Fargate platform `1.4.0`;
-- one GuardDuty agent injected and `RUNNING`;
-- application container still valid and service at steady state;
-- GuardDuty management type `AUTO_MANAGED`;
-- GuardDuty ECS coverage `HEALTHY`;
-- zero unresolved coverage issues;
-- the unique Terraform-owned `guardduty-data` endpoint reused;
-- exact GuardDuty-agent ECR scope retained; and
-- the full workload validation suite passing `16/16`.
-
-The same qualification cycle also corrected the profile-aware AWS Backup contract discovered during live validation: lower-cost disabled profiles retain the encrypted backup vault while omitting the backup plan/selection and applying `Backup=false` to workload EC2/RDS resources.
-
-Generated evidence packages remain the authoritative per-run record. These validation results support deployment and audit readiness; they do not represent SOC 2 or ISO 27001 certification.
-
-### Qualification provenance
-
-Keep the preceding Runtime Monitoring results historical. Each qualification record must identify the tested implementation commit, effective profile/topology, selected application digest, caller identity, workflow/run attempt where applicable, and retained logs. Null-digest sample configurations are intentionally different from qualification configurations with running tasks.
-
-Record live per-AZ task placement and target health separately from subnet inventory and rebalancing intent. Record earlier ECS replacement/RDS failover/Restore Testing exercises separately from later configuration/no-change regressions; do not relabel older tests as executions against a different commit or configuration. A post-helper image-publication smoke test likewise requires its own run evidence, not inference from the script change.
-
-Use the [evidence guide](assurance/validation-evidence-guide.md) and [report template](assurance/validation-report-template.md) to distinguish implemented, configured/live-checked, executed, not run, and not applicable. No new qualification run is asserted by this documentation update.
 ## Central security boundary
 
 Inspector ECR scanning remains workload-local under `modules/security`. Central GuardDuty organization ownership remains in `bootstrap/security_operations/security_services`.
@@ -666,16 +640,9 @@ profile_default_guardduty_fargate_runtime_monitoring_enabled = (
 )
 ```
 
-`development` remains protected because it is the lower-cost qualification
-environment for the production security architecture, not an intentionally
-insecure sandbox. `minimal` carries the explicit exclusion because that profile
-already trades selected security/availability services for the lowest-cost
-private AWS-only footprint.
-
-The baseline retains profile-derived enrollment without an independent public
-`guardduty_fargate_runtime_monitoring_enabled` override. Such an override would
-require a deliberate future interface and validation change; it is not an
-existing top-level configuration option.
+The profile controls enrollment for the entire cluster, including standalone
+jobs. There is no independent `guardduty_fargate_runtime_monitoring_enabled`
+input.
 
 ### Cluster enrollment intent
 
@@ -764,18 +731,9 @@ instrumentation from initial task launch.
 ### Cost-conscious design
 
 GuardDuty Runtime Monitoring adds monitored-vCPU cost and consumes task
-resources for the injected security sidecar. The baseline treats that as a
-deployment-profile tradeoff rather than a per-service application decision:
-
-- `production`: Runtime Monitoring enabled;
-- `development`: Runtime Monitoring enabled so qualification matches the
-  production runtime-security architecture;
-- `minimal`: Runtime Monitoring disabled to preserve the lowest-cost profile.
-
-The baseline does not automatically inflate application task CPU/memory
-settings to compensate for the sidecar. Capture Container Insights measurements
-and sizing observations during an actual qualification run; the presence of
-metrics alone is not a recorded overhead or capacity measurement.
+resources for the injected security sidecar. The baseline leaves task CPU
+and memory settings unchanged. Use Container Insights under representative
+load to size tasks with the agent running.
 
 ### Validation ownership
 
@@ -812,27 +770,12 @@ For `minimal`, validation proves:
 - absence of injected GuardDuty sidecars is valid;
 - healthy GuardDuty ECS/Fargate coverage is not required.
 
-`validate-ecs-runtime.sh` remains the single workload-baseline ECS validator
-entry point. The workload suite retains 16 top-level validators and four
-validation/evidence layers. Empty or inapplicable branches do not constitute
-executed task tests.
+## Operational boundaries
 
-### Containment remains separate
+The standalone job runs on demand. The operator decides when to launch a new execution or retry a failed one. The application owner manages scheduling, retry policy, database logins and schema migrations. The baseline supplies no automated ECS task containment.
 
-Automatic ECS/Fargate task containment remains outside the implemented
-contract and requires a separate response design. Runtime detection and coverage
-must not be coupled to an unproven containment mechanism.
-
-## Deferred capabilities
-
-The following work remains outside the current implementation and qualification scope.
-
-- fail-closed ECS task containment/remediation
-- automated scheduling and retries for standalone tasks
-- live qualification of the synthetic job and deployment of the reference application
-
-Other potential extensions include migration-aware releases, first-class Route53/ACM ownership, general-purpose WAF policy authoring, audited ECS Exec, application database-user lifecycle, Windows Fargate, and more sophisticated historical ECR retention. Generic multi-container service support is merged and was owner-accepted on November 13, 2026, for M1's documented qualification scope. Untested optional interfaces remain outside that acceptance.
+Plan separately for application-specific DNS and certificates, custom WAF policies, ECS Exec access and long-term image retention. The supplied task definitions target Linux Fargate.
 
 ## Implementation references
 
-Primary sources for the commit being reviewed are [canonical inputs](../baseline/variables.tf), [runtime derivation](../baseline/locals.tf), [ECS services](../modules/ecs_service/main.tf), [ALB](../modules/application_load_balancer/main.tf), [runtime validator entry point](../scripts/validation/validate-ecs-runtime.sh), [service checks](../scripts/validation/lib/ecs-runtime/services.sh), [GuardDuty checks](../scripts/validation/lib/ecs-runtime/guardduty.sh), and [image publication](../scripts/deployment/deploy-application.sh).
+See [canonical inputs](../baseline/variables.tf), [runtime derivation](../baseline/locals.tf), [ECS services](../modules/ecs_service/main.tf), [standalone tasks](../modules/ecs_task/main.tf), [workload IAM](../modules/ecs_workload_iam/main.tf), [ALB](../modules/application_load_balancer/main.tf), [runtime validator entry point](../scripts/validation/validate-ecs-runtime.sh), [service checks](../scripts/validation/lib/ecs-runtime/services.sh), [GuardDuty checks](../scripts/validation/lib/ecs-runtime/guardduty.sh), and [image publication](../scripts/deployment/deploy-application.sh).

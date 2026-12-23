@@ -1,8 +1,8 @@
 # Synthetic Fargate job on the dev foundation
 
-This [Terraform root](main.tf) registers one standalone Linux task definition. A trusted operator launches the reviewed revision with ECS `RunTask`. Applying Terraform starts no task and creates no ECS service or schedule.
+Run this job when you want to check private PostgreSQL connectivity from Fargate. The container connects with a restricted login, verifies the RDS certificate and hostname, runs a read-only query against its own session and exits.
 
-**Status** — Terraform validation and local image checks have passed. Publication to ECR, live deployment, PostgreSQL access, encrypted log delivery and independent removal still need qualification. Provision the restricted login and application secret separately.
+The [application root](main.tf) registers a task definition. Applying it starts no task and creates no service or schedule. Once the [foundation](#prepare-the-dev-foundation) and [application](#deploy-the-application) are in place, a trusted operator can [launch a task](#review-and-launch-one-task) on demand. [Removing the application](#remove-only-the-application) leaves the shared infrastructure running.
 
 | Owner | Resources |
 | --- | --- |
@@ -50,9 +50,9 @@ Expect `amd64`, user `65534:65534`, entry point `/usr/local/bin/synthetic-job` a
 
 ## Prepare the dev foundation
 
-**The remaining sections cover live operations.** Obtain separate authorization for deployment, publication, launch and removal. Use Bash, AWS CLI v2 and `jq`. Run the command blocks in order in a dedicated shell from the repository root. Stop on errors. Keep credentials, plans and state out of source control and logs.
+**The remaining sections cover live operations.** Obtain authorization for deployment, publication, launch and removal. Use Bash, AWS CLI v2 and `jq` from the repository root. The examples reuse shell variables across steps. Use a dedicated shell, select the appropriate AWS identity for each role and stop on errors. Keep credentials, plans and state out of source control and logs.
 
-Merge these top-level entries into the [dev workload inventory](../../../environments/dev/container-workloads.auto.tfvars.json). Preserve existing repositories and the entire `ecs_services` map. The example adds a job named `synthetic-db` without releasing the existing `test` service.
+The [dev workload inventory](../../../environments/dev/container-workloads.auto.tfvars.json) already contains the following entries. If you maintain a customized inventory, merge these entries while preserving the other repositories, job networks and the entire `ecs_services` map. The sample `test` service can stay unreleased.
 
 ```json
 {
@@ -97,18 +97,52 @@ export TF_VAR_foundation="$foundation"
 region=$(jq -er '.primary_region' <<<"$foundation")
 ```
 
-Check the selected job, repository, cluster and network against the approved deployment. If the operators differ, transfer only this JSON object through a trusted channel. The application operator uses it as `foundation` and exports `TF_VAR_foundation` as above. The application needs no access to the foundation state snapshot. Refresh the handoff after foundation changes and review the application plan again.
+Check the selected job, repository, cluster and network against the approved deployment. If the operators differ, transfer only this JSON object through a trusted channel. The application operator sets `foundation` to the received JSON in place of the `terraform output` command and runs the same checks and exports. The application needs no access to the foundation state snapshot. Refresh the handoff after foundation changes and review the application plan again.
 
 ### Provision the restricted database credential
 
-- Have a database administrator provision a dedicated PostgreSQL login with only the permissions required for the intended operation. Never use the RDS master credential. Store a JSON object with string fields `username` and `password` in Secrets Manager in the foundation account and Region, encrypted with `database.secrets_manager_cmk_arn`. A suitable secret name is `<name_prefix>/applications/synthetic/database`.
-- Set `TF_VAR_database_secret_arn` to the full secret ARN including its generated suffix, without JSON selectors. Verify the secret's key and the login's actual grants separately. Namespace validation alone cannot establish either property.
+Have the database administrator connect privately to `database.database_name` using `psql`, the RDS CA bundle and `sslmode=verify-full`. If using [Session Manager remote host port forwarding](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html), forward to `database.address` and `database.port`. Set `PGHOST` to the RDS hostname for certificate verification, `PGHOSTADDR=127.0.0.1` and `PGPORT` to the local forwarded port for this session only.
+
+For a new login, confirm the target database with `\conninfo`, then run the following in [`psql`](https://www.postgresql.org/docs/16/app-psql.html). Enter the password at the hidden prompts. If the login already exists, review its permissions with the database owner before reusing it.
+
+```sql
+CREATE ROLE synthetic_db LOGIN NOINHERIT;
+GRANT CONNECT ON DATABASE :"DBNAME" TO synthetic_db;
+\password synthetic_db
+```
+
+The query needs no application table grants, write privileges or monitoring role. Review effective grants, including those inherited through `PUBLIC`. Never give the job the RDS master credential.
+
+In the foundation account and Region, store the login as a Secrets Manager JSON object with string fields `username` and `password`. Use the name `<name_prefix>/applications/synthetic/database` and choose the exact key in `database.secrets_manager_cmk_arn`. Keep the value out of shell arguments, Terraform inputs and logs.
+
+The secret owner can check the configured key and [current version](https://docs.aws.amazon.com/cli/latest/reference/secretsmanager/list-secret-version-ids.html) using metadata alone. The job's execution role can decrypt the secret only with the Secrets Manager key supplied in the handoff.
+
+```bash
+secret_name="$(jq -er '.name_prefix' <<<"$foundation")/applications/synthetic/database"
+expected_key=$(jq -er '.database.secrets_manager_cmk_arn' <<<"$foundation")
+metadata=$(aws secretsmanager describe-secret --region "$region" \
+  --secret-id "$secret_name" --output json)
+key_id=$(jq -er 'select(.DeletedDate == null) | .KmsKeyId' <<<"$metadata")
+key_arn=$(aws kms describe-key --region "$region" --key-id "$key_id" \
+  --query 'KeyMetadata.Arn' --output text)
+[[ "$key_arn" == "$expected_key" ]] || exit 1
+TF_VAR_database_secret_arn=$(jq -er '.ARN' <<<"$metadata")
+aws secretsmanager list-secret-version-ids --region "$region" \
+  --secret-id "$TF_VAR_database_secret_arn" --output json |
+  jq -e --arg key "$expected_key" '
+    [.Versions[] | select(.VersionStages | index("AWSCURRENT"))] |
+    length == 1 and (.[0].KmsKeyIds | index($key) != null)
+  '
+export TF_VAR_database_secret_arn
+```
+
+If the configured key differs or the expected key is missing from `AWSCURRENT`, have the secret owner correct the [encryption key](https://docs.aws.amazon.com/secretsmanager/latest/userguide/manage_update-encryption-key.html) and verify the current version again. A version can list both old and new keys after a key change. Pass only the full secret ARN, including its generated suffix, to the deployer as `TF_VAR_database_secret_arn`. Omit JSON selectors.
 
 The execution policy grants access to the selected secret and its declared key. ECS resolves `:username::` and `:password::` into `PGUSER` and `PGPASSWORD` at startup. The [task definition](main.tf) supplies `PGHOST`, `PGPORT`, `PGDATABASE`, `PGSSLMODE` and `PGSSLROOTCERT`. Keep the RDS hostname for certificate verification. The application role has no attached policies. Never copy credentials into Terraform or log connection strings or the container environment.
 
 ### Publish the reviewed image to ECR
 
-Use a clean checkout of the reviewed commit, an authorized dev image publisher and the Amazon ECR Docker credential helper (`docker-credential-ecr-login`). The existing [publication script](../../../scripts/deployment/deploy-application.sh) builds from source again, pushes an immutable `sha-<commit>` tag and resolves the digest from ECR. Its `--service` argument labels the publication metadata. This job does not require a service entry, the service release workflow or an edit to any service digest.
+Use a clean checkout of the reviewed source, an authorized dev image publisher and the Amazon ECR Docker credential helper (`docker-credential-ecr-login`). The [publication script](../../../scripts/deployment/deploy-application.sh) builds from source, pushes an immutable tag and resolves the digest from ECR. Its `--service` argument labels the publication metadata. Leave the service release workflow and service digests unchanged.
 
 The example uses the `synthetic` repository key above. Check the selected repository before publishing. Use the verified handoff and account from the previous steps.
 
@@ -134,11 +168,11 @@ export TF_VAR_image_digest
 printf 'Review image %s@%s\n' "$repository" "$TF_VAR_image_digest"
 ```
 
-Review the recorded source commit and ECR digest. Keep a tag on the chosen digest. If the commit tag already exists, verify the original publication before reusing it. The application root consumes only the digest and uses the image's own entry point with 256 CPU units and 512 MiB of memory. Switch to the authorized application deployment identity before initializing the backend.
+Review the repository and digest. Keep a tag on the chosen digest. If the tag already exists, verify the original publication before reusing it. The application root consumes only the digest and uses the image's own entry point with 256 CPU units and 512 MiB of memory. Switch to the authorized application deployment identity before initializing the backend.
 
 ## Initialize the application backend
 
-Use the default Terraform workspace and the existing dev bucket in `us-east-1`. Obtain `TF_STATE_BUCKET_CMK_ARN` from the verified dev bootstrap [`tf_state_bucket_cmk_arn` output](../../../bootstrap/dev/state/outputs.tf). Supply both the bucket and the state CMK ARN to the [partial backend](backend.tf). Terraform treats `kms_key_id` as optional, so a successful initialization alone cannot confirm the intended key.
+Use the default Terraform workspace and the existing dev state bucket in `us-east-1`. Ask the bootstrap operator for the [dev state outputs](../../../bootstrap/dev/state/outputs.tf). Set `TF_STATE_BUCKET_NAME` from `tf_state_bucket_name` and `TF_STATE_BUCKET_CMK_ARN` from `tf_state_bucket_cmk_arn`. Supply both to the [partial backend](backend.tf). Terraform treats `kms_key_id` as optional, so a successful initialization alone cannot confirm the intended key.
 
 ```bash
 : "${TF_STATE_BUCKET_CMK_ARN:?Set the dev state CMK ARN}"
@@ -147,7 +181,7 @@ Use the default Terraform workspace and the existing dev bucket in `us-east-1`. 
 export TF_VAR_image_digest TF_VAR_database_secret_arn
 account=$(aws sts get-caller-identity --region "$region" --query Account --output text)
 [[ "$account" == "$DEV_ACCOUNT_ID" ]] || exit 1
-bucket=tf-secure-baseline-dev-state
+bucket=${TF_STATE_BUCKET_NAME:?Set the dev state bucket name}
 terraform -chdir="$app" init -input=false -lockfile=readonly \
   -backend-config="bucket=$bucket" \
   -backend-config="kms_key_id=$TF_STATE_BUCKET_CMK_ARN"
@@ -180,7 +214,7 @@ aws s3api head-object --region us-east-1 --bucket "$bucket" \
 
 ## Review and launch one task
 
-The launch operator needs `ecs:RunTask` scoped to the approved revision and cluster, `iam:PassRole` for the two task roles, `ecs:DescribeTasks` and access to inspect the job logs. [RunTask](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_RunTask.html) accepts overrides. Trust the operator to submit the reviewed request unchanged. The launch output alone cannot prevent changes to commands, environment, roles or networking.
+The launch operator needs `ecs:RunTask` scoped to the approved revision and cluster, `iam:PassRole` for the two task roles, `ecs:DescribeTasks` and access to inspect the job logs. [RunTask](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_RunTask.html) accepts overrides. Trust the operator to submit the reviewed request unchanged. The deployer can pass the following output to the operator through a trusted channel without granting state access.
 
 ```bash
 job=$(terraform -chdir="$app" output -json ecs_job_launch)
@@ -210,11 +244,13 @@ A successful API response can contain placement failures. Stop unless ECS return
 ### Check completion and logs
 
 ```bash
-aws ecs wait tasks-stopped --region "$region" --cluster "$cluster" --tasks "$task"
+if ! aws ecs wait tasks-stopped --region "$region" --cluster "$cluster" --tasks "$task"; then
+  printf 'Waiter did not confirm completion. Inspect task %s before retrying.\n' "$task" >&2
+fi
 result=$(aws ecs describe-tasks --region "$region" --cluster "$cluster" \
   --tasks "$task" --output json)
-jq '{failures, tasks: [.tasks[] | {stopCode, stoppedReason,
-     containers: [.containers[] | {name, exitCode, reason}]}]}' <<<"$result"
+jq '{failures, tasks: [.tasks[] | {lastStatus, stopCode, stoppedReason,
+     containers: [.containers[] | {name, imageDigest, exitCode, reason}]}]}' <<<"$result"
 jq -e --arg task "$task" --arg revision "$revision" --argjson job "$job" '
   .failures == [] and (.tasks | length) == 1 and
   (.tasks[0] |
@@ -224,7 +260,9 @@ jq -e --arg task "$task" --arg revision "$revision" --argjson job "$job" '
 ' <<<"$result"
 ```
 
-The [waiter](https://docs.aws.amazon.com/cli/latest/reference/ecs/wait/tasks-stopped.html) only checks for `STOPPED`. A timeout leaves the task's outcome unknown. Inspect the recorded ARN with `describe-tasks` before deciding what to do. Review the stop reason and the named primary container's exit code even if a GuardDuty agent appears first in the response.
+The [waiter](https://docs.aws.amazon.com/cli/latest/reference/ecs/wait/tasks-stopped.html) checks only for `STOPPED`. If the task is still running, check the same task again before launching another. For this one-shot job, `EssentialContainerExited` is the expected stop code. Find the container named by `ecs_job_launch.container_name` and check its image digest and exit code. A GuardDuty agent may appear first and has its own exit code.
+
+Use the task ID to read just this execution's log stream. Compare the log group's encryption key and retention with the foundation settings.
 
 ```bash
 group=$(jq -er '.log_group_name' <<<"$job")
@@ -246,22 +284,43 @@ Look for this exact line in the primary container's stream for the recorded task
 synthetic: PostgreSQL query succeeded over verified TLS
 ```
 
-Require both this message and exit code `0`. A connection or query failure produces a generic error to keep client diagnostics out of logs. Check the task's stop reason first, then review the secret references, network rules and CA bundle without printing credentials. The query confirms TLS for the session. Verify the server major version and restricted login grants separately. Preserve the approved revision, task ARN, stop reason, exit code and non-secret confirmation before removal.
+Require both this message and exit code `0` from the application container.
+
+- **Task failed to start.** Review the stop reason, image availability, execution role, secret version and KMS key. Check connectivity to the private endpoints and S3.
+- **Connection or query failed.** The job suppresses client diagnostics to protect credentials. Check the login, database name, RDS listener port, job security group rules and CA bundle. Keep `verify-full` enabled.
+- **Log stream missing.** Confirm the task reached container startup, check the log group and task ID, then review the execution role's log permissions and the logging key policy.
 
 ## Remove only the application
 
-Confirm there are no active executions. Deregistering a task definition does not stop an existing task. Retain the original inputs and use the same application backend. Removing the log group deletes its logs.
+Pause new launches and let active executions finish. Deregistering a task definition does not stop an existing task. An operator with `ecs:ListTasks` can check across all revisions of the job family. Expect an empty list. Confirm any recently launched or stopping tasks have reached `STOPPED` with `describe-tasks`.
+
+```bash
+cluster=$(jq -er '.cluster.arn' <<<"$foundation")
+family=$(jq -er '.name_prefix + "-job-" + .job_name' <<<"$foundation")
+aws ecs list-tasks --region "$region" --cluster "$cluster" --family "$family" \
+  --desired-status RUNNING --query taskArns --output json
+```
+
+**Removing the job deletes its CloudWatch log group and streams.** Save any logs you need first. Use the same application backend, workspace and inputs as deployment. If you started a new shell, restore the inputs and create a fresh private plans directory with `plans=$(mktemp -d)`.
 
 ```bash
 terraform -chdir="$app" plan -destroy -input=false -out="$plans/remove.tfplan"
 terraform -chdir="$app" show "$plans/remove.tfplan"
 ```
 
-Expect only the five application resources. Stop if any other resources appear. After separate removal approval, apply the reviewed plan.
+Expect the task definition, log group, two roles and inline execution policy to be removed. Stop if any other resources appear. After separate removal approval, apply the reviewed plan.
 
 ```bash
 terraform -chdir="$app" apply "$plans/remove.tfplan"
 terraform -chdir="$app" state list
 ```
 
-Expect an empty application resource list. Have the foundation operator confirm the original cluster, repository, network, keys and database remain available. The image, login and application secret have separate owners and cleanup decisions. Dispose of saved plans securely and close the dedicated shell. Leave the foundation state, its job network and the bootstrap backend intact.
+Expect an empty application resource list. The foundation still owns the cluster, repository, job network, keys and database. These resources can continue to incur charges. Leave the bootstrap backend intact. Dispose of saved plans securely and close the dedicated shell.
+
+If you plan to redeploy the job, keep the image, login and secret available. Have the foundation operator refresh `ecs_job_foundation` before planning the next deployment.
+
+## Retire the dev foundation separately
+
+If you are retiring the job permanently, have the image, login and secret owners review other consumers before removing the image, revoking the login or scheduling secret deletion. Application Terraform manages none of these.
+
+Before approving a [dev foundation destroy](../../../docs/quickstart.md#development-and-minimal-profiles), move any secret you need to retain to a key that will remain available and verify access. For a disposable secret, schedule deletion with a recovery window and confirm `DeletedDate` using `describe-secret`. A [KMS key pending deletion](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html) cannot decrypt the secret, even during the secret's recovery window. Preserve required database data and images before approving the foundation plan.

@@ -4,9 +4,7 @@
 
 This document describes the high-level architecture implemented by `tf-secure-baseline` and how its components work together to support secure AWS cloud environments.
 
-It focuses on system relationships, trust boundaries, and operational flow rather than low-level Terraform implementation details.
-
-This document describes implemented architecture, not proof that every qualification exercise has been completed. Qualification claims depend on the tested commit, effective configuration, and retained evidence.
+It focuses on system relationships, trust boundaries and operational flow.
 
 `tf-secure-baseline` is designed for SaaS companies and engineering teams running workloads that handle PII or other sensitive data and need a secure, repeatable cloud foundation aligned with **SOC 2 / ISO 27001-style** security expectations.
 
@@ -132,7 +130,7 @@ bootstrap/control_plane
 The control plane consists of four substacks:
 
 | Substack | Purpose |
-|---------|---------|
+| --------- | --------- |
 | `state` | Creates the control-plane state bucket and CMK, then stores its own state in that remote backend after migration |
 | `account` | Creates GitHub OIDC roles used by CI/CD |
 | `organizations` | Manages the Organization/OU structure, delegated-administrator prerequisites, and Security Hub V2 organization-policy prerequisites; existing member-account placement is an adoption prerequisite checked by validation |
@@ -175,7 +173,8 @@ Environment stacks can include:
 - VPC endpoints
 - Dedicated VPC endpoint subnets
 - EC2 workloads
-- One shared ECS cluster and optional long-running ECS/Fargate application services with fixed or target-tracking autoscaled capacity
+- One shared ECS cluster for long-running Fargate services and standalone jobs
+- Dedicated job security groups with optional private database access
 - Deployment-profile-driven GuardDuty Fargate Runtime Monitoring enrollment and live coverage validation
 - KMS-encrypted ECR repositories and a conditional shared HTTPS Application Load Balancer
 - S3 buckets
@@ -227,9 +226,19 @@ The endpoint set includes `guardduty-data`. Creating that endpoint before eligib
 
 ## ECS/Fargate Application Runtime
 
-EC2 remains supported as the host-based workload pattern. ECS/Fargate is the preferred modern SaaS/application runtime and is composed from `modules/ecr`, `modules/ecs_cluster`, `modules/application_load_balancer`, and `modules/ecs_service`.
+The foundation provides a shared ECS cluster, KMS-encrypted ECR repositories and private networking for two [Fargate deployment patterns](ecs-runtime-design.md#standalone-jobs-and-state-ownership). EC2 remains available for workloads that need a host.
 
-Operators maintain one canonical `ecs_services` map. A service may be registered with `image_digest = null`; this keeps its required ECR repository in Terraform ownership while omitting the per-service runtime. Baseline derives deployable ECS/IAM/ALB/security-policy inputs only after a non-null exact SHA-256 digest is selected.
+### Standalone jobs
+
+Use a job for work that runs to completion. The foundation creates a security group for each `ecs_job_networks` entry and permits database access only when requested. These rules can exist before the first task definition or service. The optional `ecs_job_handoff` selects one job and repository for the `ecs_job_foundation` output.
+
+The [synthetic dev application](../applications/synthetic/dev/README.md) combines that output with an image digest and a restricted database secret ARN. Its own Terraform state contains the task definition, execution role and policy, task role and encrypted log group. The application consumes the selected references without reading the foundation state.
+
+A trusted operator submits the `ecs_job_launch` request to ECS `RunTask`. No service replaces the task when it exits. Remove the application before retiring the foundation that supplies its network, repository, database and keys.
+
+### Long-running services
+
+Use a service when ECS should maintain a desired task count. Operators maintain one `ecs_services` map. A service registered with `image_digest = null` keeps its ECR repository while omitting the per-service runtime. Selecting an immutable digest adds the service resources to the foundation state.
 
 ```text
 registered service (image_digest = null)
@@ -245,9 +254,11 @@ selected immutable digest
   -> optional ALB routing
 ```
 
-Fargate tasks run in compute-private subnets with `awsvpc`, no public IP, and one task security group per service. Private ECR API/registry traffic uses `ecr.api` and `ecr.dkr` Interface Endpoints in endpoint-private subnets, while ECR image layers use the S3 Gateway Endpoint. Optional ingress uses a shared internet-facing HTTPS ALB in `ingress_public` subnets; NAT Gateways use the separate `egress_public` subnets.
+Both services and jobs use `awsvpc` in compute-private subnets with no public IP and a dedicated security group per workload. Private ECR API and registry traffic uses the `ecr.api` and `ecr.dkr` Interface Endpoints. ECR image layers use the S3 Gateway Endpoint. Services can receive traffic through a shared internet-facing HTTPS ALB in `ingress_public` subnets. NAT Gateways use the separate `egress_public` subnets.
 
-The ALB terminates frontend TLS; task target groups and their health checks use HTTP. This is not end-to-end TLS. With an ingress ALB, baseline can enable protected S3 access logging (default on in production) and a regional AWS WAF Web ACL (disabled by default). WAF offers Common/Known Bad Inputs managed groups in reviewed Count/Enforce modes; it does not replace application authentication. Controlled traffic evidence is separate from configuration readback. One application container per task is configured by Terraform; GuardDuty's service-managed agent does not create a general user-configurable sidecar abstraction.
+The ALB terminates frontend TLS. Task target groups and their health checks use HTTP. With an ingress ALB, baseline can enable protected S3 access logging (default on in production) and a regional AWS WAF Web ACL (disabled by default). WAF offers Common/Known Bad Inputs managed groups in reviewed Count/Enforce modes. Applications still need their own authentication.
+
+Service tasks support a primary container and [optional sidecars](../modules/ecs_service/README.md#multi-container-configuration). GuardDuty manages its own agent separately.
 
 Task images are constructed only from the managed repository URL and a reviewed immutable digest:
 
@@ -255,11 +266,11 @@ Task images are constructed only from the managed repository URL and a reviewed 
 <repository_url>@sha256:<digest>
 ```
 
-Terraform owns the runtime infrastructure but never builds or pushes application images. The implemented `Deploy Application` workflow uses a dedicated branch-trusted Image Publisher OIDC role to publish/query ECR, resolves the authoritative digest, and then uses a separate GitHub-only release job to update exactly the selected service digest and open a release PR. Merge, Terraform Apply, ECS convergence, and evidence remain separate reviewed stages.
+For services, the `Deploy Application` workflow uses a dedicated Image Publisher OIDC role to publish to ECR and resolve the digest. A separate GitHub-only release job updates the selected service digest and opens a release PR. After merge, apply the reviewed foundation plan and check service convergence. Terraform never builds or pushes images.
 
 Service launch uses resource-granular readiness instead of broad module dependencies: execution-policy IDs and cross-component security-policy rule IDs feed readiness checkpoints, and only ECS service launch waits on them.
 
-Security-group objects remain owned by the resource modules, while cross-component rules remain in `modules/networking/security_policy`. Database and ALB relationships are conditional on deployable service intent.
+The service module owns service security groups and the networking module owns job security groups. Cross-component rules reside in `modules/networking/security_policy`. Service database and ALB rules follow the deployable service configuration. Job database rules follow each job's `database_access` setting independently.
 
 ### ECS scaling and deployment ownership
 
@@ -315,7 +326,7 @@ EKS_ADDON_MANAGEMENT         = NONE
 The workload cluster expresses exact participation intent from `deployment_profile`:
 
 | `deployment_profile` | Runtime Monitoring | Cluster intent |
-|---|---:|---|
+| --- | ---: | --- |
 | `production` | Enabled | `GuardDutyManaged=true` |
 | `development` | Enabled | `GuardDutyManaged=true` |
 | `minimal` | Disabled | `GuardDutyManaged=false` |
@@ -344,7 +355,7 @@ The baseline supports deployment profiles that set environment-appropriate defau
 Profiles are intended to provide a clear cost/security posture while still allowing explicit overrides.
 
 | `deployment_profile` | Default `egress_mode` | AWS Config | Backup | Inspector | GuardDuty Fargate Runtime Monitoring | CloudWatch retention | Intended use |
-|---|---|---:|---:|---:|---:|---:|---|
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `production` | `network_firewall` | Enabled | Enabled | Enabled | Enabled | 90 days | Full security baseline for sensitive workloads |
 | `development` | `nat_only` | Enabled | Disabled | Enabled | Enabled | 30 days | Lower-cost development and testing with production-aligned runtime detection |
 | `minimal` | `vpc_endpoints_only` | Disabled | Disabled | Disabled | Disabled | 14 days | Lowest-cost/private AWS-only testing |
@@ -367,7 +378,7 @@ This allows a development environment to use the production-style egress inspect
 The baseline supports configurable egress modes for private compute subnet routing.
 
 | `egress_mode` | Network Firewall | NAT Gateway | Compute private default route | Intended use |
-|---|---:|---:|---|---|
+| --- | ---: | ---: | --- | --- |
 | `network_firewall` | Yes | Yes | `0.0.0.0/0` to Network Firewall endpoint | Production / sensitive workloads |
 | `nat_only` | No | Yes | `0.0.0.0/0` to NAT Gateway | Lower-cost dev/staging |
 | `vpc_endpoints_only` | No | No | No default route | Private AWS-only / minimal testing |
@@ -414,7 +425,7 @@ The baseline accepts a canonical IPv4 `/16` through `main_vpc_cidr`, defaulting 
 Production defaults to the first three sorted eligible Availability Zones; development/minimal default to two. Eligibility comes from the provider Region's `aws_availability_zones` query filtered to `opt-in-status = opt-in-not-required`. Explicit AZs must be unique and in that queried set. Additional AZs require an explicit seven-family CIDR map with one contained, non-overlapping canonical `/24` per AZ.
 
 | Subnet family | Production netnums | Development/minimal netnums |
-|---|---|---|
+| --- | --- | --- |
 | `egress_public` | `0, 1, 2` | `0, 1` |
 | `ingress_public` | `3, 4, 5` | `2, 3` |
 | `compute_private` | `16, 17, 18` | `16, 17` |
@@ -639,7 +650,7 @@ Additional customer workforce identities and their assignments are managed outsi
 The access model separates operational duties:
 
 | Role | Purpose |
-|-----|---------|
+| ----- | --------- |
 | SecOps-Operator | Submit approved rollback events in a workload account |
 | AccountAdministrator (optional) | Account-wide `AdministratorAccess` in each configured workload account, with one-hour sessions |
 | SecOps-Administrator | Administrative access to the centralized security-operations account |
@@ -752,9 +763,12 @@ bootstrap/dev/account
 
 environments/dev
     -> remote backend key: baseline/dev.tfstate
+
+applications/synthetic/dev
+    -> remote backend key: applications/synthetic/dev.tfstate
 ```
 
-The staging and production accounts follow the same key structure.
+Staging and production use the same bootstrap and baseline key structure. The synthetic application root targets dev only. It shares the dev state bucket and encryption key but has its own state object and lock. Scope backend access to the keys each operator needs.
 
 Control-plane layout:
 
@@ -811,7 +825,7 @@ Both ECS log paths follow the effective workload CloudWatch retention policy and
 CloudWatch retention is profile-aware by default:
 
 | `deployment_profile` | Default CloudWatch retention |
-|---|---:|
+| --- | ---: |
 | `production` | 90 days |
 | `development` | 30 days |
 | `minimal` | 14 days |
@@ -855,7 +869,7 @@ Continuous monitoring is enabled through AWS-native detection and posture manage
 Core detection services include:
 
 | Service | Purpose | Primary ownership |
-|--------|---------|-------------------|
+| -------- | --------- | ------------------- |
 | `GuardDuty` | Threat detection and Runtime Monitoring | Centralized through `security-operations` |
 | `Security Hub CSPM` | Findings aggregation and posture policy | Centralized through `security-operations` |
 | `Security Hub V2` | Workload enablement policy in the primary Region | Centralized through `security-operations` and AWS Organizations |
@@ -918,7 +932,7 @@ Resource Action / Notification / Enrichment
 Automation functions include:
 
 | Function | Purpose |
-|---------|---------|
+| --------- | --------- |
 | `EC2 Isolation` | Quarantines explicitly authorized EC2 instances for eligible GuardDuty findings imported through Security Hub; configured automatic response defaults to CRITICAL |
 | `EC2 Rollback` | Restores original security groups after approval |
 | `IP Enrichment` | Enriches public IPs from Security Hub findings |
@@ -1054,7 +1068,7 @@ The configuration baseline supports checks related to:
 AWS Config enablement is profile-aware:
 
 | `deployment_profile` | AWS Config default |
-|---|---:|
+| --- | ---: |
 | `production` | Enabled |
 | `development` | Enabled |
 | `minimal` | Disabled |
@@ -1113,7 +1127,7 @@ The baseline includes support for operational resilience through:
 AWS Backup enablement is profile-aware:
 
 | `deployment_profile` | Backup default | Effective schedule when enabled by default | Effective retention when enabled by default |
-|---|---:|---|---:|
+| --- | ---: | --- | ---: |
 | `production` | Enabled | `cron(0 5 * * ? *)` | 30 days |
 | `development` | Disabled | `null` | `null` |
 | `minimal` | Disabled | `null` | `null` |
@@ -1192,13 +1206,13 @@ Notable cost drivers include:
 The default design prioritizes security and production readiness, but deployment profiles and egress modes allow teams to choose different cost/security tradeoffs per environment.
 
 | `deployment_profile` | Cost/security intent |
-|---|---|
+| --- | --- |
 | `production` | Full baseline for sensitive workloads |
 | `development` | Lower-cost development baseline with NAT-only egress |
 | `minimal` | Lowest-cost AWS-private testing profile |
 
 | `egress_mode` | Cost/security intent |
-|---|---|
+| --- | --- |
 | `network_firewall` | Highest egress control, highest network inspection cost |
 | `nat_only` | Lower-cost internet egress without Network Firewall |
 | `vpc_endpoints_only` | Lowest egress cost, no general internet route |
@@ -1211,10 +1225,10 @@ Three production AZs multiply per-AZ networking resources, and Multi-AZ RDS plus
 
 ## Summary
 
-`tf-secure-baseline` implements a multi-account AWS security baseline with centralized identity and security governance, three-AZ production networking, production RDS/ECS resilience policy, Backup Restore Testing, staged retirement, encrypted logging, GuardDuty ECS/Fargate Runtime Monitoring, and exact-plan OIDC delivery. Implemented configuration, live validation, and executed recovery evidence remain separate claims.
+`tf-secure-baseline` implements a multi-account AWS security baseline with centralized identity and security governance, three-AZ production networking, production RDS/ECS resilience policy, Backup Restore Testing, staged retirement, encrypted logging, GuardDuty ECS/Fargate Runtime Monitoring, and exact-plan OIDC delivery.
 
 The architecture is designed to provide a secure starting point for SaaS companies and teams handling sensitive data while remaining modular enough to adapt to different environments, cost requirements, and organizational security expectations.
 
 ## Implementation references
 
-The implementation at the commit being reviewed, not a profile name or a historical qualification result, defines these boundaries: [baseline inputs](../baseline/variables.tf), [derivation](../baseline/locals.tf), [module composition](../baseline/main.tf), [database](../modules/database/main.tf), [log storage](../modules/storage/main.tf), [Backup/Restore Testing](../modules/backup/main.tf), [Apply workflow](../.github/workflows/terraform-apply.yml), and [Destroy workflow](../.github/workflows/terraform-destroy.yml). Read these files at that same commit; use the actual implementation and validator commits recorded for a test when assessing its evidence.
+See [baseline inputs](../baseline/variables.tf), [derivation](../baseline/locals.tf), [module composition](../baseline/main.tf), [standalone application](../applications/synthetic/dev/main.tf), [database](../modules/database/main.tf), [log storage](../modules/storage/main.tf), [Backup/Restore Testing](../modules/backup/main.tf), [Apply workflow](../.github/workflows/terraform-apply.yml), and [Destroy workflow](../.github/workflows/terraform-destroy.yml).

@@ -55,12 +55,11 @@ AWS WAF protection for the shared HTTPS ALB. WAF starts disabled; when enabled,
 requested. ALB logging defaults on only for production-profile deployments with
 a deployable ingress ALB.
 
-The [v1.13.0 release notes](CHANGELOG.md#v1130--recovery-assurance--edge-protection)
-record historical M1–M3 live qualification, subsequent regression checks, and
-their limits. Review the [upgrade guidance](docs/quickstart.md#v1130-opt-in-configuration-and-upgrade),
-especially the changed dev-root profile default. These documents describe the
-v1.13.0 change set; consult [GitHub Releases](https://github.com/jcub-i0/terraform-secure-baseline/releases)
-for tag and publication status.
+Review the [v1.13.0 release notes](CHANGELOG.md#v1130--recovery-assurance--edge-protection)
+and [upgrade guidance](docs/quickstart.md#v1130-opt-in-configuration-and-upgrade),
+especially the changed dev-root profile default. Consult
+[GitHub Releases](https://github.com/jcub-i0/terraform-secure-baseline/releases)
+for available releases.
 
 ## v1.12.0 upgrade context
 
@@ -85,11 +84,6 @@ validation does not evaluate application policy contents. Native container healt
 complements ALB target health and is independent of GuardDuty coverage. PrivateLink
 DNS/TLS reachability does not establish IAM authorization or Bedrock inference.
 Optional endpoints add AWS charges and share the existing endpoint SG access paths.
-
-The [v1.12.0 release notes](CHANGELOG.md#v1120--application-runtime-extensibility)
-summarize the 53 offline scenarios verified in CI, historical live observations,
-and test limitations. Each deployment needs evidence for its actual configuration
-and application behavior.
 
 ## What This Project Provides
 
@@ -383,16 +377,20 @@ validation run. Report suspected vulnerabilities through [SECURITY.md](SECURITY.
 
 ### Standalone jobs
 
-The [synthetic dev application](applications/synthetic/dev/README.md) registers
-a Fargate task definition with a digest-pinned image. The dev foundation
-provides the cluster, private subnets, dedicated job security group, ECR
-repository, database and shared keys through `ecs_job_foundation`. The application
-manages the task definition, IAM roles, execution policy and encrypted log
-group in its own Terraform state.
+Use the [standalone Fargate job runbook](applications/synthetic/dev/README.md)
+to run a single PostgreSQL query over verified TLS from a private subnet.
+The dev foundation supplies the cluster, network, ECR repository, database
+and shared keys through `ecs_job_foundation`.
 
-After deployment, a trusted operator can use `ecs_job_launch` to run one reviewed
-revision privately with ECS `RunTask`. Registration alone starts no tasks.
-Live end-to-end qualification is pending.
+1. Publish the image to ECR and supply its digest and the restricted database
+   secret ARN to the application root.
+2. Apply the application plan to register the task definition and create its
+   roles, execution policy and encrypted log group in separate Terraform state.
+3. Review `ecs_job_launch` and invoke ECS `RunTask` once. Check the application
+   container's exit code and its CloudWatch log stream.
+
+[Removing the job](applications/synthetic/dev/README.md#remove-only-the-application)
+leaves the foundation running. Shared resources continue to incur charges.
 
 ### Long-running services
 
@@ -442,9 +440,8 @@ Container Insights performance logs use:
 Both logging paths are Terraform-owned and use the effective workload retention policy and logs CMK.
 
 The workload `fargate_platform_version` input defaults to `LATEST` and is passed
-through baseline to the ECS service module. The development sample remains
-registered but unreleased (`image_digest = null`); its temporary qualification
-image was removed from the sample after testing.
+through baseline to the ECS service module. Leave the development sample's
+`image_digest = null` when running only the standalone job.
 
 ### Scaling ownership
 
@@ -702,33 +699,11 @@ audit. Restore Testing configuration, actual execution, application validation, 
 temporary-resource cleanup are separate results; some warning states can coexist
 with a passing script.
 
-Generated packages contain Markdown, JSON, and logs. Preserve the actual source
-commit, effective non-secret inputs, account/Region, selected image digests,
-execution time, warnings, and reviewer decisions with the evidence. The summaries
-do not automatically establish every item of provenance or a signed custody chain.
-Earlier qualification remains associated with its original configuration and run;
-this README does not relabel it as fresh testing of the current checkout.
-
-For v1.11.1, [evidence run 38680334147](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38680334147)
-recorded **16/16 PASS** on October 15, 2026 at `c3bc2e6c`: `dev`, `us-east-1`,
-`development` / `nat_only`, one service and three protected Fargate tasks, with
-no ALB and scheduled AWS Backup disabled. After #861 restored the null-digest
-sample, the maintainer separately confirmed cleanup, a no-change plan, and local
-validation before intentional dev teardown. These are historical, distinct
-configurations; no active infrastructure is required to review their evidence.
-The separate October 16 production lifecycle completed publication, deployment,
-**16/16 PASS, 0 failures** validation with ALB and three protected Fargate tasks,
-retirement, and intentional destruction.
-[Production evidence run 38942204719](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38942204719)
-at `4598219b31c9f904ec3e644523c24c699d364c15` retained
-`baseline-validation-prod-38942204719-1` (ID `12063493033`), with validation
-timestamp **2026-10-16T17:46:25Z**. #866 then restored the production
-sample digest to `null` after the qualification image was deleted.
-The [changelog](CHANGELOG.md) retains full SHAs, timestamps, artifact identifiers,
-workflow links, Checkov counts, and the remaining qualification limits. Static
-Analysis success includes Checkov report-integrity checks but does not mean
-zero Checkov failures; remaining findings are tracked in
-[#688](https://github.com/jcub-i0/terraform-secure-baseline/issues/688).
+Generated packages contain Markdown, JSON and logs. Review warnings and skipped
+checks against the resources you deployed. For a standalone job, inspect the
+[task result and logs](applications/synthetic/dev/README.md#check-completion-and-logs)
+directly. A service inventory can be empty while a standalone task runs.
+Review the Checkov findings themselves even when the report integrity check passes.
 
 Detailed guidance:
 
@@ -797,6 +772,7 @@ Review environment-specific usage and AWS pricing before treating the default pr
 ```text
 bootstrap/       account, state, Organizations, Identity Center, and security-operations roots
 environments/    dev, staging, and prod workload roots
+applications/    independently deployed application roots and image sources
 modules/         reusable infrastructure modules
 scripts/         bootstrap, deployment, and validation tooling
 docs/            architecture, adoption, validation, assurance, and runtime design
@@ -810,6 +786,7 @@ docs/            architecture, adoption, validation, assurance, and runtime desi
 | Document | Purpose |
 | --- | --- |
 | [`docs/quickstart.md`](docs/quickstart.md) | End-to-end deployment guide |
+| [Standalone Fargate job](applications/synthetic/dev/README.md) | Publish, register, run and remove the synthetic dev job |
 | [`docs/architecture-overview.md`](docs/architecture-overview.md) | Architecture and ownership boundaries |
 | [`docs/design-principles.md`](docs/design-principles.md) | Design rationale and tradeoffs |
 | [`docs/adoption-guide.md`](docs/adoption-guide.md) | Guidance for adapting the baseline |
