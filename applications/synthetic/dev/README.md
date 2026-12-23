@@ -2,7 +2,7 @@
 
 This [Terraform root](main.tf) registers one standalone Linux task definition. A trusted operator launches the reviewed revision with ECS `RunTask`. Applying Terraform starts no task and creates no ECS service or schedule.
 
-**Status** — Local configuration validation is complete. Live deployment, PostgreSQL access, encrypted log delivery and independent removal still need qualification. The synthetic image, restricted login and application secret are prerequisites supplied separately.
+**Status** — Terraform validation and local image checks have passed. Publication to ECR, live deployment, PostgreSQL access, encrypted log delivery and independent removal still need qualification. Provision the restricted login and application secret separately.
 
 | Owner | Resources |
 | --- | --- |
@@ -22,32 +22,60 @@ terraform -chdir="$app" init -backend=false -lockfile=readonly
 terraform -chdir="$app" validate
 ```
 
+## Build and inspect the image locally
+
+The [job](../image/run.sh) uses the PostgreSQL 16 client to run one read-only query. It requires `PGSSLMODE=verify-full` and a readable CA bundle. It returns success only when [`pg_stat_ssl`](https://www.postgresql.org/docs/16/monitoring-stats.html#MONITORING-PG-STAT-SSL-VIEW) reports TLS for its own backend and the query returns exactly `1`. It needs no application tables or write privileges. The connection and SQL statement timeouts are each ten seconds.
+
+Use Docker with Linux containers and ShellCheck. The [Dockerfile](../image/Dockerfile) downloads the [Amazon RDS CA bundle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) during the build. The final image includes the bundle at `/etc/ssl/certs/rds-global-bundle.pem` so the private job can start without public internet access. The [build context](../image/.dockerignore) includes only the Dockerfile and script. No AWS account credentials or database secrets are needed for this step.
+
+```bash
+image_dir=applications/synthetic/image
+sh -n "$image_dir/run.sh"
+shellcheck "$image_dir/run.sh"
+docker build --pull --platform linux/amd64 --tag synthetic-db:local "$image_dir"
+docker image inspect synthetic-db:local \
+  --format 'Architecture={{.Architecture}} User={{.Config.User}} Entrypoint={{json .Config.Entrypoint}}'
+
+docker run --rm --network none --read-only --entrypoint /bin/sh \
+  synthetic-db:local -ec '
+    id
+    psql --version
+    test -r /etc/ssl/certs/rds-global-bundle.pem
+    test -x /usr/local/bin/synthetic-job
+    sh -n /usr/local/bin/synthetic-job
+  '
+```
+
+Expect `amd64`, user `65534:65534`, entry point `/usr/local/bin/synthetic-job` and a PostgreSQL 16 client. The inspection overrides the entry point and makes no database connection. Refresh the certificate layer with a fresh build when the RDS trust bundle changes.
+
 ## Prepare the dev foundation
 
-**The remaining sections cover live operations.** Obtain separate authorization for deployment, launch and removal. Use Bash, AWS CLI v2 and `jq`. Run the command blocks in order in a dedicated shell from the repository root. Stop on errors. Keep credentials, plans and state out of source control and logs.
+**The remaining sections cover live operations.** Obtain separate authorization for deployment, publication, launch and removal. Use Bash, AWS CLI v2 and `jq`. Run the command blocks in order in a dedicated shell from the repository root. Stop on errors. Keep credentials, plans and state out of source control and logs.
 
-In the [dev foundation inputs](../../../environments/dev/variables.tf), declare a repository, a job network and a selection for the application. This example shows the entries for a job named `synthetic-db`.
+Merge these top-level entries into the [dev workload inventory](../../../environments/dev/container-workloads.auto.tfvars.json). Preserve existing repositories and the entire `ecs_services` map. The example adds a job named `synthetic-db` without releasing the existing `test` service.
 
-```hcl
-repositories = {
-  synthetic = {}
-}
-
-ecs_job_networks = {
-  synthetic-db = { database_access = true }
-}
-
-ecs_job_handoff = {
-  job_name       = "synthetic-db"
-  repository_key = "synthetic"
+```json
+{
+  "repositories": {
+    "synthetic": {}
+  },
+  "ecs_job_networks": {
+    "synthetic-db": {
+      "database_access": true
+    }
+  },
+  "ecs_job_handoff": {
+    "job_name": "synthetic-db",
+    "repository_key": "synthetic"
+  }
 }
 ```
 
-Merge the entries into the existing maps. Terraform replaces a map when a higher-precedence source supplies the same variable. The [dev workload inventory](../../../environments/dev/container-workloads.auto.tfvars.json) already sets `repositories`. Preserve other repositories and services. Use a job name distinct from service names because both use the same IAM role naming convention. The repository key is the logical key, before the foundation adds its name prefix.
+The [selector](../../../environments/dev/variables.tf) must match both a job network and a logical repository key. The foundation prefixes the ECR name. Keep job names distinct from service names because both use the same IAM role naming convention. Renaming a job changes its Terraform addresses, role names, log group and task family.
 
-The selector must match both a job network and an effective repository. Keep the keys stable. Renaming a job changes its Terraform resource addresses and the names of its IAM roles, log group and task family.
+For PostgreSQL 16, set the GitHub Environment variable `RDS_ENGINE_VERSION` to `16` in `dev-plan`, or use `rds_engine_version = "16"` for a local foundation deployment. The [database default](../../../modules/database/README.md#postgresql-version-selection) is `17.10`. Keep the [override](../../../docs/quickstart.md#postgresql-version-override) consistent through teardown. The image's client version does not select the RDS engine version.
 
-For the PostgreSQL 16 demonstration, explicitly select a supported 16.x version through `rds_engine_version`. The [database module](../../../modules/database/README.md#database-configuration) defaults to a different major version. Review the foundation plan for the intended engine version, repository, job group, private endpoint and S3 access, and RDS rules on the actual listener port. Use the normal [foundation deployment process](../../../docs/quickstart.md#deployment-order-summary). Keep this configuration in place for the application's lifetime.
+Use the [foundation deployment process](../../../docs/quickstart.md#deployment-order-summary). Review the plan for the intended engine version, repository, job group, private endpoint and S3 access, and RDS rules on the actual listener port. Keep the foundation inputs in place for the application's lifetime.
 
 ### Pass only the selected foundation references
 
@@ -71,14 +99,42 @@ region=$(jq -er '.primary_region' <<<"$foundation")
 
 Check the selected job, repository, cluster and network against the approved deployment. If the operators differ, transfer only this JSON object through a trusted channel. The application operator uses it as `foundation` and exports `TF_VAR_foundation` as above. The application needs no access to the foundation state snapshot. Refresh the handoff after foundation changes and review the application plan again.
 
-### Supply the image and database credential
+### Provision the restricted database credential
 
-- Publish a Linux `X86_64` image to `repository.repository_url`. Keep a tag on the selected digest. Set `TF_VAR_image_digest` to `sha256:` plus 64 lowercase hexadecimal digits. The root constructs the image reference and uses the image's default entry point and command. The job has 256 CPU units and 512 MiB of memory.
-- Include the [Amazon RDS CA bundle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) at `/etc/ssl/certs/rds-global-bundle.pem` in the image. The client must honor `PGHOST`, `PGPORT`, `PGDATABASE`, `PGSSLMODE=verify-full` and `PGSSLROOTCERT`. Use the RDS hostname so the client can verify the certificate. The private job has no general internet egress.
 - Have a database administrator provision a dedicated PostgreSQL login with only the permissions required for the intended operation. Never use the RDS master credential. Store a JSON object with string fields `username` and `password` in Secrets Manager in the foundation account and Region, encrypted with `database.secrets_manager_cmk_arn`. A suitable secret name is `<name_prefix>/applications/synthetic/database`.
 - Set `TF_VAR_database_secret_arn` to the full secret ARN including its generated suffix, without JSON selectors. Verify the secret's key and the login's actual grants separately. Namespace validation alone cannot establish either property.
 
-The execution policy grants access to the selected secret and its declared key. ECS resolves `:username::` and `:password::` into `PGUSER` and `PGPASSWORD` at startup. The application role has no attached policies. Keep credential values out of Terraform. Never log connection strings or dump the container environment. The image should log a non-secret confirmation of the database operation and return zero only on success.
+The execution policy grants access to the selected secret and its declared key. ECS resolves `:username::` and `:password::` into `PGUSER` and `PGPASSWORD` at startup. The [task definition](main.tf) supplies `PGHOST`, `PGPORT`, `PGDATABASE`, `PGSSLMODE` and `PGSSLROOTCERT`. Keep the RDS hostname for certificate verification. The application role has no attached policies. Never copy credentials into Terraform or log connection strings or the container environment.
+
+### Publish the reviewed image to ECR
+
+Use a clean checkout of the reviewed commit, an authorized dev image publisher and the Amazon ECR Docker credential helper (`docker-credential-ecr-login`). The existing [publication script](../../../scripts/deployment/deploy-application.sh) builds from source again, pushes an immutable `sha-<commit>` tag and resolves the digest from ECR. Its `--service` argument labels the publication metadata. This job does not require a service entry, the service release workflow or an edit to any service digest.
+
+The example uses the `synthetic` repository key above. Check the selected repository before publishing. Use the verified handoff and account from the previous steps.
+
+```bash
+prefix=$(jq -er '.name_prefix' <<<"$foundation")
+job_name=$(jq -er '.job_name' <<<"$foundation")
+repository=$(jq -er '.repository.repository_url' <<<"$foundation")
+[[ "$prefix" == *-dev && "${repository##*/}" == "$prefix-synthetic" ]] || exit 1
+publication=$(mktemp -d)
+
+scripts/deployment/deploy-application.sh publish \
+  --environment dev --service "$job_name" --repository-name synthetic \
+  --cloud-name "${prefix%-dev}" --region "$region" \
+  --expected-account-id "$DEV_ACCOUNT_ID" \
+  --build-context applications/synthetic/image --platform linux/amd64 \
+  --metadata-file "$publication/image.json"
+
+TF_VAR_image_digest=$(jq -er --arg uri "$repository" '
+  select(.repository_uri == $uri and .platform == "linux/amd64") |
+  .image_digest | select(test("^sha256:[0-9a-f]{64}$"))
+' "$publication/image.json")
+export TF_VAR_image_digest
+printf 'Review image %s@%s\n' "$repository" "$TF_VAR_image_digest"
+```
+
+Review the recorded source commit and ECR digest. Keep a tag on the chosen digest. If the commit tag already exists, verify the original publication before reusing it. The application root consumes only the digest and uses the image's own entry point with 256 CPU units and 512 MiB of memory. Switch to the authorized application deployment identity before initializing the backend.
 
 ## Initialize the application backend
 
@@ -184,7 +240,13 @@ aws logs get-log-events --region "$region" --log-group-name "$group" \
   --query 'events[].message' --output json
 ```
 
-Confirm the expected database operation in this task's stream. A zero exit code alone does not establish that the database operation or log delivery succeeded. Preserve the approved revision, task ARN, stop reason, exit code and non-secret confirmation before removal.
+Look for this exact line in the primary container's stream for the recorded task ID.
+
+```text
+synthetic: PostgreSQL query succeeded over verified TLS
+```
+
+Require both this message and exit code `0`. A connection or query failure produces a generic error to keep client diagnostics out of logs. Check the task's stop reason first, then review the secret references, network rules and CA bundle without printing credentials. The query confirms TLS for the session. Verify the server major version and restricted login grants separately. Preserve the approved revision, task ARN, stop reason, exit code and non-secret confirmation before removal.
 
 ## Remove only the application
 
