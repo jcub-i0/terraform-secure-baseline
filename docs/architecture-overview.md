@@ -1091,7 +1091,9 @@ The [database module](../modules/database/README.md#postgresql-version-selection
 
 Normal production enables deletion protection, requires a final snapshot, and retains automated backups on deletion. Retirement disables native deletion protection but preserves the final-snapshot and automated-backup intent. The source database's RDS backup policy is independent of AWS Backup scheduling.
 
-RDS storage encryption has no explicit database `kms_key_id` in this resource; do not identify it as the logs or Secrets Manager CMK. The declared `db_port` input is not wired to the database resource's `port` argument, so changing that input alone is not a supported listener-port migration. Ephemeral/write-only password handling avoids intentionally persisting the generated password in Terraform state, but is not an automatic credential-rotation service.
+The [PostgreSQL listener port](../modules/database/README.md#postgresql-listener-port) defaults to `5432`. Direct baseline callers can override it with `db_port`. Baseline passes the port reported by RDS to compute, security policy, and Restore Validation. EC2 and authorized ECS services and jobs use that port for database access.
+
+The RDS resource leaves the storage encryption key (`kms_key_id`) unset. It does not assign the logs or Secrets Manager key to database storage. Ephemeral and write-only attributes keep the generated password out of Terraform state. They do not rotate the credential.
 
 `validate-backup.sh` checks the live RDS identity/resilience subset and Terraform deletion-time intent. It does not perform SQL recovery verification or compare every engine, class, storage, or parameter setting. See [database](../modules/database/README.md) and [backup](../modules/backup/README.md).
 

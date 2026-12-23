@@ -405,7 +405,6 @@ locals {
     job_name => {
       task_sg_id      = module.networking.ecs_job_security_group_ids[job_name]
       database_access = job.database_access
-      db_port         = module.database.rds_port
     }
   }
 

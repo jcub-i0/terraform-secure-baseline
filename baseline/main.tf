@@ -98,7 +98,7 @@ module "security_policy" {
   lambda_ec2_isolation_sg_id = module.automation.lambda_ec2_isolation_sg_id
   lambda_ec2_rollback_sg_id  = module.automation.lambda_ec2_rollback_sg_id
   interface_endpoints_sg_id  = module.vpc_endpoints.interface_endpoints_sg_id
-  db_port                    = var.db_port
+  db_port                    = tostring(module.database.rds_port)
   quarantine_sg_id           = module.compute.quarantine_sg_id
   s3_prefix_list_id          = module.vpc_endpoints.s3_prefix_list_id
 
@@ -131,7 +131,7 @@ module "compute" {
   interface_endpoint_ids    = module.vpc_endpoints.interface_endpoint_ids
   interface_endpoints_sg_id = module.vpc_endpoints.interface_endpoints_sg_id
   data_sg_id                = module.database.data_sg_id
-  db_port                   = var.db_port
+  db_port                   = tostring(module.database.rds_port)
   patch_tag_value           = var.patch_tag_value
 }
 
@@ -141,6 +141,7 @@ module "database" {
   name_prefix                      = local.name_prefix
   environment                      = var.environment
   vpc_id                           = module.networking.vpc_id
+  db_port                          = tonumber(var.db_port)
   rds_engine_version               = var.rds_engine_version
   rds_multi_az                     = local.effective_rds_multi_az
   rds_deletion_protection          = local.effective_rds_deletion_protection
@@ -508,7 +509,7 @@ module "restore_validation" {
   cloudwatch_retention_days = local.effective_cloudwatch_retention_days
 
   db_name = module.database.rds_database_name
-  db_port = tonumber(var.db_port)
+  db_port = module.database.rds_port
 
   secops_topic_arn = module.monitoring.secops_topic_arn
 }

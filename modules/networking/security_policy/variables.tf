@@ -50,7 +50,6 @@ variable "ecs_security_policy_jobs" {
   type = map(object({
     task_sg_id      = string
     database_access = optional(bool, false)
-    db_port         = number
   }))
 
   default  = {}

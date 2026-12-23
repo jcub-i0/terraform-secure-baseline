@@ -17,6 +17,13 @@ variable "rds_engine_version" {
   nullable    = false
 }
 
+variable "db_port" {
+  description = "Port on which the PostgreSQL instance accepts connections."
+  type        = number
+  default     = 5432
+  nullable    = false
+}
+
 variable "rds_instance_class" {
   description = "RDS DB instance class."
   type        = string

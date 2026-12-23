@@ -257,9 +257,9 @@ variable "subnet_cidrs" {
 }
 
 variable "db_port" {
-  description = "Port used by the database (Postgres=5432, MySQL=3306)"
+  description = "Optional PostgreSQL listener port override."
   type        = string
-  default     = "5432"
+  default     = null
 }
 
 variable "db_username" {

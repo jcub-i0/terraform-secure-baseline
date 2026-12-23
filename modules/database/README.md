@@ -39,6 +39,7 @@ read-only credential secret; it does not receive this module's master password.
 | Identifier | `${name_prefix}-saas-db` |
 | Engine | PostgreSQL (`postgres`) |
 | Engine version | Optional `rds_engine_version` input, default `"17.10"` |
+| Listener port | Optional `db_port` input, default `5432` |
 | Instance class | Required `rds_instance_class` input |
 | Storage | 50 GiB allocated, 200 GiB autoscaling maximum, `gp3`, encrypted |
 | Placement | Supplied private data subnets and source database SG |
@@ -55,11 +56,8 @@ read-only credential secret; it does not receive this module's master password.
 | Minor version upgrades | Automatic |
 | Snapshot tags | Copied from the instance |
 
-The resource omits both an explicit `port` and a database-storage `kms_key_id`.
-Baseline's `db_port` controls consumer/security-rule configuration; changing it
-alone does not migrate the RDS listener. `rds_port` reports the actual resource
-port. Neither the logs key nor the Secrets Manager key is explicitly assigned to
-RDS storage encryption.
+The resource leaves `kms_key_id` unset for RDS storage encryption. It does
+not assign the logs or Secrets Manager key to database storage.
 
 Log groups retain the names `/aws/rds/instance/<identifier>/postgresql` and
 `/aws/rds/instance/<identifier>/upgrade`, use `logs_cmk_arn`, and apply the supplied
@@ -81,6 +79,24 @@ Moving from PostgreSQL 17 to 16 requires a separate data migration. RDS cannot
 downgrade the instance in place. See the
 [quickstart](../../docs/quickstart.md#postgresql-version-override) for local and
 GitHub Actions configuration.
+
+### PostgreSQL listener port
+
+The database module sets `aws_db_instance.main.port` from its numeric `db_port`
+input. Omitting the input or passing `null` selects `5432`. The dev, staging, and
+prod roots use this default. Direct callers of the [baseline](../../baseline/main.tf)
+module can pass a string such as `db_port = "5433"`. Baseline converts it to a
+number before passing it to the database module.
+
+Baseline uses the port reported by RDS for security group rules, compute, and
+Restore Validation. Baseline and the workload roots expose the same port as
+`rds_port` (number) and `db_port` (string) for compatibility.
+
+**Before upgrading an existing deployment**, review the plan for a listener
+change if you previously set a nondefault baseline `db_port`. Earlier versions
+applied that override only to consumers. Changing the listener
+[restarts the DB instance](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_ModifyDBInstance.html)
+even when `ApplyImmediately` is false. Coordinate the change with database clients.
 
 ## Credentials
 
@@ -135,6 +151,7 @@ match the extracted interface; `cloudwatch_retention_days` remains a `string`.
 | `vpc_id` | `string` | Required | VPC for both security groups |
 | `data_private_subnet_ids_list` | `list(string)` | Required | DB subnet-group membership |
 | `rds_engine_version` | `string` | `"17.10"` | Requested PostgreSQL major or major.minor version |
+| `db_port` | `number` | `5432`, non-nullable | PostgreSQL listener port |
 | `rds_instance_class` | `string` | Required | Instance class |
 | `rds_multi_az` | `bool` | Required | Source database Multi-AZ setting |
 | `db_username` | `string` | Required | Master-username base |
