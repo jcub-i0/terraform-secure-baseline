@@ -10,6 +10,13 @@ variable "vpc_id" {
   type = string
 }
 
+variable "rds_engine_version" {
+  description = "PostgreSQL engine version requested for the RDS instance."
+  type        = string
+  default     = "17.10"
+  nullable    = false
+}
+
 variable "rds_instance_class" {
   description = "RDS DB instance class."
   type        = string
