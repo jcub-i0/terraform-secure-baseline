@@ -27,6 +27,7 @@ variables {
   cloud_name         = "unit-test"
   deployment_profile = "minimal"
   abuseipdb_api_key  = "dummy"
+  ecs_job_handoff    = null
 
   bucket_admin_principals = [
     "arn:aws:iam::123456789012:role/test-admin"
