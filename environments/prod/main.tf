@@ -49,6 +49,7 @@ module "baseline" {
   waf_rate_limit_requests                = var.waf_rate_limit_requests
   waf_sampled_requests_enabled           = var.waf_sampled_requests_enabled
   ecs_services                           = var.ecs_services
+  ecs_job_networks                       = var.ecs_job_networks
   fargate_platform_version               = var.fargate_platform_version
   additional_interface_endpoint_services = var.additional_interface_endpoint_services
 }

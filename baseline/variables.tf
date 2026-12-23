@@ -1008,6 +1008,17 @@ variable "ecs_services" {
   }
 }
 
+variable "ecs_job_networks" {
+  description = "Private network connectivity for standalone ECS jobs keyed by stable workload name."
+
+  type = map(object({
+    database_access = optional(bool, false)
+  }))
+
+  default  = {}
+  nullable = false
+}
+
 variable "fargate_platform_version" {
   description = "AWS Fargate platform version. Defaults to the latest available platform."
   type        = string
