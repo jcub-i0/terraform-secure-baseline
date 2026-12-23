@@ -96,6 +96,7 @@ jobs:
             ALB_INGRESS_CIDRS: ${{ vars.ALB_INGRESS_CIDRS }}
             ALB_ACCESS_LOGS_ENABLED: ${{ vars.ALB_ACCESS_LOGS_ENABLED }}
             ALB_ACCESS_LOGS_RETENTION_DAYS: ${{ vars.ALB_ACCESS_LOGS_RETENTION_DAYS }}
+            TF_VAR_rds_engine_version: ${{ vars.RDS_ENGINE_VERSION || '17.10' }}
             RDS_INSTANCE_CLASS: ${{ vars.RDS_INSTANCE_CLASS }}
             MAIN_VPC_CIDR: ${{ vars.MAIN_VPC_CIDR }}
 
