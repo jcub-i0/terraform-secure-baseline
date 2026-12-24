@@ -325,12 +325,15 @@ REQUIRE_STATE_STACK_REMOTE="${REQUIRE_STATE_STACK_REMOTE:-false}"
 
 The GitHub workload bootstrap evidence workflow defaults its `require_state_stack_remote` input to `true`.
 
-Verify an already-migrated workload state stack directly with:
+For [local backend initialization](../scripts/bootstrap/README.md#initialize-an-existing-s3-backend), `--verify-only` and reconciliation, export `TF_VAR_tf_state_bucket_cmk_arn` from the selected account's verified `tf_state_bucket_cmk_arn` output. Update it whenever you change accounts. The verification examples remove the service `AWS_REGION` for the helper invocation so it reads the backend Region from the tracked template.
+
+Verify an already-migrated dev state stack with the matching key.
 
 ```bash
 AWS_PROFILE=dev \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
-./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
+TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>" \
+env -u AWS_REGION ./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
 ```
 
 A tracked `backend.tf.migrated.example` file alone is not proof of migration. The active backend configuration, readable S3 state object, successful `terraform state pull`, and matching bucket output provide the migration evidence.
@@ -371,7 +374,7 @@ For strict workload CMK and remote-state evidence, the expected deployment seque
 
 For GitHub Actions, select `plan-and-apply` in the `Reconcile Workload Account` workflow. The Plan job runs through `<env>-plan`, publishes the plan, and uploads the saved artifact. The Apply job waits on the protected `<env>` environment, verifies the artifact and expected account, applies the exact plan, and runs strict bootstrap validation.
 
-For a two-step local exact-plan review:
+Keep the same state CMK exported for local plan and apply. If backend settings change, regenerate and review the plan before applying it.
 
 ```bash
 # Run only in the selected workload account shell; apply mode changes IAM.
@@ -379,6 +382,7 @@ For a two-step local exact-plan review:
 : "${AWS_PROFILE:?Set the matching local profile}"
 : "${AWS_REGION:?Set the explicit service Region}"
 : "${EXPECTED_ACCOUNT_ID:?Set the expected workload account ID}"
+: "${TF_VAR_tf_state_bucket_cmk_arn:?Export the selected account state CMK ARN}"
 umask 077
 RECONCILIATION_DIR="$(mktemp -d)"
 RECONCILIATION_PLAN="${RECONCILIATION_DIR}/account-reconciliation.tfplan"
@@ -449,15 +453,18 @@ For a manual run from a fresh checkout of an already-migrated environment, mater
 export AWS_PROFILE="dev"
 export AWS_REGION="us-east-1"
 export EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>"
+export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
 # Confirm identity and the reviewed template; do not overwrite an active backend.
 aws sts get-caller-identity
 if [[ ! -e bootstrap/dev/state/backend.tf ]]; then
   cp bootstrap/dev/state/backend.tf.migrated.example bootstrap/dev/state/backend.tf
 fi
-./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
+env -u AWS_REGION ./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
 
-terraform -chdir=bootstrap/dev/account init -input=false
-terraform -chdir=environments/dev init -input=false
+terraform -chdir=bootstrap/dev/account init -input=false \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
+terraform -chdir=environments/dev init -input=false \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
 AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
@@ -789,12 +796,15 @@ DynamoDB state locking is not part of the current architecture.
 
 ## Verify a Migrated State Stack
 
+Use the matching state key from the [bootstrap instructions](../scripts/bootstrap/README.md#initialize-an-existing-s3-backend). These examples let the helper resolve the backend Region from its template.
+
 For a workload environment:
 
 ```bash
 AWS_PROFILE="${ENVIRONMENT}" \
 EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}" \
-./scripts/bootstrap/migrate-state-stack.sh "${ENVIRONMENT}" --verify-only
+TF_VAR_tf_state_bucket_cmk_arn="${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}" \
+env -u AWS_REGION ./scripts/bootstrap/migrate-state-stack.sh "${ENVIRONMENT}" --verify-only
 ```
 
 For the control plane:
@@ -802,7 +812,8 @@ For the control plane:
 ```bash
 AWS_PROFILE="control-plane" \
 EXPECTED_ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>" \
-./scripts/bootstrap/migrate-state-stack.sh control-plane --verify-only
+TF_VAR_tf_state_bucket_cmk_arn="<CONTROL-PLANE-STATE-CMK-ARN>" \
+env -u AWS_REGION ./scripts/bootstrap/migrate-state-stack.sh control-plane --verify-only
 ```
 
 Expected:
@@ -847,6 +858,8 @@ aws s3api get-bucket-encryption \
 ```
 
 If the deployment uses a custom bucket name, use the value declared in the applicable backend template or returned by `tf_state_bucket_name`.
+
+This reports the bucket default. To check an existing state object, compare its `HeadObject` metadata with `ServerSideEncryption = aws:kms` and the verified state key ARN in `SSEKMSKeyId`. A successful `--verify-only` check establishes readability and does not prove object encryption.
 
 ## Check S3 Native State Locking
 
@@ -3123,6 +3136,7 @@ If strict workload CMK policy checks fail, first run the `Reconcile Workload Acc
 : "${AWS_PROFILE:?Set the matching local profile}"
 : "${AWS_REGION:?Set the explicit service Region}"
 : "${EXPECTED_ACCOUNT_ID:?Set the expected workload account ID}"
+: "${TF_VAR_tf_state_bucket_cmk_arn:?Export the selected account state CMK ARN}"
 umask 077
 RECONCILIATION_DIR="$(mktemp -d)"
 RECONCILIATION_PLAN="${RECONCILIATION_DIR}/account-reconciliation.tfplan"
@@ -3159,13 +3173,16 @@ For a manual run from a fresh checkout of an already-migrated environment:
 # In the selected workload account shell, with AWS_PROFILE/AWS_REGION and
 # EXPECTED_ACCOUNT_ID exported and the backend template already reviewed.
 : "${ENVIRONMENT:?Select dev, staging, or prod}"
+: "${TF_VAR_tf_state_bucket_cmk_arn:?Export the selected account state CMK ARN}"
 STATE_DIR="bootstrap/${ENVIRONMENT}/state"
 if [[ ! -e "${STATE_DIR}/backend.tf" ]]; then
   cp "${STATE_DIR}/backend.tf.migrated.example" "${STATE_DIR}/backend.tf"
 fi
-./scripts/bootstrap/migrate-state-stack.sh "${ENVIRONMENT}" --verify-only
-terraform -chdir="bootstrap/${ENVIRONMENT}/account" init -input=false
-terraform -chdir="environments/${ENVIRONMENT}" init -input=false
+env -u AWS_REGION ./scripts/bootstrap/migrate-state-stack.sh "${ENVIRONMENT}" --verify-only
+terraform -chdir="bootstrap/${ENVIRONMENT}/account" init -input=false \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
+terraform -chdir="environments/${ENVIRONMENT}" init -input=false \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 ```
 
 The GitHub workload bootstrap evidence workflow performs the backend materialization and Terraform initialization steps automatically.

@@ -16,7 +16,7 @@ Do not treat service `primary_region` as the state location, or changing a varia
 
 ## State-Stack Migration
 
-Use `migrate-state-stack.sh` after a new state stack has been initialized and applied locally.
+Use `migrate-state-stack.sh` after a new state stack has been initialized and applied locally. Leave the active `backend.tf` absent for that first local initialization. The bucket and key are created during the initial apply.
 
 Supported command targets and directories:
 
@@ -40,6 +40,8 @@ aws sts get-caller-identity --region "${STATE_REGION}"
 terraform -chdir=bootstrap/dev/state init
 terraform -chdir=bootstrap/dev/state plan
 terraform -chdir=bootstrap/dev/state apply
+# Record the state key ARN for subsequent initialization in this account.
+terraform -chdir=bootstrap/dev/state output -raw tf_state_bucket_cmk_arn
 
 AWS_REGION="${STATE_REGION}" \
 ./scripts/bootstrap/migrate-state-stack.sh dev
@@ -57,17 +59,43 @@ It then:
 - requires the default Terraform workspace and a non-empty local state
 - requires `use_lockfile = true` in the template
 - validates the active AWS identity
-- confirms the backend bucket matches `tf_state_bucket_name`
+- confirms the backend bucket matches `tf_state_bucket_name` and reads `tf_state_bucket_cmk_arn` from local state
 - writes pre-migration backups outside the repository
 - refuses a destination state object it can already read
 - creates the ignored active `backend.tf`
-- runs interactive `terraform init -migrate-state`
+- supplies the state key ARN as `kms_key_id` for interactive `terraform init -migrate-state` and the immediate verification
 - verifies the S3 state object and `terraform state pull`
 - compares Terraform resource addresses before and after migration
 
 The script does **not** run the initial `terraform apply`. Before migration, review the template's bucket, key, and Region and confirm that the caller can determine whether the destination key is already occupied. An access error is not independent proof that the key is unused.
 
 Backups default to `${HOME}/.tf-secure-baseline/state-backups/<target>/<UTC timestamp>`; `BACKUP_DIR` overrides the base directory. The helper refuses to start a new migration when active `backend.tf` already exists. If a migration fails, inspect the printed guidance and determine whether state was copied before changing that file or retrying. It never uses `-force-copy`.
+
+## Initialize an Existing S3 Backend
+
+Use the full key ARN from the selected account's verified `tf_state_bucket_cmk_arn` state-stack output. For an existing deployment, get the recorded value from the bootstrap operator or an already initialized, trusted state root. Confirm the account and backend Region before initialization. Refresh the value whenever you switch accounts.
+
+For a migrated state root on a fresh checkout, first confirm the migration independently. If the ignored `backend.tf` is missing, copy that root's reviewed `backend.tf.migrated.example` to `backend.tf`. Stop if an existing file differs. Other roots already have tracked backend files.
+
+From the repository root, replace the placeholder with the verified dev key and initialize the dev workload. Use the same pattern for bootstrap and workload roots with a configured bucket. The [synthetic application](../../applications/synthetic/dev/README.md#initialize-the-application-backend) also requires the bucket at initialization.
+
+```bash
+export AWS_PROFILE=dev
+export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
+terraform -chdir=environments/dev init -input=false \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
+```
+
+The shell passes the key explicitly to the S3 backend. Terraform input variables and `.tfvars` files cannot configure the backend. Where the account root also takes `tf_state_bucket_cmk_arn` as an IAM input, keep that value consistent with the backend key. With `encrypt = true` alone, Terraform can request AES256 even when the bucket defaults to SSE-KMS.
+
+If Terraform reports a backend configuration change in an existing checkout, verify that the AWS account, bucket, object key, backend Region, `default` workspace and state ownership are unchanged. If the only change is adding the state CMK, reinitialize that root once with `-reconfigure`. For the dev workload, run the following command.
+
+```bash
+terraform -chdir=environments/dev init -input=false -reconfigure \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
+```
+
+Stop if the state location is uncertain or Terraform proposes moving state. Do not use `-migrate-state` to add the key to an existing S3 backend. Regenerate and review saved plans after changing backend settings because plans retain their original backend configuration.
 
 ## Verify an Existing Migration
 
@@ -77,6 +105,7 @@ For a state stack that already has an active `backend.tf`:
 AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
+TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>" \
 ./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
 ```
 
@@ -88,18 +117,19 @@ Verification confirms that:
 - `terraform state pull` succeeds
 - the backend bucket matches the state stack output
 
-`--verify-only` does not migrate state again, but it runs `terraform init` and uses temporary local files. It is not a no-local-write check.
+`--verify-only` runs `terraform init` and uses temporary local files. Initializing an unchanged S3 location with the key leaves existing state objects and historical versions as they are. To verify encryption, check each object's S3 `HeadObject` metadata for `ServerSideEncryption = aws:kms` and an `SSEKMSKeyId` equal to the intended state key ARN.
 
 ## Workload Account Reconciliation
 
 Use `reconcile-workload-account.sh` after applying `environments/<env>` when GitHub OIDC is enabled. The helper resolves current workload-created Lambda and Secrets Manager CMKs, validates account/region/repository context, and produces or applies a reviewable `bootstrap/<env>/account` plan.
 
-Run from the repository root with the account root's normal Terraform inputs in place. Region and identity are explicit:
+Run from the repository root with the account root's normal Terraform inputs in place. Every mode initializes both the workload and account backends with the same exported state key. Keep it set through `--apply-plan`. The workload Lambda and Secrets Manager keys serve separate purposes.
 
 ```bash
 export AWS_PROFILE=dev
 export AWS_REGION=us-east-1 # Workload/account service Region, not backend Region.
 export EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>"
+export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
 
 ./scripts/bootstrap/reconcile-workload-account.sh dev \
   --plan-file /tmp/dev-account-reconciliation.tfplan

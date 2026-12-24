@@ -995,7 +995,7 @@ Before adopting the baseline for a client or another organization:
 - Customize every state-stack backend template for the intended bucket, key, and region.
 - Set `EXPECTED_ACCOUNT_ID` during migration.
 - Retain the external pre- and post-migration backups.
-- Verify the migration with `--verify-only`.
+- Record the full `tf_state_bucket_cmk_arn` output for each account. Export the matching value as `TF_VAR_tf_state_bucket_cmk_arn` before [local S3 backend initialization](../scripts/bootstrap/README.md#initialize-an-existing-s3-backend) and verify the migration with `--verify-only`.
 - Require remote-state validation for deployment acceptance evidence.
 
 The existence of `backend.tf` alone is not proof of migration. The remote S3 object and `terraform state pull` must also succeed.

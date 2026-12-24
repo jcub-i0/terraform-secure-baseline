@@ -119,11 +119,14 @@ Run from the repository root with an authorized **local named profile**. Review 
 
 The account root pins Terraform **1.17.1** and AWS provider **6.72.0**. Retain its tracked lockfile; do not use an upgrade initialization as part of routine release documentation validation.
 
+Use this account's verified `tf_state_bucket_cmk_arn` state output for [S3 backend initialization](../../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend). Set the same ARN in the account inputs for IAM. The backend cannot read `terraform.tfvars`.
+
 ```bash
 export AWS_PROFILE="control-plane"
 export AWS_REGION="us-east-1" # Replace with this account stack's service Region.
 export AWS_DEFAULT_REGION="$AWS_REGION"
 export EXPECTED_ACCOUNT_ID="<EXPECTED-CONTROL-PLANE-ACCOUNT-ID>"
+export TF_VAR_tf_state_bucket_cmk_arn="<CONTROL-PLANE-STATE-CMK-ARN>"
 
 (
   set -euo pipefail
@@ -146,7 +149,8 @@ export EXPECTED_ACCOUNT_ID="<EXPECTED-CONTROL-PLANE-ACCOUNT-ID>"
     echo "A saved plan already exists; review it before creating another." >&2
     exit 1
   }
-  terraform -chdir="$ACCOUNT_DIR" init -input=false
+  terraform -chdir="$ACCOUNT_DIR" init -input=false \
+    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
   terraform -chdir="$ACCOUNT_DIR" plan -out="$PLAN_FILE"
   terraform -chdir="$ACCOUNT_DIR" show -no-color "$PLAN_FILE"
 )

@@ -112,6 +112,8 @@ Changing this provider input does not rewrite an existing S3 backend configurati
 
 Create the state bucket and key with an initial local-state apply, then migrate the state root using `scripts/bootstrap/migrate-state-stack.sh`. The helper reads the root's tracked `backend.tf.migrated.example`, creates the ignored active `backend.tf`, and verifies the remote state.
 
+The helper reads `tf_state_bucket_cmk_arn` from local state for migration. For [subsequent local initialization](../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend), supply that verified ARN as the S3 backend's `kms_key_id`. Export it as `TF_VAR_tf_state_bucket_cmk_arn` for `--verify-only` and workload-account reconciliation.
+
 Each dependent root must use the correct account's backend resources, its actual state Region, a distinct object key, and `use_lockfile = true`. The backend is configured in those roots, not in this module.
 
 The migration helper's `AWS_REGION` is the state-backend Region. Workload/control-plane validators use `AWS_REGION` for their service Region and resolve state operations separately. Do not interchange those execution contexts.

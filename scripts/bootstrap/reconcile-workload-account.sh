@@ -17,6 +17,15 @@ Apply role.
 Usage:
   reconcile-workload-account.sh <dev|staging|prod> [options]
 
+Backend initialization requirements:
+  Export TF_VAR_tf_state_bucket_cmk_arn with the state CMK ARN for
+  the selected workload account. The script initializes both backends
+  with this key in every mode. Regenerate and review saved plans after
+  a backend configuration change.
+
+  Terraform variable files, --var and --var-file cannot supply
+  backend configuration during initialization.
+
 Terraform input requirements:
   This script uses Terraform's normal input-loading behavior for
   bootstrap/<env>/account.
@@ -71,13 +80,16 @@ Options:
   -h, --help            Show this help message.
 
 Examples:
+  # Required for all examples below.
+  export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
+
   # Use terraform.tfvars, *.auto.tfvars, TF_VAR_* values, and defaults.
   AWS_PROFILE=dev \
   AWS_REGION="<WORKLOAD-SERVICE-REGION>" \
   EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
   ./scripts/bootstrap/reconcile-workload-account.sh dev
 
-  # Use an explicit variable file and apply the saved plan.
+  # Generate and apply a plan using an explicit variable file.
   AWS_PROFILE=dev \
   AWS_REGION="<WORKLOAD-SERVICE-REGION>" \
   EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
@@ -737,6 +749,8 @@ SUMMARY
 Plan-only reconciliation completed successfully.
 
 Review the plan above before applying it.
+Keep TF_VAR_tf_state_bucket_cmk_arn exported with the same state CMK
+ARN used when generating this plan.
 NEXT_STEPS
 
   if [[ -n "$PLAN_OUTPUT_PATH" ]]; then

@@ -17,6 +17,13 @@ Options:
   --verify-only    Verify an already-migrated state stack.
   -h, --help       Show this help message.
 
+State encryption requirements:
+  Initial migration reads tf_state_bucket_cmk_arn from the local state
+  stack and supplies it to the S3 backend.
+
+  For --verify-only, export TF_VAR_tf_state_bucket_cmk_arn with the
+  selected account's state CMK ARN in the backend Region.
+
 Examples:
   AWS_PROFILE=dev \
   EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
@@ -27,6 +34,8 @@ Examples:
   ./scripts/bootstrap/migrate-state-stack.sh control-plane
 
   AWS_PROFILE=dev \
+  EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
+  TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>" \
   ./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
 USAGE
 }
@@ -408,8 +417,10 @@ cat <<NEXT
 Next steps:
   1. Keep backend.tf locally; it is ignored by Git.
   2. Keep backend.tf.migrated.example tracked.
-  3. Run validation with REQUIRE_STATE_STACK_REMOTE=true.
-  4. Retain this backup directory until independently verified:
+  3. Export TF_VAR_tf_state_bucket_cmk_arn using this account's
+     tf_state_bucket_cmk_arn output for subsequent backend initialization.
+  4. Run validation with REQUIRE_STATE_STACK_REMOTE=true.
+  5. Retain this backup directory until independently verified:
 
      ${stack_backup_dir}
 

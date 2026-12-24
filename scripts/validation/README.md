@@ -212,13 +212,9 @@ DynamoDB state locking is not part of the architecture. This project uses Terraf
 
 ### State-stack migration note
 
-Existing deployments that previously kept `bootstrap/<env>/state` or `bootstrap/control_plane/state` locally must migrate each state stack deliberately:
+For a state root that still uses local state, review the account, bucket, unique object key and backend Region. Use the [migration helper](../bootstrap/README.md#state-stack-migration) after the first local apply. It backs up state and reads `tf_state_bucket_cmk_arn` locally for migration and immediate verification.
 
-1. Back up the current state with `terraform state pull`.
-2. Configure a unique S3 backend key for that Terraform root.
-3. Run `terraform init -migrate-state` from the state-stack directory.
-4. Reinitialize from a clean checkout and confirm `terraform state pull` succeeds.
-5. Run validation with `REQUIRE_STATE_STACK_REMOTE=true`.
+For a migrated root, follow the [existing S3 backend instructions](../bootstrap/README.md#initialize-an-existing-s3-backend). Export the account's verified state key ARN as `TF_VAR_tf_state_bucket_cmk_arn` before `--verify-only`, local backend initialization or account reconciliation. Confirm remote readability before collecting strict evidence with `REQUIRE_STATE_STACK_REMOTE=true`.
 
 The validation scripts and evidence workflows never migrate state automatically.
 
@@ -358,14 +354,15 @@ REQUIRE_STATE_STACK_REMOTE=true \
 
 For validated client handoff evidence, leave `STRICT_WORKLOAD_CMK_POLICY_CHECKS` unset so it defaults to `true`.
 
-### GitHub Workflow Usage
+### Local and GitHub Workflow Usage
 
-`validate-bootstrap.sh` is read-only and does not run `terraform init`. For manual GitHub workflow usage, initialize the remote-backed stacks first so Terraform outputs can be read from the S3 backend:
+`validate-bootstrap.sh` is read-only and does not run `terraform init`. On a fresh local checkout of an already-migrated environment, initialize each root before validation. The example removes the service `AWS_REGION` only for the migration helper so it reads the backend Region from the reviewed template.
 
 ```bash
 export AWS_PROFILE="dev"
 export AWS_REGION="us-east-1"
 export EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>"
+export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
 # Verify this account and the reviewed backend template first.
 aws sts get-caller-identity
 
@@ -373,9 +370,11 @@ aws sts get-caller-identity
 if [[ ! -e bootstrap/dev/state/backend.tf ]]; then
   cp bootstrap/dev/state/backend.tf.migrated.example bootstrap/dev/state/backend.tf
 fi
-./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
-terraform -chdir=bootstrap/dev/account init -input=false
-terraform -chdir=environments/dev init -input=false
+env -u AWS_REGION ./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
+terraform -chdir=bootstrap/dev/account init -input=false \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
+terraform -chdir=environments/dev init -input=false \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
 AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
@@ -385,7 +384,7 @@ REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh dev
 ```
 
-Repeat with the matching profile, account ID, and environment name for `staging` and `prod`.
+Repeat with the matching profile, account ID, state key ARN and environment name for `staging` and `prod`.
 
 The manual **Export Bootstrap Evidence** workflow uses the `<env>-plan` GitHub Environment and initializes all three roots before exporting evidence. It defaults `REQUIRE_STATE_STACK_REMOTE` to `true`, renders the report in the Actions run summary, and uploads the evidence directory as an artifact.
 
@@ -1110,17 +1109,7 @@ The normal production ECS checks are not designed to accept zero-capacity retire
 
 ### Backend Configuration Changed
 
-If Terraform reports:
-
-```text
-Backend configuration changed
-```
-
-only use `terraform init -migrate-state` when intentionally moving state from one backend location to another.
-
-Use `terraform init -reconfigure` only when the state location did not change and the current backend configuration should be accepted as-is.
-
-Before running either command, confirm the intended S3 bucket and key.
+If Terraform reports `Backend configuration changed`, check the account, bucket, object key, backend Region and workspace before proceeding. When adding only the state CMK to an unchanged location, follow the [one-time reconfiguration instructions](../bootstrap/README.md#initialize-an-existing-s3-backend). Reserve `-migrate-state` for an intentional state move.
 
 ### Wrong State Key
 
@@ -1151,13 +1140,16 @@ ENVIRONMENT="dev"  # Choose dev, staging, or prod in its configured account shel
 : "${AWS_PROFILE:?Set the matching local profile}"
 : "${AWS_REGION:?Set the explicit service Region}"
 : "${EXPECTED_ACCOUNT_ID:?Set the expected workload account ID}"
+: "${TF_VAR_tf_state_bucket_cmk_arn:?Export the selected account state CMK ARN}"
 STATE_DIR="bootstrap/${ENVIRONMENT}/state"
 if [[ ! -e "${STATE_DIR}/backend.tf" ]]; then
   cp "${STATE_DIR}/backend.tf.migrated.example" "${STATE_DIR}/backend.tf"
 fi
-./scripts/bootstrap/migrate-state-stack.sh "${ENVIRONMENT}" --verify-only
-terraform -chdir="bootstrap/${ENVIRONMENT}/account" init -input=false
-terraform -chdir="environments/${ENVIRONMENT}" init -input=false
+env -u AWS_REGION ./scripts/bootstrap/migrate-state-stack.sh "${ENVIRONMENT}" --verify-only
+terraform -chdir="bootstrap/${ENVIRONMENT}/account" init -input=false \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
+terraform -chdir="environments/${ENVIRONMENT}" init -input=false \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 ```
 
 `--verify-only` is not a state migration but does initialize/read local backend files. On GitHub evidence runners, the workflow performs its own backend materialization and initialization. Do not set a local profile on the OIDC runner.

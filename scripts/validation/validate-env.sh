@@ -112,7 +112,7 @@ section "Checking Terraform environment outputs"
 
 if [[ ! -d "${ENV_DIR}/.terraform" ]]; then
   warn "Terraform has not been initialized in ${ENV_DIR}"
-  warn "Run: terraform -chdir=${ENV_DIR} init"
+  warn "Run terraform -chdir=\"${ENV_DIR}\" init -backend-config=\"kms_key_id=\${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}\""
 fi
 
 OUTPUTS_JSON="$(terraform_output_json "$ENV_DIR")"
