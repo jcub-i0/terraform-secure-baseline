@@ -313,7 +313,10 @@ jobs:
                   set -euo pipefail
 
                   aws sts get-caller-identity
-                  terraform -chdir="${WORKING_DIRECTORY}" init -input=false -no-color
+                  terraform -chdir="${WORKING_DIRECTORY}" init \
+                    -input=false \
+                    -no-color \
+                    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
                   terraform -chdir="${WORKING_DIRECTORY}" validate -no-color
 
             - name: Verify production retirement convergence
@@ -395,6 +398,7 @@ jobs:
             DEPLOYMENT_PROFILE: ${{ needs.terraform-destroy-preflight.outputs.deployment_profile }}
             PRODUCTION_RETIREMENT_MODE: ${{ needs.terraform-destroy-preflight.outputs.production_retirement_mode }}
             APPLY_ROLE_GITHUB_ARN: ${{ vars.APPLY_ROLE_GITHUB_ARN }}
+            TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
             AUDIT_LOG_DISPOSITION_CONFIRMED: ${{ inputs.confirm_audit_log_disposition }}
             AUDIT_LOG_DISPOSITION_REFERENCE: ${{ inputs.audit_log_disposition_reference }}
 
@@ -465,7 +469,10 @@ jobs:
                   set -euo pipefail
 
                   aws sts get-caller-identity
-                  terraform -chdir="${WORKING_DIRECTORY}" init -input=false -no-color
+                  terraform -chdir="${WORKING_DIRECTORY}" init \
+                    -input=false \
+                    -no-color \
+                    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
             - name: Delete approved durable retirement data
               shell: bash
@@ -660,7 +667,10 @@ jobs:
                   set -euo pipefail
 
                   aws sts get-caller-identity
-                  terraform -chdir="${WORKING_DIRECTORY}" init -input=false -no-color
+                  terraform -chdir="${WORKING_DIRECTORY}" init \
+                    -input=false \
+                    -no-color \
+                    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
                   terraform -chdir="${WORKING_DIRECTORY}" validate -no-color
 
             - name: Reconfirm production retirement readiness
@@ -705,10 +715,12 @@ jobs:
                       --arg environment "${{ inputs.environment }}" \
                       --arg expected_account_id "${EXPECTED_ACCOUNT_ID}" \
                       --arg primary_region "${AWS_REGION}" \
+                      --arg state_cmk_arn "${TF_VAR_tf_state_bucket_cmk_arn}" \
                       --arg deployment_profile "${TF_VAR_deployment_profile}" \
                       --argjson production_retirement_mode "${TF_VAR_production_retirement_mode}" \
                       '{operation:$operation, environment:$environment,
                         expected_account_id:$expected_account_id, primary_region:$primary_region,
+                        state_cmk_arn:$state_cmk_arn,
                         deployment_profile:$deployment_profile,
                         production_retirement_mode:$production_retirement_mode}'
                   )"
@@ -777,6 +789,7 @@ jobs:
             DEPLOYMENT_PROFILE: ${{ needs.terraform-destroy-plan.outputs.deployment_profile }}
             PRODUCTION_RETIREMENT_MODE: ${{ needs.terraform-destroy-plan.outputs.production_retirement_mode }}
             APPLY_ROLE_GITHUB_ARN: ${{ vars.APPLY_ROLE_GITHUB_ARN }}
+            TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
             AUDIT_LOG_DISPOSITION_CONFIRMED: ${{ inputs.confirm_audit_log_disposition }}
             AUDIT_LOG_DISPOSITION_REFERENCE: ${{ inputs.audit_log_disposition_reference }}
 
@@ -845,7 +858,10 @@ jobs:
               run: |
                   set -euo pipefail
                   aws sts get-caller-identity
-                  terraform -chdir="${WORKING_DIRECTORY}" init -input=false -no-color
+                  terraform -chdir="${WORKING_DIRECTORY}" init \
+                    -input=false \
+                    -no-color \
+                    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
             - name: Download reviewed destroy plan
               uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -875,10 +891,12 @@ jobs:
                       --arg environment "${{ inputs.environment }}" \
                       --arg expected_account_id "${EXPECTED_ACCOUNT_ID}" \
                       --arg primary_region "${AWS_REGION}" \
+                      --arg state_cmk_arn "${TF_VAR_tf_state_bucket_cmk_arn}" \
                       --arg deployment_profile "${DEPLOYMENT_PROFILE}" \
                       --argjson production_retirement_mode "${PRODUCTION_RETIREMENT_MODE}" \
                       '{operation:$operation, environment:$environment,
                         expected_account_id:$expected_account_id, primary_region:$primary_region,
+                        state_cmk_arn:$state_cmk_arn,
                         deployment_profile:$deployment_profile,
                         production_retirement_mode:$production_retirement_mode}'
                   )"

@@ -267,7 +267,10 @@ jobs:
                   set -euo pipefail
 
                   aws sts get-caller-identity
-                  terraform -chdir="${WORKING_DIRECTORY}" init -input=false -no-color
+                  terraform -chdir="${WORKING_DIRECTORY}" init \
+                    -input=false \
+                    -no-color \
+                    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
                   terraform -chdir="${WORKING_DIRECTORY}" validate -no-color
 
             - name: Prepare Restore Validation Lambda packages
@@ -298,6 +301,7 @@ jobs:
                       --arg environment "${{ inputs.environment }}" \
                       --arg expected_account_id "${EXPECTED_ACCOUNT_ID}" \
                       --arg primary_region "${AWS_REGION}" \
+                      --arg state_cmk_arn "${TF_VAR_tf_state_bucket_cmk_arn}" \
                       --arg deployment_profile "${TF_VAR_deployment_profile}" \
                       --argjson production_retirement_mode "${TF_VAR_production_retirement_mode}" \
                       --argjson reconcile_workload_account "${{ inputs.reconcile_workload_account }}" \
@@ -307,6 +311,7 @@ jobs:
                         environment: $environment,
                         expected_account_id: $expected_account_id,
                         primary_region: $primary_region,
+                        state_cmk_arn: $state_cmk_arn,
                         deployment_profile: $deployment_profile,
                         production_retirement_mode: $production_retirement_mode,
                         reconcile_workload_account: $reconcile_workload_account,
@@ -436,6 +441,7 @@ jobs:
             AWS_DEFAULT_REGION: ${{ needs.terraform-plan.outputs.primary_region }}
             DEPLOYMENT_PROFILE: ${{ needs.terraform-plan.outputs.deployment_profile }}
             APPLY_ROLE_GITHUB_ARN: ${{ vars.APPLY_ROLE_GITHUB_ARN }}
+            TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
 
         steps:
             - name: Checkout
@@ -484,7 +490,10 @@ jobs:
                   set -euo pipefail
 
                   aws sts get-caller-identity
-                  terraform -chdir="${WORKING_DIRECTORY}" init -input=false -no-color
+                  terraform -chdir="${WORKING_DIRECTORY}" init \
+                    -input=false \
+                    -no-color \
+                    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
             - name: Download reviewed plan
               uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -503,6 +512,7 @@ jobs:
                       --arg environment "${{ inputs.environment }}" \
                       --arg expected_account_id "${EXPECTED_ACCOUNT_ID}" \
                       --arg primary_region "${AWS_REGION}" \
+                      --arg state_cmk_arn "${TF_VAR_tf_state_bucket_cmk_arn}" \
                       --arg deployment_profile "${DEPLOYMENT_PROFILE}" \
                       --argjson production_retirement_mode "${{ inputs.production_retirement_mode }}" \
                       --argjson reconcile_workload_account "${{ inputs.reconcile_workload_account }}" \
@@ -512,6 +522,7 @@ jobs:
                         environment: $environment,
                         expected_account_id: $expected_account_id,
                         primary_region: $primary_region,
+                        state_cmk_arn: $state_cmk_arn,
                         deployment_profile: $deployment_profile,
                         production_retirement_mode: $production_retirement_mode,
                         reconcile_workload_account: $reconcile_workload_account,
@@ -609,6 +620,7 @@ jobs:
             AWS_DEFAULT_REGION: ${{ needs.terraform-plan.outputs.primary_region }}
             DEPLOYMENT_PROFILE: ${{ needs.terraform-plan.outputs.deployment_profile }}
             PLAN_ROLE_GITHUB_ARN: ${{ vars.PLAN_ROLE_GITHUB_ARN }}
+            TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
 
         steps:
             - name: Checkout
@@ -662,7 +674,10 @@ jobs:
                   set -euo pipefail
 
                   aws sts get-caller-identity
-                  terraform -chdir="./environments/${{ inputs.environment }}" init -input=false -no-color
+                  terraform -chdir="./environments/${{ inputs.environment }}" init \
+                    -input=false \
+                    -no-color \
+                    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
             - name: Inventory durable retirement data
               shell: bash
