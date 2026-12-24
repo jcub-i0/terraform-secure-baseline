@@ -38,9 +38,9 @@ variable "tf_state_bucket_arn" {
 }
 
 variable "tf_state_bucket_cmk_arn" {
-  description = "ARN of the KMS CMK used to encrypt the Terraform State bucket"
+  description = "ARN of the dedicated KMS CMK used for Terraform state"
   type        = string
-  default     = null
+  nullable    = false
 }
 
 # GitHub-Apply Role-related variables
