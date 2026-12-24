@@ -278,7 +278,7 @@ run "multi_container_task" {
   }
 }
 
-run "n5ca_accept_direct_image_reference_forms" {
+run "accept_direct_image_reference_forms" {
   command = plan
   variables {
     services = {

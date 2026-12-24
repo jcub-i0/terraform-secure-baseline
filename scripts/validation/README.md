@@ -630,10 +630,10 @@ bash scripts/tests/test-ecs-native-health.sh
 bash scripts/tests/test-optional-vpc-endpoints.sh
 ```
 
-They cover 13, 18 and 22 cases respectively (**53 total**). The M1 suite checks
-attachment inventory, M2 tests native-health runtime behavior, and M3 runs the
-real endpoint validator against synthetic outputs/APIs. These are not exhaustive
-Terraform input/rendering tests or live application tests. All three steps passed
+The **53 offline cases** cover 13 task-role policy attachment scenarios, 18
+native container health scenarios and 22 endpoint validation scenarios using
+synthetic outputs and API responses. They do not cover every Terraform input
+or exercise a live application. All three steps passed
 [CI run 39368786319](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/39368786319)
 at `7002a421`. See the [release notes](../../CHANGELOG.md#v1120--application-runtime-extensibility)
 for historical live results and test exceptions. The workload suite still has

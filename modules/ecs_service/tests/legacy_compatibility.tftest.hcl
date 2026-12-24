@@ -106,7 +106,7 @@ run "legacy_fixed_service" {
       }
     ])
 
-    error_message = "Legacy single-container JSON differs from the pre-M1 contract."
+    error_message = "The generated container definition differs from the expected single-container JSON."
   }
 }
 

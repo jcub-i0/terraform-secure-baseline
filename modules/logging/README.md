@@ -74,7 +74,7 @@ Log group name format:
 Configuration:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Retention | `var.cloudwatch_retention_days` |
 | Encryption | Logs CMK |
 | Purpose | CloudTrail event delivery and detection source |
@@ -107,7 +107,7 @@ Log group name format:
 Configuration:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Retention | `var.cloudwatch_retention_days` |
 | Encryption | Logs CMK |
 | Purpose | VPC Flow Logs delivery and Firehose forwarding source |
@@ -127,7 +127,7 @@ resource "aws_cloudtrail" "cloudtrail"
 CloudTrail configuration:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Name | `<name_prefix>-CloudTrail` |
 | S3 bucket | Centralized logs bucket |
 | S3 key prefix | `CloudTrail` |
@@ -212,7 +212,7 @@ resource "aws_flow_log" "flowlogs"
 Configuration:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Resource | VPC |
 | Destination type | CloudWatch Logs |
 | Log destination | Flow Logs CloudWatch Log Group |
@@ -248,7 +248,7 @@ Delivery stream name format:
 Configuration:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Destination | Extended S3 |
 | Bucket | Centralized logs bucket |
 | KMS key | Logs CMK |
@@ -292,7 +292,7 @@ resource "aws_cloudwatch_log_subscription_filter" "flowlogs"
 Configuration:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Source log group | VPC Flow Logs CloudWatch Log Group |
 | Destination | VPC Flow Logs Firehose delivery stream |
 | Filter pattern | Empty string |
@@ -361,7 +361,7 @@ Firehose archives the logs to S3 for longer-term retention and lower-cost storag
 Resources include:
 
 | Role | Trusted Service | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | CloudTrail CloudWatch role | `cloudtrail.amazonaws.com` | Allows CloudTrail to write to CloudWatch Logs |
 | VPC Flow Logs role | `vpc-flow-logs.amazonaws.com` | Allows VPC Flow Logs to write to CloudWatch Logs |
 | CloudWatch Logs to Firehose role | `logs.amazonaws.com` | Allows CloudWatch Logs subscription filters to send records to Firehose |
@@ -419,19 +419,19 @@ explicit name (`<name_prefix>-VpcFlowLogsPolicy`); the other three retain
 provider-generated names. Only the Flow Logs role declares tags, with
 `Role = "VPCFlowLogs"`.
 
-R1-B relocates these four `aws_iam_role` and four `aws_iam_role_policy` resources
-from `module.baseline.module.iam` to `module.baseline.module.logging`, retaining
-the labels `cloudtrail`, `flowlogs`, `cw_to_firehose`, and `firehose_flow_logs`.
-Trust, permissions, names, and resource attributes are preserved. No state
-migration is declared; these address changes are for the undeployed workload
-infrastructure and must be accounted for in candidate plan comparison.
+The baseline manages four `aws_iam_role` and four `aws_iam_role_policy` resources
+under `module.baseline.module.logging`. Both resource types use the labels
+`cloudtrail`, `flowlogs`, `cw_to_firehose`, and `firehose_flow_logs`.
+If an older state tracks these resources under `module.baseline.module.iam`,
+review the plan for unintended deletions and recreations. Terraform has no
+automatic state moves for these addresses.
 
 ---
 
 ## Inputs
 
 | Name | Description | Required |
-|---|---|---:|
+| --- | --- | ---: |
 | `name_prefix` | Prefix used for resource naming | Yes |
 | `vpc_id` | VPC ID where VPC Flow Logs are enabled | Yes |
 | `environment` | Environment name, such as `dev`, `staging`, or `prod` | Yes |
@@ -456,7 +456,7 @@ These are child-module outputs from [outputs.tf](outputs.tf), not a promise that
 every value is forwarded unchanged by each workload root.
 
 | Name | Description |
-|---|---|
+| --- | --- |
 | `cloudtrail_log_group_arn` | ARN of the CloudTrail CloudWatch Log Group |
 | `cloudtrail_logs_group_name` | Name of the CloudTrail CloudWatch Log Group |
 | `flowlogs_firehose_delivery_stream_arn` | ARN of the VPC Flow Logs Firehose delivery stream |
@@ -500,7 +500,7 @@ there is no separate module-apply sequence or blanket module `depends_on`.
 Each delivery service explicitly waits for its own inline IAM policy:
 
 | Delivery resource | Required inline policy |
-|---|---|
+| --- | --- |
 | `aws_cloudtrail.cloudtrail` | `aws_iam_role_policy.cloudtrail` |
 | `aws_flow_log.flowlogs` | `aws_iam_role_policy.flowlogs` |
 | `aws_kinesis_firehose_delivery_stream.flowlogs` | `aws_iam_role_policy.firehose_flow_logs` |

@@ -1,7 +1,5 @@
-
-# M1-N5A: Verify the actual environment-root variable type
-# preserves multi-container ECS attributes.
-# Offline, plan-only; no AWS infrastructure operations.
+# Verify that the environment root preserves multi-container ECS settings
+# during input type conversion. These plan-only checks use mocked providers.
 
 mock_provider "aws" {
   override_during = plan
@@ -17,8 +15,7 @@ mock_provider "random" {
   override_during = plan
 }
 
-# N5A tests environment-root input conversion, not the
-# entire baseline resource graph.
+# Override the baseline to isolate the root variable conversion.
 override_module {
   target = module.baseline
 }
@@ -137,7 +134,7 @@ variables {
   }
 }
 
-run "preserves_m1_service_attributes" {
+run "preserves_task_storage_dependencies_and_timeouts" {
   command = plan
 
   assert {

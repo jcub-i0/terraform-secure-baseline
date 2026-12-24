@@ -2,7 +2,7 @@
 
 Build a reusable AWS foundation that can host ReconoSense and other SaaS applications. An operator should be able to deploy, recover and remove an application independently, with private PostgreSQL connectivity, long-running services, scheduled and on-demand tasks, and scoped permissions.
 
-**Current checkpoint — R3-R5, Terraform state encryption.** The owner approved the R3 recovery sequence through R3-R10. Implementation choices remain subject to review. Earlier milestone plans and architecture records are historical references.
+**Current checkpoint — R3-R5, Terraform state encryption.** The owner approved the R3 recovery sequence through R3-R10. This sequence supersedes earlier milestone plans. Implementation choices remain subject to review.
 
 ## Ownership
 
@@ -42,9 +42,3 @@ Before the next live workload deployment, evaluate [workload-account IAM reconci
 - Review applicable plans, existing checks and separately authorized live results at the release candidate. Resolve blockers and document limitations. Regression coverage remains frozen unless the owner approves an exception.
 
 The owner decides whether to release. Tagging, publication, production qualification and customer onboarding require separate decisions.
-
-## Historical references
-
-- [R3 refactor closeout and deferred work](./v1_15_0_R3_REFACTOR_CLOSEOUT.md)
-- [M0 inventory](./v1_15_0_M0_ARCHITECTURE_OWNERSHIP.md), [state ownership](./v1_15_0_M0_B_ARCHITECTURE_AND_TF_OWNERSHIP.md), [foundation outputs](./v1_15_0_M0_C_REUSABLE_MODULE_INTERFACES.md), [interface designs](./v1_15_0_M0_C2_C4_CONSOLIDATED_INTERFACE_DESIGN.md) and [compatibility review](./v1_15_0_M0_C5_DEPENDENCY_AND_COMPATIBILITY_REVIEW.md)
-- [M0 security, evidence, cost and licensing decisions](./v1_15_0_M0_D_E_F_CONSOLIDATED_CLOSEOUT.md) and [M1 multi-container scope and evidence limits](./v1_15_0_M1_IMPLEMENTATION_STATUS.md)

@@ -85,10 +85,8 @@ The profile `${var.name_prefix}-ec2_compute_instance_profile` contains that role
 All four IAM resources are unconditional, including when
 `compute_private_subnet_ids_map` is empty. EC2 instances reference the local
 profile by name, preserving the role-to-profile-to-instance dependency chain.
-The existing absence of an explicit instance dependency on both policy
-attachments is preserved; this extraction does not repair that readiness gap.
-The security-policy and Interface Endpoint readiness dependencies below remain
-unchanged. No state migration is introduced.
+Instance creation waits for the security policy and Interface Endpoints
+described below. It does not explicitly wait for either IAM policy attachment.
 
 These managed policies provide Systems Manager and CloudWatch Agent permissions;
 they are not database credentials or a general application access policy.
@@ -140,7 +138,7 @@ instance's normal security group attachments during incident response.
 Current quarantine egress:
 
 | Direction | Protocol | Port | Destination | Purpose |
-|---|---|---:|---|---|
+| --- | --- | ---: | --- | --- |
 | Egress | TCP | 443 | Shared Interface Endpoint SG | Access to the endpoint ENIs permitted by the networking security-policy layer |
 
 The quarantine security group intentionally defines no inbound rules. Its
@@ -162,7 +160,7 @@ data "aws_ami" "ec2"
 The module selects the most recent matching Canonical Ubuntu 24.04 LTS image.
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Owner | `099720109477` |
 | Name filter | `ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server*` |
 | Most recent | `true` |
@@ -287,7 +285,7 @@ Map-key changes alter instance addresses and require careful plan review.
 Current instance configuration:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | AMI | Latest matching Canonical Ubuntu 24.04 LTS AMI |
 | Instance type | `t3.micro` |
 | Placement | One instance per compute private subnet map entry |
@@ -439,7 +437,7 @@ key.
 Each instance receives:
 
 | Tag | Value | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `Name` | `<name_prefix>-EC2-<map-key>` | Human-readable resource name |
 | `Environment` | `var.environment` | Environment ownership |
 | `Terraform` | `true` | Infrastructure-as-code ownership |
@@ -557,7 +555,7 @@ successful backup or a recoverable snapshot.
 ## Inputs
 
 | Name | Type | Default | Description |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `name_prefix` | `string` | n/a | Prefix used for resource names |
 | `vpc_id` | `string` | n/a | VPC where the compute security groups are created |
 | `environment` | `string` | n/a | Environment name |
@@ -630,7 +628,7 @@ after updating every calling root module.
 ## Outputs
 
 | Name | Description |
-|---|---|
+| --- | --- |
 | `compute_sg_id` | ID of the compute security group |
 | `quarantine_sg_id` | ID of the quarantine security group |
 

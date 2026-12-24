@@ -432,8 +432,8 @@ The validator can compare `configured_additional_interface_endpoint_services`
 when that separate output exists, but the current roots do not emit it. Review
 unapplied desired intent in the plan separately. The endpoint validator checks
 configuration/identity; it does not execute DNS/TLS probes or an application-level
-request to every AWS API. The M3 offline harness exercises 22 mocked scenarios;
-those do not replace live network or authorization evidence.
+request to every AWS API. The offline endpoint tests cover 22 mocked scenarios.
+They do not replace live network or authorization evidence.
 
 The commands below are supplemental manual inspection. From the repository root, initialize the deployed workload first, then substitute the intended account/profile:
 

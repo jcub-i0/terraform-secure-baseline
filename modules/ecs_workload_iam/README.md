@@ -6,14 +6,14 @@
 
 The module creates only ECS workload IAM. It does not instantiate the foundation-wide [iam](../iam/README.md) module or any of its resources. Application-owned Terraform states can call it directly, alongside `ecs_task` or `ecs_service`, without pulling in foundation IAM.
 
-v1.15.0 R1-A extracted this implementation from `modules/iam/ecs.tf` without changing its behavior. The extraction preserved resource types, resource names, `for_each` keys, AWS role and policy names, trust conditions, and policy statements. In baseline composition the resources moved from `module.baseline.module.iam` to `module.baseline.module.ecs_workload_iam`. No `moved` blocks or state moves are declared. See [Address Change](#address-change).
+If your baseline previously managed ECS roles in the shared `iam` module, review the [resource address mapping](#address-change) before applying an upgrade.
 
 ---
 
 ## Resources
 
 | Resource | Key | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `aws_iam_role.ecs_task_execution_roles` | workload | ECS runtime role for image pulls, log delivery, and startup secret retrieval |
 | `aws_iam_role.ecs_task_roles` | workload | Application role used by the workload containers |
 | `aws_iam_role_policy.ecs_task_execution_policies` | workload | Custom inline execution policy |
@@ -96,7 +96,7 @@ For baseline services, `validate-iam.sh` verifies the exact attached policy ARNs
 ## Inputs
 
 | Name | Type | Description | Required |
-|---|---|---|---:|
+| --- | --- | --- | ---: |
 | `name_prefix` | `string` | Prefix used in role and inline-policy names | Yes |
 | `environment` | `string` | Environment tag value | Yes |
 | `account_id` | `string` | Account used for role trust, managed-policy restrictions, and optional logging key access | Yes |
@@ -137,7 +137,7 @@ Supply `log_group_arns` without the `:*` suffix. The module adds it for log stre
 The four outputs are separate contracts. Do not substitute role ARNs for the readiness outputs.
 
 | Name | Shape | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `execution_roles` | `map(object({ arn, name }))` keyed by workload | Execution role references for task definitions |
 | `task_roles` | `map(object({ arn, name }))` keyed by workload | Application task role references for task definitions |
 | `execution_policy_ids` | `map(string)` keyed by workload | Inline execution-policy IDs, for launch readiness. These are not managed-policy attachment IDs |
@@ -223,16 +223,16 @@ Use a version-pinned module source in application repositories. Use the same wor
 
 ## Address Change
 
-R1-A changes module paths only. The state migration prohibition still applies.
+Only the module path changes. Resource types, labels, instance keys, AWS role and policy names, trust conditions, and permissions stay the same. The configuration declares no automatic state moves.
 
 | Before | After |
-|---|---|
+| --- | --- |
 | `module.baseline.module.iam.aws_iam_role.ecs_task_execution_roles["<service>"]` | `module.baseline.module.ecs_workload_iam.aws_iam_role.ecs_task_execution_roles["<service>"]` |
 | `module.baseline.module.iam.aws_iam_role.ecs_task_roles["<service>"]` | `module.baseline.module.ecs_workload_iam.aws_iam_role.ecs_task_roles["<service>"]` |
 | `module.baseline.module.iam.aws_iam_role_policy.ecs_task_execution_policies["<service>"]` | `module.baseline.module.ecs_workload_iam.aws_iam_role_policy.ecs_task_execution_policies["<service>"]` |
 | `module.baseline.module.iam.aws_iam_role_policy_attachment.ecs_task_managed_policies["<service>\|<arn>"]` | `module.baseline.module.ecs_workload_iam.aws_iam_role_policy_attachment.ecs_task_managed_policies["<service>\|<arn>"]` |
 
-Resource types, names, and instance keys are unchanged; use this mapping when comparing plans. The v1.15.0 R0 baseline recorded empty workload states (create-only plans), so these shipped environments need no state migration. A state that already tracks these roles at the old addresses would instead plan a delete at the old address and a create at the new address, both under the same AWS role names. Review that plan before any apply.
+If your state tracks roles at the old addresses, Terraform can propose deleting and recreating them under the same AWS names. Stop and review the address changes before applying such a plan. A new deployment with no existing roles in state needs no migration.
 
 ---
 

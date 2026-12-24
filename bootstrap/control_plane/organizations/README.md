@@ -175,7 +175,7 @@ The `check "security_operations_account"` assertion tests uniqueness only when `
 ## Inputs
 
 | Variable | Type | Default | Purpose |
-|---|---|---:|---|
+| --- | --- | ---: | --- |
 | `enable_securityhub_delegated_administrator` | `bool` | `false` | Enables Security Hub trusted access and delegated-administrator registration. |
 | `security_operations_account_name` | `string` | `security-operations` | Organization account name used for centralized security administration. |
 | `enable_guardduty_delegated_administrator` | `bool` | `false` | Enables GuardDuty trusted access and delegated-administrator registration. |
@@ -191,7 +191,7 @@ Configure these environment variables explicitly for the established central
 security deployment:
 
 | GitHub environment variable | Terraform input | Established value |
-|---|---|---|
+| --- | --- | --- |
 | `ENABLE_SECURITYHUB_DELEGATED_ADMINISTRATOR` | `enable_securityhub_delegated_administrator` | `true` |
 | `ENABLE_GUARDDUTY_DELEGATED_ADMINISTRATOR` | `enable_guardduty_delegated_administrator` | `true` |
 | `ENABLE_SECURITYHUB_V2_ORGANIZATION_MANAGEMENT` | `enable_securityhub_v2_organization_management` | `true` |
@@ -203,10 +203,9 @@ or planning. An explicit `false` remains available for deliberate bootstrap or
 separately approved lifecycle work; it is not a safe fallback for this existing
 deployment. CI does not override the root's defaults for local callers.
 
-The approved R0 capture used all three flags as `true`, resolved
-`security_operations_account_name` to its default `security-operations`, and
-reported no managed-resource changes for this root. A successful workflow status
-alone does not establish a safe plan: omitting these inputs can propose removing
+Confirm that `security_operations_account_name` identifies the intended account.
+It defaults to `security-operations`. Review the plan even when the workflow
+succeeds. Omitting the three flags can cause Terraform to propose removing
 delegated administrators, trusted access, and Security Hub V2 prerequisites.
 
 Do not substitute `ENABLE_SECURITYHUB_ORGANIZATION_CONFIGURATION`,
@@ -223,7 +222,7 @@ variables; they must be configured separately before this Plan job can proceed.
 ## Outputs
 
 | Output | Purpose |
-|---|---|
+| --- | --- |
 | `organization_id` | AWS Organizations organization ID. |
 | `organization_root_id` | Organization root ID. |
 | `organizational_unit_ids` | IDs for `Workloads`, `NonProd`, `Prod`, and `Security`. |

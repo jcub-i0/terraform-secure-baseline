@@ -1445,7 +1445,7 @@ private workload, compare service-hostname DNS answers with the exact endpoint
 ENI IPs and verify TLS using the service hostname. Retain source subnet/SG,
 endpoint identity, responses and timestamps. A workstation using a public AWS
 address is not PrivateLink evidence, and an HTTP response is not a signed or
-authorized Bedrock inference request. The historical M3 temporary Fargate task
+authorized Bedrock inference request. The temporary Fargate probe
 used the compute SG, so it does not establish the canonical application task-SG
 path. New application IAM/model behavior requires separate authorized testing.
 

@@ -470,7 +470,7 @@ For the cluster and its services, the runtime validator checks the following.
 
 For protected running tasks, the validator accepts the GuardDuty-injected container as either the exact `aws-gd-agent` name or an AWS-generated name beginning with `aws-guardduty-agent-`. It still requires exactly one GuardDuty agent container, requires that agent to be `RUNNING`, requires the configured primary/sidecar inventory to remain valid, and rejects unexpected additional live containers.
 
-### M1 container inventory compatibility
+### Container inventory compatibility
 
 `ecs_service_configuration` retains its existing fields and adds `containers`, a
 deterministic map keyed by container name, plus `task_cpu`, `task_memory`,

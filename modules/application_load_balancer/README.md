@@ -233,7 +233,7 @@ The Web ACL has a default `allow` action and two standard AWS-managed rule group
 
 `waf_mode = "count"` is the initial observation posture: each managed group uses a **group-level** Count result override, and the optional rate rule counts instead of blocking. This override does **not** change the actions of individual managed rules; a terminating match can stop evaluation inside a group, so Count mode is not exhaustive per-rule false-positive testing. In `waf_mode = "enforce"`, AWS applies the managed groups' rule actions and the optional rate rule blocks. Review observed traffic before changing modes. Per-rule overrides, if needed, require a separately reviewed change.
 
-CloudWatch metrics are enabled for the Web ACL and its rules. Request sampling is off unless explicitly enabled, because samples can include sensitive request paths, query parameters, or headers. The WAF implementation does not create full WAF request logging, a new log destination, paid Bot/Fraud Control rule groups, or application authentication. WAF does not replace the existing ALB security-group CIDR restrictions or M2 access logging.
+CloudWatch metrics are enabled for the Web ACL and its rules. Request sampling is off unless explicitly enabled, because samples can include sensitive request paths, query parameters, or headers. The WAF implementation does not create full WAF request logging, a new log destination, paid Bot/Fraud Control rule groups, or application authentication. WAF does not replace the existing ALB security-group CIDR restrictions or ALB access logging.
 
 Example optional configuration:
 

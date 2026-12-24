@@ -38,7 +38,7 @@ the AWS-managed `AWS-RunPatchBaseline` document with the `Install` operation.
 ## Maintenance Window Settings
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Name | `<name_prefix>-weekly-patching` |
 | Schedule | `var.patch_schedule` |
 | Time zone | `var.schedule_timezone` |
@@ -50,7 +50,7 @@ the AWS-managed `AWS-RunPatchBaseline` document with the `Install` operation.
 The task uses:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Document | `AWS-RunPatchBaseline` |
 | Operation | `Install` |
 | Reboot option | `RebootIfNeeded` |
@@ -76,15 +76,14 @@ for `sts:AssumeRole`, with no additional trust conditions.
 The role preserves these tags:
 
 | Tag | Value |
-|---|---|
+| --- | --- |
 | `Name` | `${var.name_prefix}-PatchMaintenanceWindowRole` |
 | `Terraform` | `"true"` |
 | `Environment` | `var.environment` |
 
 Both IAM resources are unconditional, including when `patching_enabled = false`.
-The task depends on the local role through its ARN. The existing absence of an
-explicit policy-attachment readiness barrier is preserved; this extraction does
-not correct that ordering gap or introduce state migration.
+The task references the local role ARN, so Terraform waits for the role to
+exist. The task has no explicit dependency on the policy attachment.
 
 ## Patch Baseline Behavior
 
@@ -162,7 +161,7 @@ tags = {
 ## Inputs
 
 | Name | Type | Default | Required | Description |
-|---|---|---|---:|---|
+| --- | --- | --- | ---: | --- |
 | `name_prefix` | `string` | n/a | Yes | Prefix used for resource names |
 | `environment` | `string` | n/a | Yes | Environment name used in tags |
 | `patch_tag_key` | `string` | `"PatchGroup"` | No | Tag key used to select patch targets |
