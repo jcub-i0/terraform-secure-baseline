@@ -544,7 +544,6 @@ are not an independent fallback channel when that path is unavailable.
 
 There are 12 inputs in [variables.tf](variables.tf): 9 required strings,
 required `secops_emails` of type `list(string)`, and the two optional maps below.
-The unused Lambda-role ARN inputs were removed in R1-B; topic policies are unchanged.
 
 ```hcl
 ecs_task_deficit_services = {

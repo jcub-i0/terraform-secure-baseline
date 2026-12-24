@@ -122,7 +122,7 @@ module "jobs" {
 - **Images:** Custom validation requires digest pinning for every primary and sidecar image. It does not establish image provenance, availability, or safety.
 - **IAM:** Roles, policies, trust, permissions boundaries, and `iam:PassRole` authorization are owned outside this module. [`ecs_workload_iam`](../ecs_workload_iam/README.md) provides reusable per-job execution and task roles; build its log-group ARNs from this module's `/aws/ecs/<name_prefix>/jobs/<job>` naming instead of consuming `log_groups`, which would create a dependency cycle. Role ARNs are passed through; the module does not enforce distinct roles or prove least privilege. Use separate execution/application roles and appropriate per-job scopes. Secret references are passed through without creating secrets or granting access.
 - **Logs:** The module associates each log group with `logs_cmk_arn`. When using [`ecs_workload_iam`](../ecs_workload_iam/README.md#encrypted-cloudwatch-logs), pass the same key ARN as each job's `log_cmk_arn` to scope execution-role access to its log groups. The key policy must allow log delivery. Keep secret values out of plaintext environment variables and Terraform configuration.
-- **State:** Under the approved architecture, instantiate this module in application-owned Terraform state. The calling root determines the backend; this module does not configure or enforce state separation. Foundation cluster, network, and key ownership remain external.
+- **State:** Instantiate this module in application-owned Terraform state. The calling root selects the backend and controls state separation. The foundation retains ownership of the cluster, network, and shared keys.
 
 ## Validation
 
@@ -138,10 +138,8 @@ terraform -chdir=modules/ecs_task test -filter=tests/task_definitions.tftest.hcl
 
 Initialization may download providers; use a prepopulated provider mirror/cache for offline execution. The tests use `mock_provider "aws"` and `command = plan`. They check Terraform configuration and generated values, not real task startup, dependency timing, image pulls, effective IAM permissions, secret retrieval, or log delivery.
 
-## Limitations and Deferred Work
+## Launch responsibilities
 
-M2-A implements task-definition and log-group registration only. Per-job IAM roles come from `ecs_workload_iam` (v1.15.0 R1-A). Launch authorization (`iam:PassRole`), authorized/bounded `RunTask` execution, scheduling, failure alerting, and live AWS qualification remain deferred to M2-B/C work and subsequent qualification. Retries, execution deadlines, exit-status handling, and migration release gates belong to external orchestration.
+This module registers task definitions and creates log groups. The launcher needs `ecs:RunTask` for the intended task definition and `iam:PassRole` for its roles. For a private launch, select the cluster, private subnets, approved security groups, and a compatible Fargate platform version. Disable public IP assignment.
 
-There are no cluster, subnet, security-group, public-IP, or platform-version inputs here. A future launcher must enforce approved private networking and select a compatible platform. CPU/memory combinations and routine AWS parameter limits remain provider/AWS responsibilities.
-
-The [approved interface design](../../v1-15-0/v1_15_0_M0_C2_C4_CONSOLIDATED_INTERFACE_DESIGN.md#32-generic-standalone-task-definition-and-invocation-interface) includes broader launch-readiness, invocation, and observability requirements. Those requirements are not current module capabilities; mocked test success is not AWS qualification.
+The caller manages scheduling, retries, deadlines, and failure alerts. For a migration job, check that the migration container exited successfully before promoting the release. The provider and AWS enforce supported CPU and memory combinations and other service limits.

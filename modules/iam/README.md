@@ -10,7 +10,7 @@ This module includes IAM resources for:
 - Shared read-only log access policies
 - Emergency break-glass administration
 
-ECS task execution and application task roles are not part of this module. Since v1.15.0 they belong to the reusable [ecs_workload_iam](../ecs_workload_iam/README.md) module, which the baseline calls separately and application-owned states can call directly.
+The baseline calls [ecs_workload_iam](../ecs_workload_iam/README.md) separately for ECS task execution and application task roles. Application-owned Terraform roots can call it directly.
 
 The separate account stacks manage GitHub OIDC identities and roles through [platform_github_iam](../platform_github_iam/README.md). The [control-plane Identity Center root](../../bootstrap/control_plane/identity_center/README.md) manages groups, permission sets and assignments. Customers manage users and group membership.
 
@@ -42,7 +42,7 @@ trust, permissions, names and the preserved attachment-readiness limitation.
 
 ## ECS Workload IAM
 
-Per-workload ECS task execution roles, application task roles, execution policies, and task-role managed-policy attachments moved to [ecs_workload_iam](../ecs_workload_iam/README.md) in v1.15.0 (R1-A). That README documents the trust conditions, execution-policy scope, inputs, outputs, and the baseline resource-address mapping.
+The [ECS workload IAM module](../ecs_workload_iam/README.md) manages each workload's execution and task roles, execution policy, and task-role managed-policy attachments. See its [address mapping](../ecs_workload_iam/README.md#address-change) if your state still tracks these resources under `iam`.
 
 ---
 

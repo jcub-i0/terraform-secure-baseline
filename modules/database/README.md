@@ -141,8 +141,8 @@ snapshots or recovery. See [production retirement](../../docs/production-retirem
 
 ## Inputs
 
-All inputs are required unless a default is listed. Names, types, and nullability
-match the extracted interface; `cloudwatch_retention_days` remains a `string`.
+All inputs are required unless a default is listed. Supply
+`cloudwatch_retention_days` as a `string`.
 
 | Name | Type | Default | Purpose |
 |---|---|---|---|

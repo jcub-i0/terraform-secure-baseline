@@ -505,23 +505,20 @@ against the module-local SecOps event bus:
 aws_cloudwatch_event_bus.secops.arn
 ```
 
-The role is for the EventBridge service, not a human Operator identity. Its trust has no source-ARN/source-account condition; its permission is scoped to the local bus. The role remains without a functional consumer: no target references it. R1-B preserves the role and policy unchanged rather than removing them or adding a forwarding target.
+The role trusts the EventBridge service without a source ARN or source account condition. Its permission is scoped to the local bus. No EventBridge target currently references this role.
 
 The Identity Center Operator identity policy and the workload EventBridge bus resource policy are distinct authorization surfaces. The control-plane caller uses the matching prefixed bus ARN; the bus policy restricts `custom.rollback` publishing by Operator role ARN and explicitly denies others. Group membership, effective access, and approval require separate review; see the rollback workflow above and the [Identity Center caller](../../bootstrap/control_plane/identity_center/README.md).
 
 ### Ownership and Ordering
 
-R1-B moves 19 IAM declarations from `module.baseline.module.iam` to
-`module.baseline.module.automation`, preserving resource types, labels,
-physical names, policies, tags, and attribute omissions. No state migration is
-introduced; candidate plan comparisons must normalize only those address changes.
+The baseline manages the 19 automation IAM resources under
+`module.baseline.module.automation`. If an older state tracks these resources
+under `module.baseline.module.iam`, review the plan for unintended deletions
+and recreations. Terraform has no automatic state moves for these addresses.
 
-Lambda functions reference their local execution roles and keep the existing
-log-group dependencies. Function creation and asynchronous destination setup
-still have no explicit policy-attachment readiness barrier. That pre-existing
-ordering gap is preserved in this extraction, not resolved. The IAM policies
-reference queues and the secret without making the execution roles depend on
-those policies. No blanket module dependency is added.
+Lambda functions depend on their execution roles and log groups. The IAM
+policies reference queues and the secret. Function creation and asynchronous
+destination setup do not explicitly wait for those policies to be attached.
 
 ---
 

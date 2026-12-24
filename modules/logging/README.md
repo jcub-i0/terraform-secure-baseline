@@ -419,12 +419,12 @@ explicit name (`<name_prefix>-VpcFlowLogsPolicy`); the other three retain
 provider-generated names. Only the Flow Logs role declares tags, with
 `Role = "VPCFlowLogs"`.
 
-R1-B relocates these four `aws_iam_role` and four `aws_iam_role_policy` resources
-from `module.baseline.module.iam` to `module.baseline.module.logging`, retaining
-the labels `cloudtrail`, `flowlogs`, `cw_to_firehose`, and `firehose_flow_logs`.
-Trust, permissions, names, and resource attributes are preserved. No state
-migration is declared; these address changes are for the undeployed workload
-infrastructure and must be accounted for in candidate plan comparison.
+The baseline manages four `aws_iam_role` and four `aws_iam_role_policy` resources
+under `module.baseline.module.logging`. Both resource types use the labels
+`cloudtrail`, `flowlogs`, `cw_to_firehose`, and `firehose_flow_logs`.
+If an older state tracks these resources under `module.baseline.module.iam`,
+review the plan for unintended deletions and recreations. Terraform has no
+automatic state moves for these addresses.
 
 ---
 

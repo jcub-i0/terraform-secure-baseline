@@ -82,9 +82,8 @@ The role preserves these tags:
 | `Environment` | `var.environment` |
 
 Both IAM resources are unconditional, including when `patching_enabled = false`.
-The task depends on the local role through its ARN. The existing absence of an
-explicit policy-attachment readiness barrier is preserved; this extraction does
-not correct that ordering gap or introduce state migration.
+The task references the local role ARN, so Terraform waits for the role to
+exist. The task has no explicit dependency on the policy attachment.
 
 ## Patch Baseline Behavior
 

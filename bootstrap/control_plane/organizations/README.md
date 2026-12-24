@@ -203,10 +203,9 @@ or planning. An explicit `false` remains available for deliberate bootstrap or
 separately approved lifecycle work; it is not a safe fallback for this existing
 deployment. CI does not override the root's defaults for local callers.
 
-The approved R0 capture used all three flags as `true`, resolved
-`security_operations_account_name` to its default `security-operations`, and
-reported no managed-resource changes for this root. A successful workflow status
-alone does not establish a safe plan: omitting these inputs can propose removing
+Confirm that `security_operations_account_name` identifies the intended account.
+It defaults to `security-operations`. Review the plan even when the workflow
+succeeds. Omitting the three flags can cause Terraform to propose removing
 delegated administrators, trusted access, and Security Hub V2 prerequisites.
 
 Do not substitute `ENABLE_SECURITYHUB_ORGANIZATION_CONFIGURATION`,

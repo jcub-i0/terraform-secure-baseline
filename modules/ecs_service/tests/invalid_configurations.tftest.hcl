@@ -296,7 +296,7 @@ run "reject_duplicate_container_port" {
   expect_failures = [var.services]
 }
 
-run "n5ca_reject_primary_image_digest_suffix" {
+run "reject_primary_image_digest_suffix" {
   command = plan
 
   variables {
@@ -310,7 +310,7 @@ run "n5ca_reject_primary_image_digest_suffix" {
   expect_failures = [var.services]
 }
 
-run "n5ca_reject_primary_mount_root" {
+run "reject_primary_mount_root" {
   command = plan
 
   variables {
@@ -324,7 +324,7 @@ run "n5ca_reject_primary_mount_root" {
   expect_failures = [var.services]
 }
 
-run "n5ca_reject_sidecar_mount_parent_component" {
+run "reject_sidecar_mount_parent_component" {
   command = plan
 
   variables {
@@ -338,7 +338,7 @@ run "n5ca_reject_sidecar_mount_parent_component" {
   expect_failures = [var.services]
 }
 
-run "n5ca_reject_primary_mount_duplicate_destination" {
+run "reject_primary_mount_duplicate_destination" {
   command = plan
 
   variables {

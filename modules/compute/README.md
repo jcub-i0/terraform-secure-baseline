@@ -85,10 +85,8 @@ The profile `${var.name_prefix}-ec2_compute_instance_profile` contains that role
 All four IAM resources are unconditional, including when
 `compute_private_subnet_ids_map` is empty. EC2 instances reference the local
 profile by name, preserving the role-to-profile-to-instance dependency chain.
-The existing absence of an explicit instance dependency on both policy
-attachments is preserved; this extraction does not repair that readiness gap.
-The security-policy and Interface Endpoint readiness dependencies below remain
-unchanged. No state migration is introduced.
+Instance creation waits for the security policy and Interface Endpoints
+described below. It does not explicitly wait for either IAM policy attachment.
 
 These managed policies provide Systems Manager and CloudWatch Agent permissions;
 they are not database credentials or a general application access policy.

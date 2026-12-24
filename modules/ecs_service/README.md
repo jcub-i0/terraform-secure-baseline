@@ -154,7 +154,7 @@ Each service entry supports:
 
 ### Multi-container configuration
 
-M1 preserves the primary container's service-key name, `essential = true`, and single TCP `container_port`. An omitted/empty `sidecars` map preserves the single-container definition. Sidecar names must differ from the primary and contain 1–255 letters, numbers, underscores, or hyphens. AWS enforces a maximum of ten declared containers including the primary. GuardDuty-managed injection is separate from this declared inventory.
+The primary container uses the service key as its name, sets `essential = true`, and exposes one TCP `container_port`. Omit `sidecars` or supply an empty map for a single-container task. Sidecar names must differ from the primary name and contain 1–255 letters, numbers, underscores, or hyphens. ECS allows up to ten declared containers including the primary. The GuardDuty agent is injected separately.
 
 Each `sidecars.<name>` object supports:
 
@@ -857,11 +857,11 @@ The validator treats fixed-count desired count as exact. For autoscaled services
 
 Terraform enforces architectural and security policies; it does not reproduce the AWS API validation system. See [validation ownership](../../docs/ecs-runtime-design.md#validation-ownership) for the retained controls and enforcement boundaries.
 
-AWS currently limits task definitions to ten declared containers (one primary plus up to nine sidecars). The module delegates that service limit to ECS and supports one essential primary application container with optional generic sidecars, with digest-pinned images, optional native health checks, constrained dependencies, shared task volumes, and the settings documented above. Omitting M1 inputs preserves the legacy single-container definition and existing service resource addresses. GuardDuty-managed agent injection remains an AWS-managed runtime mechanism outside the Terraform-configured sidecar map.
+Leaving the optional multi-container settings at their defaults preserves the single-container task definition and existing service resource addresses.
 
 The module does not implement standalone bounded/one-off jobs, scheduled Fargate tasks, migration-aware releases, or application-level recovery tests. A nonessential prerequisite within a service task is not a generic job orchestration interface. The ALB health-check path belongs to the optional target group; it must not be confused with a task-definition container health check.
 
-The existing workload suite remains 16 validators. `validate-ecs-runtime.sh` compares the complete configured container inventory and sidecar health-check definitions, while live native-health polling remains primary-only; `validate-iam.sh` checks the relevant role/policy contract. Neither an input check nor a normal steady-state pass replaces live failure-injection evidence or the retirement gates. M1 implementation is complete with acceptance pending; review of the validation simplification, live AWS sidecar-readiness qualification, and owner acceptance remain outstanding. See the [M1 implementation status](../../v1-15-0/v1_15_0_M1_IMPLEMENTATION_STATUS.md) and [runtime validation design](../../docs/ecs-runtime-design.md#m1-container-inventory-compatibility).
+`validate-ecs-runtime.sh` compares the [configured container inventory](../../docs/ecs-runtime-design.md#container-inventory-compatibility), including sidecar health-check definitions. It polls live container health only for the primary container. `validate-iam.sh` checks the roles and policies. A steady-state pass alone cannot establish failure recovery or readiness for retirement.
 
 ## Implementation Sources
 

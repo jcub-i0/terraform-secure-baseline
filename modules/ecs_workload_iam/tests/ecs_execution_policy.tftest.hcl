@@ -226,7 +226,7 @@ run "multi_service_iam_isolation" {
   }
 }
 
-run "n5ca_reject_ssm_arn_star" {
+run "reject_ssm_arn_star" {
   command = plan
 
   variables {
@@ -240,7 +240,7 @@ run "n5ca_reject_ssm_arn_star" {
   expect_failures = [var.workloads]
 }
 
-run "n5ca_reject_kms_key_star" {
+run "reject_kms_key_star" {
   command = plan
 
   variables {

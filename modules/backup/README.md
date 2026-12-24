@@ -131,9 +131,8 @@ permissions boundary.
 
 The role and attachments are unconditional, independent of `backup_enabled` and
 `restore_testing_enabled`. Both selections reference `aws_iam_role.backup.arn`.
-They retain the existing role-existence dependency without an explicit
-policy-attachment readiness barrier; this extraction does not correct that
-pre-existing ordering gap. No state migration is introduced.
+Terraform waits for the role to exist before creating the selections. Neither
+selection explicitly depends on the policy attachments.
 
 These service policies do not configure vault/key policies or application-level
 restore validation. Their attachment is not evidence of a successful restore.

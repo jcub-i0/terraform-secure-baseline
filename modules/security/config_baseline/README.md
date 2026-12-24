@@ -85,10 +85,8 @@ requiring `aws:SourceAccount = var.account_id`. The inline policy allows only
 The scope includes account-owned buckets beyond the baseline, without granting
 bucket-policy editing or cross-account access.
 
-Existing attributes and omissions are preserved, including no explicit role
-tags or permissions boundary. The remediation references the local role ARN;
-its pre-existing lack of an explicit inline-policy readiness dependency is
-preserved. No state migration or new service-linked-role resource is introduced.
+The role has no explicit tags or permissions boundary. The remediation
+references the role ARN and has no explicit dependency on its inline policy.
 
 ---
 
