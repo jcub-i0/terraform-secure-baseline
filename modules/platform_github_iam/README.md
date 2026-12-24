@@ -26,7 +26,8 @@ The OIDC provider and Plan role are always created when this module is instantia
 - Separate Plan and Apply roles
 - Separate optional image-publisher role for application publication
 - Environment-based Plan trust, environment-or-branch Apply trust, and exact branch-based publisher trust
-- Optional KMS access for encrypted resources
+- Dedicated state CMK permissions for Plan and, when enabled, Apply
+- Optional decrypt and describe permissions for Lambda and Secrets Manager CMKs
 
 ---
 
@@ -65,7 +66,9 @@ Keep the CI/CD identities in a separate account root, as this repository does. T
 
 ### Required
 
-All eight required inputs have type `string` and no default. See [variables.tf](variables.tf).
+All nine required inputs have type `string` and no default. See [variables.tf](variables.tf).
+
+The account roots instantiate this module only when `enable_github_oidc = true`. Every module instance requires a non-null `tf_state_bucket_cmk_arn`, even when the Apply role is disabled. Plan needs the key to read encrypted state and create encrypted lock files.
 
 | Name | Description |
 |---|---|
@@ -76,13 +79,13 @@ All eight required inputs have type `string` and no default. See [variables.tf](
 | `account_id` | Account ID inserted into policy ARNs. The module does not compare it with the caller; account roots derive it from `aws_caller_identity`. |
 | `owner_github` | Repository owner used in OIDC subjects. |
 | `repo_github` | Repository name used in OIDC subjects. |
-| `tf_state_bucket_arn` | Bucket ARN used for IAM grants; does not select or migrate the caller's S3 backend. |
+| `tf_state_bucket_arn` | ARN of the state bucket used in the S3 permission statements. |
+| `tf_state_bucket_cmk_arn` | Full ARN of the dedicated state key from the account's `tf_state_bucket_cmk_arn` state-stack output. Use the same ARN as the S3 backend's `kms_key_id`. |
 
 ### Optional
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `tf_state_bucket_cmk_arn` | `string` | `null` | Conditional state-CMK decrypt/describe/encrypt/data-key grant in custom Plan/Apply policies. |
 | `lambda_cmk_arn` | `string` | `null` | Conditional Lambda-CMK decrypt/describe grant in custom Plan/Apply policies. |
 | `secrets_manager_cmk_arn` | `string` | `null` | Conditional Secrets Manager-CMK decrypt/describe grant in custom Plan/Apply policies. |
 | `enable_apply_role_github` | `bool` | `false` | Creates Apply role, custom policy and managed-policy attachments. |
@@ -91,7 +94,7 @@ All eight required inputs have type `string` and no default. See [variables.tf](
 | `enable_image_publisher_role_github` | `bool` | `false` | Creates publisher role/policy/attachment independently of Apply enablement. |
 | `branches_image_publisher_github` | `list(string)` | `["main"]` | Requires a non-empty list with non-blank entries; uses exact branch-subject comparison. Does not check whether a branch exists. |
 
-A null CMK input omits that custom statement; it does not prove the principal has no other KMS access. In particular, the Apply role's managed administrative policy is broader. Input descriptions that refer to legacy Plan branches/PRs must not be mistaken for implemented trust controls.
+Leaving `lambda_cmk_arn` or `secrets_manager_cmk_arn` null omits only the corresponding workload key grant. The state key grant remains in place. Other attached policies can grant additional KMS access.
 
 ---
 
@@ -137,14 +140,16 @@ Plan attaches AWS-managed `ReadOnlyAccess` and a custom policy that includes:
 | Objects matching `${tf_state_bucket_arn}/*.tflock` | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` |
 | `arn:<partition>:secretsmanager:<primary_region>:<account_id>:secret:<name_prefix>/*` | `secretsmanager:GetSecretValue` |
 | `*` | `secretsmanager:GetRandomPassword` |
-| Supplied state CMK | `kms:Decrypt`, `kms:DescribeKey`, `kms:Encrypt`, `kms:GenerateDataKey` |
-| Supplied Lambda/Secrets Manager CMKs | `kms:Decrypt`, `kms:DescribeKey` |
+| Required state CMK (`tf_state_bucket_cmk_arn`) | `kms:Decrypt`, `kms:DescribeKey`, `kms:Encrypt`, `kms:GenerateDataKey` |
+| Lambda and Secrets Manager CMKs, when supplied | `kms:Decrypt`, `kms:DescribeKey` |
 
 The custom Plan policy allows state-object reads throughout the bucket but restricts object writes and deletions to `*.tflock` keys for native S3 state locking; it does not grant writes or deletions to ordinary state objects. Selected secret reads can return sensitive data. The attached AWS-managed `ReadOnlyAccess` is additional authority, and effective permissions also depend on other applicable IAM, resource, and organizational policies. See the [v1.14.0 release changelog](../../CHANGELOG.md) for qualification evidence and remaining limitations.
 
 ### Apply authority
 
-Apply attaches both its custom state/secret/KMS policy and AWS-managed **`AdministratorAccess`**. The custom policy's listed resource scopes do not cap the administrative grant. This module defines no permissions boundary or policy enforcing that API calls correspond only to a reviewed Terraform plan.
+The custom Apply policy grants `s3:ListBucket` on the state bucket and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on all its objects, including state and lock files. It grants the same four state CMK actions as Plan.
+
+Apply also has AWS-managed **`AdministratorAccess`**. The custom policy does not limit that broader authority. This module defines no permissions boundary or policy restricting API calls to a reviewed Terraform plan.
 
 The repository's exact-plan checks and approvals are workflow controls. Correct account selection, restricted job execution, external policy restrictions, and independent administrative recovery access remain important. These documents do not claim an exhaustive effective-permissions assessment of a deployed account.
 
@@ -175,7 +180,7 @@ The publication job has AWS OIDC authority and `contents: read`; the release/PR 
 
 ### Region, partition, and state boundaries
 
-The account roots set their provider Region from `primary_region`, compare it with `data.aws_region.current.region`, and pass that resolved value here. Their backends independently specify the S3 state Region. Supplying a new bucket ARN or service Region does not rewrite or migrate a backend.
+The account roots pass `primary_region` to the AWS provider and this module. The S3 backend has its own Region. Use the state key in that backend Region for both the IAM input and [backend initialization](../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend). Supplying IAM inputs alone does not configure the backend or migrate state.
 
 The module derives the partition from `data.aws_partition.current` for its
 constructed Secrets Manager/ECR policy scopes and AWS-managed policy attachment

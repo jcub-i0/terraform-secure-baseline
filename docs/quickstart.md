@@ -384,7 +384,7 @@ tf_state_bucket_arn
 tf_state_bucket_cmk_arn
 ```
 
-Then migrate the state stack itself into the newly created backend:
+The first migration reads `tf_state_bucket_cmk_arn` from local state and passes it as `kms_key_id` for migration and immediate verification. No key export is needed for this first migration.
 
 ```bash
 AWS_PROFILE=control-plane \
@@ -395,12 +395,17 @@ AWS_REGION="${STATE_REGION}" \
 
 The helper validates the AWS identity and template, creates external backups, checks the destination key, runs interactive `terraform init -migrate-state`, and verifies remote state/resource addresses. It refuses a destination object that `head-object` can read, but an access error is not independent proof that the key is unused; resolve permission ambiguity before approving migration. It requires the default workspace and compares the active backend file with the tracked template. See [state migration details](../scripts/bootstrap/README.md).
 
-Verify an already-migrated stack at any time with:
+For subsequent local commands, replace each `<...-STATE-CMK-ARN>` placeholder with the full `tf_state_bucket_cmk_arn` from the selected account's state stack in the backend Region. Switch the key whenever you switch accounts. The shell passes it explicitly to `terraform init` because Terraform variable files cannot configure the backend. See [initializing an existing S3 backend](../scripts/bootstrap/README.md#initialize-an-existing-s3-backend) for a fresh checkout or a cached backend configuration change.
+
+For an existing deployment, [prepare all writers and check object encryption](terraform-state-encryption.md) before applying the state bucket policy. An older client can fail while creating a lock even when it can still read the state.
+
+To verify an existing control-plane migration, run the following from the repository root.
 
 ```bash
 AWS_PROFILE=control-plane \
 EXPECTED_ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>" \
 AWS_REGION="${STATE_REGION}" \
+TF_VAR_tf_state_bucket_cmk_arn="<CONTROL-PLANE-STATE-CMK-ARN>" \
 ./scripts/bootstrap/migrate-state-stack.sh control-plane --verify-only
 ```
 
@@ -419,7 +424,9 @@ For more information regarding the `account` stack and `GitHub OIDC` integration
 From the repository root:
 
 ```bash
-terraform -chdir=bootstrap/control_plane/account init
+export TF_VAR_tf_state_bucket_cmk_arn="<CONTROL-PLANE-STATE-CMK-ARN>"
+terraform -chdir=bootstrap/control_plane/account init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=bootstrap/control_plane/account apply
 ```
 
@@ -472,7 +479,9 @@ If the Organization, OUs, or other managed resources already exist outside this 
 From the repository root:
 
 ```bash
-terraform -chdir=bootstrap/control_plane/organizations init
+export TF_VAR_tf_state_bucket_cmk_arn="<CONTROL-PLANE-STATE-CMK-ARN>"
+terraform -chdir=bootstrap/control_plane/organizations init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=bootstrap/control_plane/organizations apply
 ```
 
@@ -523,7 +532,9 @@ export AWS_PROFILE=security-operations
 export AWS_REGION="$SERVICE_REGION"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 
-terraform -chdir=bootstrap/security_operations/account init
+export TF_VAR_tf_state_bucket_cmk_arn="<SECURITY-OPERATIONS-STATE-CMK-ARN>"
+terraform -chdir=bootstrap/security_operations/account init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=bootstrap/security_operations/account apply
 ```
 
@@ -563,7 +574,9 @@ export AWS_PROFILE=security-operations
 export AWS_REGION="$SERVICE_REGION"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 
-terraform -chdir=bootstrap/security_operations/security_services init
+export TF_VAR_tf_state_bucket_cmk_arn="<SECURITY-OPERATIONS-STATE-CMK-ARN>"
+terraform -chdir=bootstrap/security_operations/security_services init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=bootstrap/security_operations/security_services plan
 terraform -chdir=bootstrap/security_operations/security_services apply
 ```
@@ -674,7 +687,9 @@ Run the account stack from the repository root for each workload environment:
 export AWS_PROFILE=dev
 export AWS_REGION="$SERVICE_REGION"
 export AWS_DEFAULT_REGION="$AWS_REGION"
-terraform -chdir=bootstrap/dev/account init
+export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
+terraform -chdir=bootstrap/dev/account init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=bootstrap/dev/account apply
 ```
 
@@ -684,7 +699,9 @@ terraform -chdir=bootstrap/dev/account apply
 export AWS_PROFILE=staging
 export AWS_REGION="$SERVICE_REGION"
 export AWS_DEFAULT_REGION="$AWS_REGION"
-terraform -chdir=bootstrap/staging/account init
+export TF_VAR_tf_state_bucket_cmk_arn="<STAGING-STATE-CMK-ARN>"
+terraform -chdir=bootstrap/staging/account init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=bootstrap/staging/account apply
 ```
 
@@ -694,7 +711,9 @@ terraform -chdir=bootstrap/staging/account apply
 export AWS_PROFILE=prod
 export AWS_REGION="$SERVICE_REGION"
 export AWS_DEFAULT_REGION="$AWS_REGION"
-terraform -chdir=bootstrap/prod/account init
+export TF_VAR_tf_state_bucket_cmk_arn="<PROD-STATE-CMK-ARN>"
+terraform -chdir=bootstrap/prod/account init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=bootstrap/prod/account apply
 ```
 
@@ -720,11 +739,13 @@ Workload Terraform uses paired GitHub Environments for Plan and Apply:
 | `staging-plan` | `staging` |
 | `prod-plan` | `prod` |
 
-Centralized security planning/evidence uses `security-operations-plan`.
+Set the GitHub Environment variable `TF_STATE_BUCKET_CMK_ARN` to the full `tf_state_bucket_cmk_arn` output for the account in each row above, on **both** sides of the pair. Set it separately in `control-plane-plan` and `security-operations-plan` for their respective administrative accounts. Plan and evidence jobs need the correct key even when no Apply job runs.
 
 At minimum, each workload `*-plan` environment must provide the values required by the workload plan path, including `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME`, `PLAN_ROLE_GITHUB_ARN`, `DEPLOYMENT_PROFILE`, and the other Terraform inputs used by that environment. `DEPLOYMENT_PROFILE` is required and must resolve to one of `production`, `development`, or `minimal`; the Plan path fails closed when it is missing or invalid.
 
 Each protected Apply environment provides the Apply-specific values including `APPLY_ROLE_GITHUB_ARN`. Shared values such as `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME`, `TF_STATE_BUCKET_ARN`, and `TF_STATE_BUCKET_CMK_ARN` must remain synchronized across each Plan/Apply pair.
+
+Apply, Destroy and workload-account reconciliation compare the state CMK ARN with the saved plan's metadata. If the key changes or the comparison fails, correct the environment settings and generate a fresh plan for review. Never edit the artifact to match the new settings.
 
 For application image publication, configure these variables in the matching workload `*-plan` environment:
 
@@ -819,7 +840,9 @@ export AWS_PROFILE=dev
 export AWS_REGION="$SERVICE_REGION"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 
-terraform -chdir=environments/dev init
+export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
+terraform -chdir=environments/dev init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=environments/dev plan
 terraform -chdir=environments/dev apply
 ```
@@ -831,7 +854,9 @@ export AWS_PROFILE=staging
 export AWS_REGION="$SERVICE_REGION"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 
-terraform -chdir=environments/staging init
+export TF_VAR_tf_state_bucket_cmk_arn="<STAGING-STATE-CMK-ARN>"
+terraform -chdir=environments/staging init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=environments/staging plan
 terraform -chdir=environments/staging apply
 ```
@@ -843,7 +868,9 @@ export AWS_PROFILE=prod
 export AWS_REGION="$SERVICE_REGION"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 
-terraform -chdir=environments/prod init
+export TF_VAR_tf_state_bucket_cmk_arn="<PROD-STATE-CMK-ARN>"
+terraform -chdir=environments/prod init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=environments/prod plan
 terraform -chdir=environments/prod apply
 ```
@@ -1209,6 +1236,8 @@ The `Terraform Apply` workflow can invoke `plan-and-apply` automatically when it
 
 ## Local Execution
 
+Both reconciliation commands initialize the workload and account backends with the exported state key. Use the same key for plan and apply. Regenerate and review any plan created before a backend change.
+
 The helper uses Terraform's normal variable-loading behavior for the account stack, including `terraform.tfvars`, `*.auto.tfvars`, exported `TF_VAR_*` variables, defaults, and optional `--var` or `--var-file` arguments. It overrides only `lambda_cmk_arn` and `secrets_manager_cmk_arn` with the current workload outputs.
 
 For an exact plan review across two local invocations, save the plan explicitly with `--plan-file`, then apply that same file with `--apply-plan`. `AWS_REGION` is required and must match the planned service `primary_region`; it need not match the separately resolved state backend region.
@@ -1218,6 +1247,7 @@ Preserve the account’s existing role enablement and branch inputs, especially 
 ### Dev
 
 ```bash
+export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
 umask 077
 DEV_RECONCILIATION_DIR="$(mktemp -d)"
 DEV_RECONCILIATION_PLAN="${DEV_RECONCILIATION_DIR}/account-reconciliation.tfplan"
@@ -1238,6 +1268,7 @@ EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 ### Staging
 
 ```bash
+export TF_VAR_tf_state_bucket_cmk_arn="<STAGING-STATE-CMK-ARN>"
 umask 077
 STAGING_RECONCILIATION_DIR="$(mktemp -d)"
 STAGING_RECONCILIATION_PLAN="${STAGING_RECONCILIATION_DIR}/account-reconciliation.tfplan"
@@ -1258,6 +1289,7 @@ EXPECTED_ACCOUNT_ID="<STAGING-ACCOUNT-ID>" \
 ### Prod
 
 ```bash
+export TF_VAR_tf_state_bucket_cmk_arn="<PROD-STATE-CMK-ARN>"
 umask 077
 PROD_RECONCILIATION_DIR="$(mktemp -d)"
 PROD_RECONCILIATION_PLAN="${PROD_RECONCILIATION_DIR}/account-reconciliation.tfplan"
@@ -1315,7 +1347,9 @@ export AWS_PROFILE=control-plane
 export AWS_REGION="$SERVICE_REGION"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 
-terraform -chdir=bootstrap/control_plane/identity_center init
+export TF_VAR_tf_state_bucket_cmk_arn="<CONTROL-PLANE-STATE-CMK-ARN>"
+terraform -chdir=bootstrap/control_plane/identity_center init \
+  -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 terraform -chdir=bootstrap/control_plane/identity_center plan
 terraform -chdir=bootstrap/control_plane/identity_center apply
 ```
@@ -1345,13 +1379,14 @@ For release or client-readiness evidence, use `REQUIRE_STATE_STACK_REMOTE=true` 
 
 Recommended validation order:
 
-1. Verify every migrated state stack:
+1. Verify each migrated state stack. Repeat the example for `control-plane`, `security-operations`, `dev`, `staging` and `prod`, selecting the matching profile, expected account ID, state Region and state key together.
    ```bash
-   AWS_PROFILE=control-plane AWS_REGION="${STATE_REGION}" ./scripts/bootstrap/migrate-state-stack.sh control-plane --verify-only
-   AWS_PROFILE=security-operations AWS_REGION="${STATE_REGION}" ./scripts/bootstrap/migrate-state-stack.sh security-operations --verify-only
-   AWS_PROFILE=dev AWS_REGION="${STATE_REGION}" ./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
-   AWS_PROFILE=staging AWS_REGION="${STATE_REGION}" ./scripts/bootstrap/migrate-state-stack.sh staging --verify-only
-   AWS_PROFILE=prod AWS_REGION="${STATE_REGION}" ./scripts/bootstrap/migrate-state-stack.sh prod --verify-only
+   target=dev
+   AWS_PROFILE="${target}" \
+   EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
+   AWS_REGION="${STATE_REGION}" \
+   TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>" \
+   ./scripts/bootstrap/migrate-state-stack.sh "${target}" --verify-only
    ```
 2. Run the **Export Control Plane Evidence** workflow and confirm Organizations topology, account placement, delegated-administrator prerequisites, and Identity Center are green.
 3. Run the **Export Security Operations Evidence** workflow and confirm Security Hub CSPM, Security Hub V2, and the centralized GuardDuty contract are green, including `RUNTIME_MONITORING = ALL`, `ECS_FARGATE_AGENT_MANAGEMENT = ALL`, `EC2_AGENT_MANAGEMENT = ALL`, and `EKS_ADDON_MANAGEMENT = NONE`.

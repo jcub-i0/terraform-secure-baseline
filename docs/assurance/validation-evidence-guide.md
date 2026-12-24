@@ -303,7 +303,9 @@ The GitHub bootstrap and control-plane evidence workflows default this input to 
 
 The checks provide evidence that the configured state backend is not merely declared: the expected S3 object must be readable, the key must not collide with another Terraform root, and `terraform state pull` must succeed.
 
-The validators do not perform migration. Existing deployments must complete `terraform init -migrate-state` separately before strict evidence is collected.
+The validators do not perform migration. Use the [bootstrap helper](../../scripts/bootstrap/README.md#state-stack-migration) for a state root still held locally. For an existing remote root, [initialize with the account's state key](../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend) and run `--verify-only`. Readability and bucket defaults alone do not establish which key encrypted an object.
+
+Record [object-level verification](../terraform-state-encryption.md#verify-an-existing-backend) separately for each backend. Capture the target, observation date, algorithm, key match and lock release. Distinguish live Plan results from Apply permissions inferred from policies. The [#979 inventory](../terraform-state-encryption.md#qualification-record-for-979) records one qualification exercise. Repeat these checks for each deployment.
 
 ### Strict Workload CMK Policy Evidence
 

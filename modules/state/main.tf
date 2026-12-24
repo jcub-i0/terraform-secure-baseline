@@ -206,6 +206,44 @@ data "aws_iam_policy_document" "state_bucket" {
       values   = var.bucket_admin_principals
     }
   }
+
+  # REQUIRE SSE-KMS FOR ALL STATE BUCKET WRITES
+  statement {
+    sid       = "DenyNonKmsObjectWrites"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.state.arn}/*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
+    }
+  }
+
+  # REQUIRE THE DEDICATED STATE CMK
+  statement {
+    sid       = "DenyIncorrectStateKmsKey"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.state.arn}/*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "ArnNotEqualsIfExists"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values   = [aws_kms_key.state.arn]
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "state" {

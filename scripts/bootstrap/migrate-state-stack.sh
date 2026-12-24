@@ -17,6 +17,13 @@ Options:
   --verify-only    Verify an already-migrated state stack.
   -h, --help       Show this help message.
 
+State encryption requirements:
+  Initial migration reads tf_state_bucket_cmk_arn from the local state
+  stack and supplies it to the S3 backend.
+
+  For --verify-only, export TF_VAR_tf_state_bucket_cmk_arn with the
+  selected account's state CMK ARN in the backend Region.
+
 Examples:
   AWS_PROFILE=dev \
   EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
@@ -27,6 +34,8 @@ Examples:
   ./scripts/bootstrap/migrate-state-stack.sh control-plane
 
   AWS_PROFILE=dev \
+  EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
+  TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>" \
   ./scripts/bootstrap/migrate-state-stack.sh dev --verify-only
 USAGE
 }
@@ -200,6 +209,7 @@ verify_remote_state() {
   fi
 
   terraform -chdir="$STATE_DIR" init \
+    -backend-config="kms_key_id=$BACKEND_CMK_ARN" \
     -input=false \
     -no-color >/dev/null
 
@@ -262,6 +272,12 @@ verify_remote_state() {
 
 if [[ "$MODE" == "--verify-only" ]]; then
   section "Verifying migrated remote state"
+
+  BACKEND_CMK_ARN="${TF_VAR_tf_state_bucket_cmk_arn:-}"
+
+  require_non_empty \
+    "$BACKEND_CMK_ARN" \
+    "TF_VAR_tf_state_bucket_cmk_arn"
 
   verify_remote_state
 
@@ -330,6 +346,12 @@ fi
 
 success "Backend template bucket matches tf_state_bucket_name"
 
+BACKEND_CMK_ARN="$(
+  get_required_terraform_output \
+    "$STATE_DIR" \
+    tf_state_bucket_cmk_arn
+)"
+
 aws s3api head-bucket \
   "${aws_args[@]}" \
   --bucket "$BACKEND_BUCKET" >/dev/null
@@ -363,6 +385,7 @@ This script intentionally does not use -force-copy.
 NOTICE
 
 if ! terraform -chdir="$STATE_DIR" init \
+  -backend-config="kms_key_id=$BACKEND_CMK_ARN" \
   -migrate-state \
   -no-color; then
   warn "Migration failed. backend.tf remains in place."
@@ -394,8 +417,10 @@ cat <<NEXT
 Next steps:
   1. Keep backend.tf locally; it is ignored by Git.
   2. Keep backend.tf.migrated.example tracked.
-  3. Run validation with REQUIRE_STATE_STACK_REMOTE=true.
-  4. Retain this backup directory until independently verified:
+  3. Export TF_VAR_tf_state_bucket_cmk_arn using this account's
+     tf_state_bucket_cmk_arn output for subsequent backend initialization.
+  4. Run validation with REQUIRE_STATE_STACK_REMOTE=true.
+  5. Retain this backup directory until independently verified:
 
      ${stack_backup_dir}
 

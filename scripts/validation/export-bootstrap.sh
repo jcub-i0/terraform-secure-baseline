@@ -477,12 +477,14 @@ section "Generating Markdown summary"
   echo
   echo "The validation script is read-only and does not run \`terraform init\`, \`terraform apply\`, \`terraform destroy\`, backend migration, role assumption, or live GitHub workflow execution."
   echo
-  echo "For fresh checkouts or manual GitHub workflow runs, initialize the remote-backed account and workload stacks before running bootstrap validation:"
+  echo "For a confirmed migration, restore a missing \`bootstrap/${ENV_NAME}/state/backend.tf\` from its reviewed \`backend.tf.migrated.example\`. Stop if the active file differs."
+  echo "Export \`TF_VAR_tf_state_bucket_cmk_arn\` with the selected account's state CMK ARN before initializing the remote backends."
   echo
   echo "\`\`\`bash"
-  echo "terraform -chdir=bootstrap/${ENV_NAME}/state init -input=false"
-  echo "terraform -chdir=bootstrap/${ENV_NAME}/account init -input=false"
-  echo "terraform -chdir=environments/${ENV_NAME} init -input=false"
+  printf "terraform -chdir=%s init -input=false -backend-config=\"kms_key_id=\${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}\"\n" \
+    "bootstrap/${ENV_NAME}/state" \
+    "bootstrap/${ENV_NAME}/account" \
+    "environments/${ENV_NAME}"
   echo "\`\`\`"
   echo
   echo "This report does not replace a full SOC 2 or ISO 27001 audit, control owner review, policy review, evidence review, risk assessment, or ISMS."

@@ -57,12 +57,12 @@ The roles created by this stack are used by GitHub Actions to run Terraform work
 
 #### `GitHub-Plan` Role
 
-Used by supported Terraform Plan and evidence workflows; the attached policy is broader than read-only inspection.
+Used by the Terraform Plan and evidence workflows. Planning requires write access to the state lock file.
 
 Typical responsibilities:
 
 - Read Terraform state
-- Acquire Terraform state locks
+- Acquire and release Terraform state locks
 - Read AWS resources needed for planning
 - Generate Terraform execution plans
 
@@ -102,9 +102,11 @@ All three roles require the `sts.amazonaws.com` audience and the account's GitHu
 
 Configure deployment-branch restrictions and required reviewers in GitHub separately. This AWS Terraform stack does not create those GitHub controls. A job declaring a GitHub Environment is not proof that reviewers or branch restrictions have been configured.
 
-**Plan is not an IAM read-only role.** It attaches AWS-managed `ReadOnlyAccess` plus a custom policy granting `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` over **all objects** in the configured state bucket, not just `.tflock` files. It also grants prefix-scoped `secretsmanager:GetSecretValue`, `secretsmanager:GetRandomPassword`, and conditional KMS actions. Separate state keys are not an IAM isolation boundary for this role.
+**Plan** has AWS-managed `ReadOnlyAccess` plus a custom policy that grants `s3:ListBucket` on the state bucket and `s3:GetObject` on all its objects. The custom policy grants `s3:PutObject` and `s3:DeleteObject` only on `*.tflock` objects. It also grants `secretsmanager:GetSecretValue` for secrets under the configured prefix and `secretsmanager:GetRandomPassword` on `*`.
 
-**Apply attaches AWS-managed `AdministratorAccess`.** Its custom state/secret/KMS policy is additional permission, not an effective least-privilege ceiling. The repository's reviewed-plan workflow and account separation must not be described as an IAM restriction to the resources in that plan. Neither role defines a permissions boundary here.
+**Apply**, when enabled, has a custom policy that allows reads, writes and deletions across the state bucket. Its AWS-managed `AdministratorAccess` attachment grants broader authority. Workflow approvals control when jobs run. The module sets no IAM permissions boundary on either role.
+
+Both custom policies grant `kms:Decrypt`, `kms:DescribeKey`, `kms:Encrypt` and `kms:GenerateDataKey` on the dedicated state CMK. Plan uses the key to read encrypted state and create encrypted locks. Lambda and Secrets Manager key grants remain optional.
 
 ---
 
@@ -127,11 +129,14 @@ Run from the repository root with an authorized **local named profile**. Review 
 
 The account root pins Terraform **1.17.1** and AWS provider **6.72.0**. Retain its tracked lockfile; do not use an upgrade initialization as part of routine release documentation validation.
 
+Use the full ARN from this account's `tf_state_bucket_cmk_arn` state output for [S3 backend initialization](../../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend), even with OIDC disabled. When OIDC is enabled, supply the same ARN to the account root for IAM. The backend cannot read `terraform.tfvars`.
+
 ```bash
 export AWS_PROFILE="prod"
 export AWS_REGION="us-east-1" # Replace with this account stack's service Region.
 export AWS_DEFAULT_REGION="$AWS_REGION"
 export EXPECTED_ACCOUNT_ID="<EXPECTED-PROD-ACCOUNT-ID>"
+export TF_VAR_tf_state_bucket_cmk_arn="<PROD-STATE-CMK-ARN>"
 
 (
   set -euo pipefail
@@ -154,7 +159,8 @@ export EXPECTED_ACCOUNT_ID="<EXPECTED-PROD-ACCOUNT-ID>"
     echo "A saved plan already exists; review it before creating another." >&2
     exit 1
   }
-  terraform -chdir="$ACCOUNT_DIR" init -input=false
+  terraform -chdir="$ACCOUNT_DIR" init -input=false \
+    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
   terraform -chdir="$ACCOUNT_DIR" plan -out="$PLAN_FILE"
   terraform -chdir="$ACCOUNT_DIR" show -no-color "$PLAN_FILE"
 )
@@ -216,7 +222,7 @@ All defaults below are from this root's [variables.tf](variables.tf), not from t
 | `owner_github` | `string` | `null` | When OIDC enabled | Repository owner. The root checks non-null when OIDC is enabled; operators must still supply the correct non-empty identity. |
 | `repo_github` | `string` | `null` | When OIDC enabled | Repository name with the same conditional non-null check. |
 | `tf_state_bucket_arn` | `string` | `null` | When OIDC enabled | State-bucket ARN used in IAM permission statements. It does not configure or migrate the Terraform backend. |
-| `tf_state_bucket_cmk_arn` | `string` | `null` | No | Adds the custom state-CMK actions when non-null. Supply the actual backend CMK for the intended encrypted-state access; key/bucket policy restrictions still require review. |
+| `tf_state_bucket_cmk_arn` | `string` | `null` | When OIDC enabled | The IAM module requires the dedicated state key ARN for Plan and any enabled Apply role. |
 | `enable_apply_role_github` | `bool` | `false` | No | Creates Apply resources only when the enclosing OIDC module is also enabled. |
 | `branches_apply_github` | `list(string)` | `["main"]` | No | Used for Apply trust only when `environment_apply_github` is null. |
 | `environment_apply_github` | `string` | `null` | No | When non-null, becomes the sole Apply environment subject instead of branch subjects. Standard configuration here uses `prod`. |
@@ -255,7 +261,9 @@ Do not disable OIDC or its role flags as a substitute for workload retirement. T
 
 GitHub Actions uses the `prod-plan` environment for Plan/evidence and the protected `prod` environment for the standard Apply path. The account root itself is not a target of the standalone Terraform Plan matrix; workload-account updates use the dedicated reconciliation workflow or a reviewed local operation.
 
-The standalone Terraform Plan is informational. Terraform Apply creates its own saved plan, verifies its metadata/checksum after approval, and applies that exact artifact. Keep the same reviewed account, service Region, naming, and state settings across the paired GitHub environments. Required reviewers and branch policies must be configured and verified separately.
+The standalone Terraform Plan is informational. Terraform Apply creates its own saved plan, verifies its metadata/checksum after approval, and applies that exact artifact. Keep the reviewed account, service Region, naming and state settings aligned. Required reviewers and branch policies must be configured and verified separately.
+
+Set `TF_STATE_BUCKET_CMK_ARN` to the same dedicated state key ARN in `prod-plan` and `prod`. The Apply, Destroy and account reconciliation workflows reject a saved plan if its recorded key ARN differs from the one configured in the Apply environment.
 
 For application publication, store `IMAGE_PUBLISHER_ROLE_GITHUB_ARN` and the matching JSON `BRANCHES_IMAGE_PUBLISHER_GITHUB` in `prod-plan`. The configuration-resolution job reads them there, but `publish-image` itself has **no GitHub Environment**, retaining the branch-based subject. The release/PR job has GitHub write authority and no AWS credentials/OIDC token.
 
@@ -281,7 +289,7 @@ These are the repository's example deployment coordinates, not values derived fr
 
 The sibling state root provisions its bucket/CMK using `state_region`; this account root's provider uses `primary_region`; the S3 backend independently uses its literal `region`. The Regions may differ intentionally. Keep state IAM permissions and backend identity aligned without treating those Region settings as synonyms.
 
-Separate object keys avoid sharing one Terraform state/lock, but the Plan/Apply state policy spans the bucket's entire object prefix. Do not claim per-key IAM isolation. Moving state away from its own bucket also does not remove the state module's literal `prevent_destroy` guards. See the [state reference](../state/README.md).
+Each root has its own state and lock file. The custom Plan and Apply policies allow reads across the bucket, so separate keys alone do not isolate access. Moving state away from its own bucket also does not remove the state module's literal `prevent_destroy` guards. See the [state reference](../state/README.md).
 
 ---
 

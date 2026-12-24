@@ -39,6 +39,7 @@ jobs:
 
       CONTROL_PLANE_ENV_NAME: "control-plane"
       CLOUD_NAME: ${{ vars.CLOUD_NAME }}
+      TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
       EXPECTED_GITHUB_REPOSITORY: ${{ github.repository }}
 
       REQUIRE_CONTROL_PLANE_GITHUB_OIDC: "true"
@@ -175,7 +176,8 @@ jobs:
           set -euo pipefail
           terraform -chdir="bootstrap/control_plane/state" init \
             -input=false \
-            -no-color
+            -no-color \
+            -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
       - name: Initialize control-plane account backend
         shell: bash
@@ -183,7 +185,8 @@ jobs:
           set -euo pipefail
           terraform -chdir="bootstrap/control_plane/account" init \
             -input=false \
-            -no-color
+            -no-color \
+            -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
       - name: Initialize control-plane Organizations backend
         shell: bash
@@ -191,7 +194,8 @@ jobs:
           set -euo pipefail
           terraform -chdir="bootstrap/control_plane/organizations" init \
             -input=false \
-            -no-color
+            -no-color \
+            -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
       - name: Initialize control-plane Identity Center backend
         shell: bash
@@ -199,7 +203,8 @@ jobs:
           set -euo pipefail
           terraform -chdir="bootstrap/control_plane/identity_center" init \
             -input=false \
-            -no-color
+            -no-color \
+            -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
       - name: Export control-plane evidence
         shell: bash

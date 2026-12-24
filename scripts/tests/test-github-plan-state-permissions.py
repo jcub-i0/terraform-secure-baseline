@@ -25,7 +25,7 @@ EXPECTED = {
     ),
 }
 BLOCK = re.compile(r"(?ms)^  statement \{\n(.*?)^  \}")
-TOKEN = re.compile(r'"[^"\n]+"|var\.tf_state_bucket_arn')
+TOKEN = re.compile(r'"[^"\n]+"|var\.tf_state_bucket_(?:cmk_)?arn')
 
 
 def require(ok, reason):

@@ -27,6 +27,7 @@ jobs:
 
       SECURITY_OPERATIONS_ENV_NAME: "security-operations"
       CLOUD_NAME: ${{ vars.CLOUD_NAME }}
+      TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
 
       # Central security is intentionally validated across every governed
       # workload account. Run this workflow only while dev, staging, and prod
@@ -106,7 +107,8 @@ jobs:
 
           terraform -chdir="bootstrap/security_operations/security_services" init \
             -input=false \
-            -no-color
+            -no-color \
+            -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
       - name: Export security operations evidence
         shell: bash

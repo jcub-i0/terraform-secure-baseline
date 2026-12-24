@@ -311,7 +311,9 @@ jobs:
       - name: Terraform Init
         if: github.event_name != 'workflow_dispatch' || matrix.environment == inputs.target_environment
         working-directory: ${{ matrix.working_directory }}
-        run: terraform init
+        run: |
+          terraform init -input=false \
+            -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
       - name: Terraform Validate
         if: github.event_name != 'workflow_dispatch' || matrix.environment == inputs.target_environment

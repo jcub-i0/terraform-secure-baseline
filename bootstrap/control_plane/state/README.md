@@ -160,7 +160,7 @@ EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID}" \
 ./scripts/bootstrap/migrate-state-stack.sh control-plane
 ```
 
-The helper requires the default workspace, an existing non-empty local state, and no active `backend.tf`. It reads the tracked template, checks the identity and bucket output, saves external pre-migration state copies and resource addresses, refuses a destination object it can already read, creates `backend.tf`, and runs interactive `terraform init -migrate-state` without `-force-copy`.
+The helper requires the default workspace, an existing non-empty local state, and no active `backend.tf`. It reads `tf_state_bucket_cmk_arn` from local state and passes it as `kms_key_id` for migration and immediate verification. It checks the tracked template, identity and bucket output, saves external pre-migration state copies and resource addresses, refuses a destination object it can already read, creates `backend.tf`, and runs interactive `terraform init -migrate-state` without `-force-copy`.
 
 Review the migration destination before answering the Terraform prompt. Ensure the caller can determine whether the destination key already exists; an access error must not be treated as independent proof that a key is unused.
 
@@ -168,7 +168,10 @@ After migration, the helper verifies the remote object and pulled state, checks 
 
 ### 5. Verify an existing migration
 
+Use this account's recorded `tf_state_bucket_cmk_arn` output for [remote initialization](../../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend). Verification checks readability. It does not establish which key encrypted the current object.
+
 ```bash
+export TF_VAR_tf_state_bucket_cmk_arn="<CONTROL-PLANE-STATE-CMK-ARN>"
 AWS_PROFILE="${AWS_PROFILE}" \
 AWS_REGION="${STATE_REGION}" \
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID}" \

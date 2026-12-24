@@ -300,11 +300,14 @@ The local execution context must be selected **before backend initialization**, 
 
 Run from the repository root in a local named-profile session. Set the following values deliberately; `<...>` values are placeholders, not deployment defaults. The `${VAR:?message}` expressions below reject unset or empty variables. They do not establish that a supplied value is correct.
 
+Use this account's verified `tf_state_bucket_cmk_arn` state output for [S3 backend initialization](../../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend).
+
 ```bash
 export AWS_PROFILE="security-operations"
 export AWS_REGION="<security-services-region>"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 export EXPECTED_ACCOUNT_ID="<12-digit-account-id>"
+export TF_VAR_tf_state_bucket_cmk_arn="<SECURITY-OPERATIONS-STATE-CMK-ARN>"
 ```
 
 Prepare and review this root's local input file before planning. Do not overwrite an existing `terraform.tfvars` with an example. For an adopted deployment, retain its existing feature flags and configuration; omitted settings can select defaults that remove resources.
@@ -327,7 +330,8 @@ The following creates a saved plan, not an Apply. It assumes the intended backen
     echo "AWS account mismatch; no Terraform operation was started" >&2; exit 1;
   }
   root="bootstrap/security_operations/security_services"
-  terraform -chdir="$root" init -input=false -lockfile=readonly
+  terraform -chdir="$root" init -input=false -lockfile=readonly \
+    -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
   terraform -chdir="$root" validate
   umask 077
   plan_dir="$(mktemp -d "${TMPDIR:-/tmp}/tf-admin-plan.XXXXXX")"

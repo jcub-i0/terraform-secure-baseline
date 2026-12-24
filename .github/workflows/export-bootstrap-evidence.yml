@@ -46,6 +46,7 @@ jobs:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
       CLOUD_NAME: ${{ vars.CLOUD_NAME }}
+      TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
       REQUIRE_STATE_STACK_REMOTE: ${{ inputs.require_state_stack_remote }}
       STRICT_WORKLOAD_CMK_POLICY_CHECKS: ${{ inputs.strict_workload_cmk_policy_checks }}
 
@@ -133,7 +134,8 @@ jobs:
           set -euo pipefail
           terraform -chdir="bootstrap/${{ inputs.environment }}/state" init \
             -input=false \
-            -no-color
+            -no-color \
+            -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
       - name: Initialize workload bootstrap account backend
         shell: bash
@@ -141,7 +143,8 @@ jobs:
           set -euo pipefail
           terraform -chdir="bootstrap/${{ inputs.environment }}/account" init \
             -input=false \
-            -no-color
+            -no-color \
+            -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
       - name: Initialize workload environment backend
         shell: bash
@@ -149,7 +152,8 @@ jobs:
           set -euo pipefail
           terraform -chdir="environments/${{ inputs.environment }}" init \
             -input=false \
-            -no-color
+            -no-color \
+            -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 
       - name: Export workload bootstrap evidence
         shell: bash

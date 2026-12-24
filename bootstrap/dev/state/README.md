@@ -275,7 +275,7 @@ At this point, the backend resources exist but the state stack is still using it
 
 ## Migrate the State Stack
 
-After the initial apply, migrate the state stack into the S3 backend it created.
+After the initial apply, migrate the state stack into the S3 backend it created. The helper reads `tf_state_bucket_cmk_arn` from local state and passes it as `kms_key_id` for migration and immediate verification.
 
 Use the repository helper rather than manually constructing the migration sequence:
 
@@ -311,9 +311,10 @@ Keep the external migration backups until post-migration validation succeeds. En
 
 ## Verify an Existing Migration
 
-An already-migrated state stack can be checked without repeating the migration:
+Use this account's recorded `tf_state_bucket_cmk_arn` output for [remote initialization](../../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend). Verification checks readability. It does not establish which key encrypted the current object.
 
 ```bash
+export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
 AWS_PROFILE="${AWS_PROFILE}" \
 AWS_REGION="${STATE_REGION}" \
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID}" \

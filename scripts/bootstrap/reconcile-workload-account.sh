@@ -17,6 +17,15 @@ Apply role.
 Usage:
   reconcile-workload-account.sh <dev|staging|prod> [options]
 
+Backend initialization requirements:
+  Export TF_VAR_tf_state_bucket_cmk_arn with the state CMK ARN for
+  the selected workload account. The script initializes both backends
+  with this key in every mode. Regenerate and review saved plans after
+  a backend configuration change.
+
+  Terraform variable files, --var and --var-file cannot supply
+  backend configuration during initialization.
+
 Terraform input requirements:
   This script uses Terraform's normal input-loading behavior for
   bootstrap/<env>/account.
@@ -71,13 +80,16 @@ Options:
   -h, --help            Show this help message.
 
 Examples:
+  # Required for all examples below.
+  export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
+
   # Use terraform.tfvars, *.auto.tfvars, TF_VAR_* values, and defaults.
   AWS_PROFILE=dev \
   AWS_REGION="<WORKLOAD-SERVICE-REGION>" \
   EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
   ./scripts/bootstrap/reconcile-workload-account.sh dev
 
-  # Use an explicit variable file and apply the saved plan.
+  # Generate and apply a plan using an explicit variable file.
   AWS_PROFILE=dev \
   AWS_REGION="<WORKLOAD-SERVICE-REGION>" \
   EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
@@ -404,6 +416,12 @@ success \
 
 STATE_REGION="$ENV_BACKEND_REGION"
 
+BACKEND_CMK_ARN="${TF_VAR_tf_state_bucket_cmk_arn:-}"
+
+require_non_empty \
+  "$BACKEND_CMK_ARN" \
+  "TF_VAR_tf_state_bucket_cmk_arn"
+
 [[ -n "${AWS_REGION:-}" ]] ||
   fail "AWS_REGION must be explicitly set to the workload service region for account reconciliation."
 
@@ -469,6 +487,7 @@ section "Initializing Terraform roots"
 info "Initializing workload Terraform root"
 
 if ! terraform -chdir="$ENV_DIR" init \
+  -backend-config="kms_key_id=$BACKEND_CMK_ARN" \
   -input=false \
   -no-color; then
   fail "Unable to initialize workload Terraform root: ${ENV_DIR}"
@@ -479,6 +498,7 @@ success "Workload Terraform root initialized"
 info "Initializing bootstrap account Terraform root"
 
 if ! terraform -chdir="$ACCOUNT_DIR" init \
+  -backend-config="kms_key_id=$BACKEND_CMK_ARN" \
   -input=false \
   -no-color; then
   fail "Unable to initialize bootstrap account Terraform root: ${ACCOUNT_DIR}"
@@ -658,6 +678,11 @@ if [[ "$RESOLVED_ENVIRONMENT_APPLY_GITHUB" != "$TARGET" ]]; then
     "Resolved environment_apply_github (${RESOLVED_ENVIRONMENT_APPLY_GITHUB}) must match target (${TARGET})"
 fi
 
+if [[ "$RESOLVED_TF_STATE_BUCKET_CMK_ARN" != "$BACKEND_CMK_ARN" ]]; then
+  fail \
+    "Resolved tf_state_bucket_cmk_arn does not match the backend state CMK ARN"
+fi
+
 if [[ "$RESOLVED_LAMBDA_CMK_ARN" != "$LAMBDA_CMK_ARN" ]]; then
   fail \
     "Resolved lambda_cmk_arn does not match the workload Terraform output"
@@ -729,6 +754,8 @@ SUMMARY
 Plan-only reconciliation completed successfully.
 
 Review the plan above before applying it.
+Keep TF_VAR_tf_state_bucket_cmk_arn exported with the same state CMK
+ARN used when generating this plan.
 NEXT_STEPS
 
   if [[ -n "$PLAN_OUTPUT_PATH" ]]; then

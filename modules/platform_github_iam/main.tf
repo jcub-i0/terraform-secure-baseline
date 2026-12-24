@@ -121,20 +121,16 @@ data "aws_iam_policy_document" "github_plan" {
     resources = ["*"]
   }
 
-  dynamic "statement" {
-    for_each = var.tf_state_bucket_cmk_arn != null ? [var.tf_state_bucket_cmk_arn] : []
-
-    content {
-      sid    = "TerraformStateBucketKmsAccess"
-      effect = "Allow"
-      actions = [
-        "kms:Decrypt",
-        "kms:DescribeKey",
-        "kms:Encrypt",
-        "kms:GenerateDataKey"
-      ]
-      resources = [statement.value]
-    }
+  statement {
+    sid    = "TerraformStateBucketKmsAccess"
+    effect = "Allow"
+    actions = [
+      "kms:Decrypt",
+      "kms:DescribeKey",
+      "kms:Encrypt",
+      "kms:GenerateDataKey"
+    ]
+    resources = [var.tf_state_bucket_cmk_arn]
   }
 
   dynamic "statement" {
@@ -254,20 +250,16 @@ data "aws_iam_policy_document" "github_apply" {
     resources = ["*"]
   }
 
-  dynamic "statement" {
-    for_each = var.tf_state_bucket_cmk_arn != null ? [var.tf_state_bucket_cmk_arn] : []
-
-    content {
-      sid    = "TerraformStateBucketKmsAccess"
-      effect = "Allow"
-      actions = [
-        "kms:Decrypt",
-        "kms:DescribeKey",
-        "kms:Encrypt",
-        "kms:GenerateDataKey"
-      ]
-      resources = [statement.value]
-    }
+  statement {
+    sid    = "TerraformStateBucketKmsAccess"
+    effect = "Allow"
+    actions = [
+      "kms:Decrypt",
+      "kms:DescribeKey",
+      "kms:Encrypt",
+      "kms:GenerateDataKey"
+    ]
+    resources = [var.tf_state_bucket_cmk_arn]
   }
 
   dynamic "statement" {
