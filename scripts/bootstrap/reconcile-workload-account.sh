@@ -404,6 +404,12 @@ success \
 
 STATE_REGION="$ENV_BACKEND_REGION"
 
+BACKEND_CMK_ARN="${TF_VAR_tf_state_bucket_cmk_arn:-}"
+
+require_non_empty \
+  "$BACKEND_CMK_ARN" \
+  "TF_VAR_tf_state_bucket_cmk_arn"
+
 [[ -n "${AWS_REGION:-}" ]] ||
   fail "AWS_REGION must be explicitly set to the workload service region for account reconciliation."
 
@@ -469,6 +475,7 @@ section "Initializing Terraform roots"
 info "Initializing workload Terraform root"
 
 if ! terraform -chdir="$ENV_DIR" init \
+  -backend-config="kms_key_id=$BACKEND_CMK_ARN" \
   -input=false \
   -no-color; then
   fail "Unable to initialize workload Terraform root: ${ENV_DIR}"
@@ -479,6 +486,7 @@ success "Workload Terraform root initialized"
 info "Initializing bootstrap account Terraform root"
 
 if ! terraform -chdir="$ACCOUNT_DIR" init \
+  -backend-config="kms_key_id=$BACKEND_CMK_ARN" \
   -input=false \
   -no-color; then
   fail "Unable to initialize bootstrap account Terraform root: ${ACCOUNT_DIR}"

@@ -200,6 +200,7 @@ verify_remote_state() {
   fi
 
   terraform -chdir="$STATE_DIR" init \
+    -backend-config="kms_key_id=$BACKEND_CMK_ARN" \
     -input=false \
     -no-color >/dev/null
 
@@ -262,6 +263,12 @@ verify_remote_state() {
 
 if [[ "$MODE" == "--verify-only" ]]; then
   section "Verifying migrated remote state"
+
+  BACKEND_CMK_ARN="${TF_VAR_tf_state_bucket_cmk_arn:-}"
+
+  require_non_empty \
+    "$BACKEND_CMK_ARN" \
+    "TF_VAR_tf_state_bucket_cmk_arn"
 
   verify_remote_state
 
@@ -330,6 +337,12 @@ fi
 
 success "Backend template bucket matches tf_state_bucket_name"
 
+BACKEND_CMK_ARN="$(
+  get_required_terraform_output \
+    "$STATE_DIR" \
+    tf_state_bucket_cmk_arn
+)"
+
 aws s3api head-bucket \
   "${aws_args[@]}" \
   --bucket "$BACKEND_BUCKET" >/dev/null
@@ -363,6 +376,7 @@ This script intentionally does not use -force-copy.
 NOTICE
 
 if ! terraform -chdir="$STATE_DIR" init \
+  -backend-config="kms_key_id=$BACKEND_CMK_ARN" \
   -migrate-state \
   -no-color; then
   warn "Migration failed. backend.tf remains in place."
