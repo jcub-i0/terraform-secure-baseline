@@ -35,6 +35,7 @@ variable "tasks" {
     task_role_arn      = string
 
     cpu_architecture      = optional(string, "X86_64")
+    entry_point           = optional(list(string))
     command               = optional(list(string))
     environment_variables = optional(map(string), {})
     secrets               = optional(map(string), {})
