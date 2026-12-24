@@ -678,6 +678,11 @@ if [[ "$RESOLVED_ENVIRONMENT_APPLY_GITHUB" != "$TARGET" ]]; then
     "Resolved environment_apply_github (${RESOLVED_ENVIRONMENT_APPLY_GITHUB}) must match target (${TARGET})"
 fi
 
+if [[ "$RESOLVED_TF_STATE_BUCKET_CMK_ARN" != "$BACKEND_CMK_ARN" ]]; then
+  fail \
+    "Resolved tf_state_bucket_cmk_arn does not match the backend state CMK ARN"
+fi
+
 if [[ "$RESOLVED_LAMBDA_CMK_ARN" != "$LAMBDA_CMK_ARN" ]]; then
   fail \
     "Resolved lambda_cmk_arn does not match the workload Terraform output"
