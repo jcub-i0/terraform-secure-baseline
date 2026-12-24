@@ -138,7 +138,7 @@ instance's normal security group attachments during incident response.
 Current quarantine egress:
 
 | Direction | Protocol | Port | Destination | Purpose |
-|---|---|---:|---|---|
+| --- | --- | ---: | --- | --- |
 | Egress | TCP | 443 | Shared Interface Endpoint SG | Access to the endpoint ENIs permitted by the networking security-policy layer |
 
 The quarantine security group intentionally defines no inbound rules. Its
@@ -160,7 +160,7 @@ data "aws_ami" "ec2"
 The module selects the most recent matching Canonical Ubuntu 24.04 LTS image.
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Owner | `099720109477` |
 | Name filter | `ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server*` |
 | Most recent | `true` |
@@ -285,7 +285,7 @@ Map-key changes alter instance addresses and require careful plan review.
 Current instance configuration:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | AMI | Latest matching Canonical Ubuntu 24.04 LTS AMI |
 | Instance type | `t3.micro` |
 | Placement | One instance per compute private subnet map entry |
@@ -437,7 +437,7 @@ key.
 Each instance receives:
 
 | Tag | Value | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `Name` | `<name_prefix>-EC2-<map-key>` | Human-readable resource name |
 | `Environment` | `var.environment` | Environment ownership |
 | `Terraform` | `true` | Infrastructure-as-code ownership |
@@ -555,7 +555,7 @@ successful backup or a recoverable snapshot.
 ## Inputs
 
 | Name | Type | Default | Description |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `name_prefix` | `string` | n/a | Prefix used for resource names |
 | `vpc_id` | `string` | n/a | VPC where the compute security groups are created |
 | `environment` | `string` | n/a | Environment name |
@@ -628,7 +628,7 @@ after updating every calling root module.
 ## Outputs
 
 | Name | Description |
-|---|---|
+| --- | --- |
 | `compute_sg_id` | ID of the compute security group |
 | `quarantine_sg_id` | ID of the quarantine security group |
 

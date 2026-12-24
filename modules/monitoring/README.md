@@ -11,7 +11,7 @@ This module is responsible for routing alerts and for the operational alarms it 
 ## What This Module Creates
 
 | Category | Resources |
-|---|---|
+| --- | --- |
 | Compliance notifications | Compliance SNS topic, compliance SQS queue, SNS-to-SQS subscription, queue policy |
 | Security notifications | Security notifications SNS topic, email subscriptions, security notifications SQS queue, security notifications SQS DLQ |
 | EventBridge failure handling | Shared EventBridge DLQ for EventBridge-to-security-SNS delivery failures |
@@ -48,7 +48,7 @@ Application Auto Scaling target-tracking alarms are AWS-managed. They remain sep
 Creates an encrypted compliance notification SNS topic.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_sns_topic.compliance` |
 | Name format | `<name_prefix>-compliance-notifications` |
 | Encryption | `var.logs_cmk_arn` |
@@ -65,7 +65,7 @@ policy alongside the topic policy when evaluating effective authorization.
 Creates an encrypted compliance SQS queue subscribed to the compliance SNS topic.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_sqs_queue.compliance` |
 | Name format | `<name_prefix>-compliance-queue` |
 | Encryption | `var.logs_cmk_arn` |
@@ -94,7 +94,7 @@ Operators who require backlog monitoring can add an age-based CloudWatch alarm t
 Creates the primary security notification SNS topic.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_sns_topic.secops` |
 | Name format | `<name_prefix>-security-notifications` |
 | Encryption | `var.logs_cmk_arn` |
@@ -115,7 +115,7 @@ The security notifications topic receives alerts from:
 Creates email subscriptions for each address in `var.secops_emails`.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_sns_topic_subscription.secops` |
 | Protocol | `email` |
 | Destination | Each configured SecOps email address |
@@ -130,7 +130,7 @@ subscriptions, acknowledge human receipt, or supply an on-call response service.
 Creates an encrypted SQS queue subscribed to the security notifications SNS topic.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_sqs_queue.security_notifications` |
 | Name format | `<name_prefix>-security-notifications-queue` |
 | Encryption | `var.logs_cmk_arn` |
@@ -149,7 +149,7 @@ so the existence of a DLQ is not a backlog or no-consumer alarm.
 Creates a DLQ for the security notifications SQS queue.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_sqs_queue.security_notifications_dlq` |
 | Name format | `<name_prefix>-security-notifications-dlq` |
 | Encryption | `var.logs_cmk_arn` |
@@ -163,7 +163,7 @@ A CloudWatch alarm notifies SecOps when messages are visible in this DLQ.
 Creates a shared EventBridge DLQ for failed EventBridge delivery to the security notifications SNS topic.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_sqs_queue.security_notifications_eventbridge_dlq` |
 | Name format | `<name_prefix>-security-notifications-eventbridge-dlq` |
 | Encryption | `var.logs_cmk_arn` |
@@ -188,7 +188,7 @@ A CloudWatch alarm notifies SecOps when messages are visible in this EventBridge
 The module uses two different DLQ patterns for security notifications.
 
 | DLQ | Covers | Example failure |
-|---|---|---|
+| --- | --- | --- |
 | `security-notifications-eventbridge-dlq` | EventBridge could not deliver an event to the security notifications SNS topic | EventBridge target delivery failed according to the recorded delivery error |
 | `security-notifications-dlq` | Repeated receives without deletion caused source-queue redrive | Messages repeatedly received without deletion exceed the configured receive threshold |
 
@@ -236,7 +236,7 @@ Security Notifications EventBridge DLQ
 Creates an EventBridge target that sends high and critical Security Hub findings to the security notifications SNS topic.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_cloudwatch_event_target.securityhub_high_critical` |
 | Rule owner | Automation module |
 | Rule name input | `var.securityhub_high_critical_rule_name` |
@@ -259,7 +259,7 @@ an ACTIVE-record requirement of its own.
 Creates an EventBridge rule and SNS target for break-glass role assumption events.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | EventBridge rule | `aws_cloudwatch_event_rule.break_glass_assumed` |
 | Target | `aws_cloudwatch_event_target.break_glass_assumed_to_sns` |
 | Rule name format | `<name_prefix>-break-glass-admin-assumed` |
@@ -290,7 +290,7 @@ The monitoring module authorizes that rule to publish to the security notificati
 The module creates a default-bus EventBridge rule for GuardDuty ECS Runtime Monitoring coverage-state changes:
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform rule | `aws_cloudwatch_event_rule.guardduty_ecs_runtime_coverage` |
 | Rule name | `<name_prefix>-guardduty-ecs-runtime-coverage` |
 | Source | `aws.guardduty` |
@@ -328,7 +328,7 @@ notifications does not establish healthy coverage.
 The module creates CloudWatch Log Metric Filters against the CloudTrail CloudWatch Log Group provided through `var.cloudtrail_logs_group_name`.
 
 | Detection | Metric filter | Metric name | Alarm name format |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Root activity | `RootActivity` | `RootActivityCount` | `<name_prefix>-Root-User-Activity` |
 | Unauthorized API calls | `Unauthorized-API-Calls` | `UnauthorizedAPICallCount` | `<name_prefix>-Unauthorized_API_Calls` |
 | CloudTrail stop/delete activity | `CloudTrail-Disabled` | `CloudTrailDisabled` | `<name_prefix>-CloudTrailDisabled` |
@@ -490,7 +490,7 @@ The Terraform-owned alarms in this module answer different operational questions
 Creates an alarm for messages visible in the security notifications SQS DLQ.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_cloudwatch_metric_alarm.security_notifications_dlq_visible_messages` |
 | Alarm name format | `<name_prefix>-security-notifications-dlq-visible-messages` |
 | Namespace | `AWS/SQS` |
@@ -509,7 +509,7 @@ with an ALARM action only.
 Creates an alarm for messages visible in the security notifications EventBridge DLQ.
 
 | Attribute | Value |
-|---|---|
+| --- | --- |
 | Terraform resource | `aws_cloudwatch_metric_alarm.security_notifications_eventbridge_dlq_messages` |
 | Alarm name format | `<name_prefix>-Security-Notifications-EventBridge-DLQ-Messages` |
 | Namespace | `AWS/SQS` |
@@ -528,7 +528,7 @@ are not an independent fallback channel when that path is unavailable.
 ## Inputs
 
 | Name | Description | Required |
-|---|---|---:|
+| --- | --- | ---: |
 | `name_prefix` | Prefix used for resource names and CloudWatch metric namespace | Yes |
 | `environment` | Environment name, such as `dev`, `staging`, or `prod` | Yes |
 | `logs_cmk_arn` | KMS CMK ARN used to encrypt SNS topics and SQS queues | Yes |
@@ -565,7 +565,7 @@ These six child-module outputs identify configured resources, not delivery
 receipts, subscriber acceptance, or persisted alarm history.
 
 | Name | Description |
-|---|---|
+| --- | --- |
 | `compliance_topic_arn` | ARN of the compliance SNS topic |
 | `secops_topic_arn` | ARN of the security notifications SNS topic |
 | `sec_notifs_eventbridge_dlq_arn` | ARN of the shared EventBridge DLQ for security notification target failures |
@@ -665,7 +665,7 @@ operating effectiveness.
 ```
 
 | Evidence | Acceptance boundary |
-|---|---|
+| --- | --- |
 | SNS/SQS validation | Inspect warnings and reported counts/policies; resource presence or encryption does not prove recipient delivery, an empty DLQ, or a working consumer. |
 | EventBridge validation | Applies its configured rule/target checks, including the GuardDuty coverage contract; it does not publish a test event or prove end-to-end receipt. |
 | ECS runtime validation | Checks service-specific operational alarm configuration/state where applicable; an empty-runtime path does not test application health or agent coverage. |

@@ -13,7 +13,7 @@ If your baseline previously managed ECS roles in the shared `iam` module, review
 ## Resources
 
 | Resource | Key | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `aws_iam_role.ecs_task_execution_roles` | workload | ECS runtime role for image pulls, log delivery, and startup secret retrieval |
 | `aws_iam_role.ecs_task_roles` | workload | Application role used by the workload containers |
 | `aws_iam_role_policy.ecs_task_execution_policies` | workload | Custom inline execution policy |
@@ -96,7 +96,7 @@ For baseline services, `validate-iam.sh` verifies the exact attached policy ARNs
 ## Inputs
 
 | Name | Type | Description | Required |
-|---|---|---|---:|
+| --- | --- | --- | ---: |
 | `name_prefix` | `string` | Prefix used in role and inline-policy names | Yes |
 | `environment` | `string` | Environment tag value | Yes |
 | `account_id` | `string` | Account used for role trust, managed-policy restrictions, and optional logging key access | Yes |
@@ -137,7 +137,7 @@ Supply `log_group_arns` without the `:*` suffix. The module adds it for log stre
 The four outputs are separate contracts. Do not substitute role ARNs for the readiness outputs.
 
 | Name | Shape | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `execution_roles` | `map(object({ arn, name }))` keyed by workload | Execution role references for task definitions |
 | `task_roles` | `map(object({ arn, name }))` keyed by workload | Application task role references for task definitions |
 | `execution_policy_ids` | `map(string)` keyed by workload | Inline execution-policy IDs, for launch readiness. These are not managed-policy attachment IDs |
@@ -226,7 +226,7 @@ Use a version-pinned module source in application repositories. Use the same wor
 Only the module path changes. Resource types, labels, instance keys, AWS role and policy names, trust conditions, and permissions stay the same. The configuration declares no automatic state moves.
 
 | Before | After |
-|---|---|
+| --- | --- |
 | `module.baseline.module.iam.aws_iam_role.ecs_task_execution_roles["<service>"]` | `module.baseline.module.ecs_workload_iam.aws_iam_role.ecs_task_execution_roles["<service>"]` |
 | `module.baseline.module.iam.aws_iam_role.ecs_task_roles["<service>"]` | `module.baseline.module.ecs_workload_iam.aws_iam_role.ecs_task_roles["<service>"]` |
 | `module.baseline.module.iam.aws_iam_role_policy.ecs_task_execution_policies["<service>"]` | `module.baseline.module.ecs_workload_iam.aws_iam_role_policy.ecs_task_execution_policies["<service>"]` |

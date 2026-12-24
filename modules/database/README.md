@@ -16,7 +16,7 @@ passing them to this module.
 ## Resources
 
 | File | Declarations |
-|---|---|
+| --- | --- |
 | [main.tf](main.tf) | `aws_db_instance.main`, `aws_security_group.data`, `aws_security_group.restore_test_db`, `aws_db_subnet_group.data`, `local.rds_identifier` |
 | [iam.tf](iam.tf) | Enhanced Monitoring role and policy attachment, trust-policy document, AWS partition lookup |
 | [logging.tf](logging.tf) | PostgreSQL and upgrade CloudWatch log groups |
@@ -35,7 +35,7 @@ read-only credential secret; it does not receive this module's master password.
 ## Database Configuration
 
 | Setting | Configuration |
-|---|---|
+| --- | --- |
 | Identifier | `${name_prefix}-saas-db` |
 | Engine | PostgreSQL (`postgres`) |
 | Engine version | Optional `rds_engine_version` input, default `"17.10"` |
@@ -125,7 +125,7 @@ local files, or validation evidence.
 The module applies the supplied lifecycle settings without resolving profiles:
 
 | Baseline posture | Deletion protection | Final snapshot | Delete automated backups |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Normal production | Enabled | Required | `false` |
 | Production retirement | Disabled | Required | `false` |
 | Development/minimal | Disabled | Skipped | `true` |
@@ -145,7 +145,7 @@ All inputs are required unless a default is listed. Supply
 `cloudwatch_retention_days` as a `string`.
 
 | Name | Type | Default | Purpose |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `name_prefix` | `string` | Required | Resource naming |
 | `environment` | `string` | Required | Tags and master-username suffix |
 | `vpc_id` | `string` | Required | VPC for both security groups |
@@ -169,7 +169,7 @@ All inputs are required unless a default is listed. Supply
 ## Outputs
 
 | Name | Contract |
-|---|---|
+| --- | --- |
 | `data_sg_id` | Source database SG ID |
 | `restore_test_db_sg_id` | Dedicated restore SG ID, or `null` when disabled |
 | `rds_address` | Database DNS address |

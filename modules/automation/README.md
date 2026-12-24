@@ -69,7 +69,7 @@ The diagram shows intended processing and configured failure destinations, not a
 The module generates each Python Lambda handler's ZIP during Terraform planning with an `archive_file` data source:
 
 | Archive data source | Source file | Generated package |
-|---|---|---|
+| --- | --- | --- |
 | `data.archive_file.lambda_ec2_isolation` | `lambda/ec2_isolation.py` | `lambda/ec2_isolation.zip` |
 | `data.archive_file.lambda_ec2_rollback` | `lambda/ec2_rollback.py` | `lambda/ec2_rollback.zip` |
 | `data.archive_file.lambda_ip_enrichment` | `lambda/ip_enrichment.py` | `lambda/ip_enrichment.zip` |
@@ -92,7 +92,7 @@ When adding another Lambda, review its source/package dependency, IAM, routing, 
 these are resource settings, not defaults exposed by this module's inputs:
 
 | Function | Runtime | Timeout | Memory | Tracing | Workload VPC attachment | Reserved Concurrency |
-|---|---|---:|---:|---|---|---|
+| --- | --- | ---: | ---: | --- | --- | --- |
 | EC2 Isolation | `python3.12` | 60 seconds | 256 MB | `Active` | Supplied serverless-private subnets and isolation Lambda SG | `5` |
 | EC2 Rollback | `python3.12` | 60 seconds | 256 MB | `Active` | Supplied serverless-private subnets and rollback Lambda SG | `1` |
 | IP Enrichment | `python3.12` | 60 seconds | 256 MB | `Active` | None | `2` |
@@ -177,7 +177,7 @@ already isolated   = false
 #### Resources and Data Sources
 
 | Resource or data source | Purpose |
-|---|---|
+| --- | --- |
 | `data.archive_file.lambda_ec2_isolation` | Generates the EC2 isolation Lambda deployment package from `ec2_isolation.py` during planning |
 | `aws_lambda_function.ec2_isolation` | Runs the EC2 isolation workflow |
 | `aws_security_group.lambda_ec2_isolation_sg` | Security group for the VPC-enabled Lambda |
@@ -251,7 +251,7 @@ may skip the remaining work. There is no transactional rollback of these steps.
 #### Resources and Data Sources
 
 | Resource or data source | Purpose |
-|---|---|
+| --- | --- |
 | `data.archive_file.lambda_ec2_rollback` | Generates the EC2 rollback Lambda deployment package from `ec2_rollback.py` during planning |
 | `aws_lambda_function.ec2_rollback` | Runs the rollback workflow |
 | `aws_security_group.lambda_ec2_rollback_sg` | Security group for the VPC-enabled Lambda |
@@ -326,7 +326,7 @@ cache-refresh mechanism is configured by this module.
 #### Resources and Data Sources
 
 | Resource or data source | Purpose |
-|---|---|
+| --- | --- |
 | `data.archive_file.lambda_ip_enrichment` | Generates the IP enrichment Lambda deployment package from `ip_enrichment.py` during planning |
 | `aws_lambda_function.ip_enrichment` | Runs threat intelligence enrichment |
 | `aws_secretsmanager_secret.threat_intel_api_keys` | Stores threat intelligence API credentials |
@@ -347,7 +347,7 @@ cache-refresh mechanism is configured by this module.
 Each automation workflow has a dedicated SQS DLQ.
 
 | Workflow | DLQ Name Format | Retention | Encryption |
-|---|---|---:|---|
+| --- | --- | ---: | --- |
 | EC2 Isolation | `<name_prefix>-ec2-isolation-dlq` | 14 days | logs CMK |
 | EC2 Rollback | `<name_prefix>-ec2-rollback-dlq` | 14 days | logs CMK |
 | IP Enrichment | `<name_prefix>-ip-enrichment-dlq` | 14 days | logs CMK |
@@ -355,7 +355,7 @@ Each automation workflow has a dedicated SQS DLQ.
 The delivery and execution paths are configured separately:
 
 | Path | Configured retries | Maximum event age | Failure destination |
-|---|---:|---:|---|
+| --- | ---: | ---: | --- |
 | EventBridge target delivery | 3 | 3600 seconds | Target `dead_letter_config`, the workflow SQS queue |
 | Lambda asynchronous invocation | 2 | 3600 seconds | `destination_config.on_failure`, the same workflow SQS queue |
 
@@ -378,7 +378,7 @@ A returned dictionary containing `errors`, `statusCode = 400`, or
 important normal-return and caught-error paths:
 
 | Handler | Examples that do not necessarily fail the Lambda invocation |
-|---|---|
+| --- | --- |
 | Isolation | Missing configuration, invalid finding container, and caught per-finding API errors return a summary; notification API errors are logged after isolation |
 | Rollback | Missing required fields, failed instance lookup, not-isolated state, or missing original-group tags return without raising |
 | IP Enrichment | Missing secret/key returns an error-shaped payload; HTTP lookup errors skip results; SNS and writeback exceptions are caught |
@@ -410,7 +410,7 @@ This configuration does not test topic subscription confirmation, message
 receipt, or handling of errors swallowed by a function.
 
 | Alarm | Queue |
-|---|---|
+| --- | --- |
 | `<name_prefix>-ec2-isolation-dlq-visible-messages` | EC2 Isolation DLQ |
 | `<name_prefix>-ec2-rollback-dlq-visible-messages` | EC2 Rollback DLQ |
 | `<name_prefix>-ip-enrichment-dlq-visible-messages` | IP Enrichment DLQ |
@@ -426,7 +426,7 @@ A visible DLQ message should be treated as an operational signal that the automa
 Lambda roles include:
 
 | Role | Purpose |
-|---|---|
+| --- | --- |
 | EC2 Isolation Lambda role | Supplies EC2 mutation authority used after the handler's GuardDuty eligibility checks |
 | EC2 Rollback Lambda role | Supplies EC2 mutation authority for rollback; the IAM policy does not verify an approval |
 | IP Enrichment Lambda role | Allows enrichment of findings using threat intelligence data |
@@ -434,7 +434,7 @@ Lambda roles include:
 AWS-managed policy attachments are function-specific:
 
 | Policy | Isolation | Rollback | IP Enrichment |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `AWSLambdaVPCAccessExecutionRole` | Attached | Attached | Not attached |
 | `AWSLambdaBasicExecutionRole` | Attached | Attached | Attached |
 | `AWSXRayDaemonWriteAccess` | Attached | Attached | Attached |
@@ -591,7 +591,7 @@ separate from this interface. Numeric-looking string inputs are not validated
 here for positivity or conversion to integers.
 
 | Name | Type | Description |
-|---|---|---|
+| --- | --- | --- |
 | `vpc_id` | `string` | VPC for the isolation/rollback Lambda security groups |
 | `name_prefix` | `string` | Prefix used for resource identities |
 | `cloud_name` | `string` | Cloud name forwarded to IP Enrichment metadata |
@@ -623,7 +623,7 @@ no functional target consumer.
 ## Outputs
 
 | Name | Description |
-|---|---|
+| --- | --- |
 | `secops_event_bus_name` | Name of the custom SecOps EventBridge bus |
 | `secops_event_bus_arn` | ARN of the custom SecOps EventBridge bus |
 | `lambda_ec2_isolation_sg_id` | Security group ID for the EC2 Isolation Lambda |
@@ -703,7 +703,7 @@ The [Lambda validator](../../scripts/validation/validate-lambda.sh) performs
 selected presence/sanity checks, not an exact comparison of every resource:
 
 | Setting | Actual Lambda-validator acceptance |
-|---|---|
+| --- | --- |
 | Three named functions | Must exist and report `Active` |
 | Runtime | Must be present; not compared to the configured Python runtime |
 | Execution role | Must be present; a nonmatching role-name keyword warns |

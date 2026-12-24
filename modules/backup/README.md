@@ -221,7 +221,7 @@ The baseline owns deployment-profile behavior and resolves:
 The current baseline behavior is:
 
 | Deployment state | Backup enabled | Schedule | Retention |
-|---|---:|---|---:|
+| --- | ---: | --- | ---: |
 | `production` default | `true` | `cron(0 5 * * ? *)` | 30 days |
 | `development` default | `false` | `null` | `null` |
 | `minimal` default | `false` | `null` | `null` |
@@ -244,7 +244,7 @@ This keeps backup resource selection aligned with the effective backup state.
 The plan name replaces hyphens in `name_prefix` with underscores and appends `_rds_restore_test`. The selection is named `rds_restore`.
 
 | Setting | Implemented value or input |
-|---|---|
+| --- | --- |
 | Recovery-point selection algorithm | `LATEST_WITHIN_WINDOW` |
 | Included vault | This module's `aws_backup_vault.main.arn` |
 | Recovery-point type | `SNAPSHOT` |
@@ -261,7 +261,7 @@ The restored test instance is deliberately configured as private and Single-AZ. 
 The baseline's current enabled defaults are:
 
 | Setting | Production Restore Testing value |
-|---|---|
+| --- | --- |
 | Schedule | `cron(0 8 ? * SUN *)` unless overridden by `restore_testing_schedule` |
 | Start window | 2 hours |
 | Recovery-point selection window | 2 days |
@@ -308,7 +308,7 @@ and the backup plan and selection should not exist.
 All inputs except `backup_tag_key` have no default and must be supplied in a module call. Disabling a conditional resource does not make its input arguments optional. The baseline supplies `null` for unused schedule/window values; enabled resources require usable values.
 
 | Name | Type | Default | Purpose |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `name_prefix` | `string` | Required | Prefix used for names |
 | `environment` | `string` | Required | Environment tag |
 | `backup_enabled` | `bool` | Required | Create the scheduled plan and selection |
@@ -333,7 +333,7 @@ The baseline does not expose every module input as a public workload override. I
 ## Outputs
 
 | Name | Description |
-|---|---|
+| --- | --- |
 | `backup_vault_name` | Name of the environment backup vault |
 | `backup_plan_id` | ID of the AWS Backup plan when backups are enabled; `null` otherwise |
 | `backup_vault_configuration` | Object containing `name`, `arn`, `kms_key_arn`, and Terraform `force_destroy` intent |

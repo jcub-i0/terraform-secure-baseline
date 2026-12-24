@@ -38,7 +38,7 @@ the AWS-managed `AWS-RunPatchBaseline` document with the `Install` operation.
 ## Maintenance Window Settings
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Name | `<name_prefix>-weekly-patching` |
 | Schedule | `var.patch_schedule` |
 | Time zone | `var.schedule_timezone` |
@@ -50,7 +50,7 @@ the AWS-managed `AWS-RunPatchBaseline` document with the `Install` operation.
 The task uses:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Document | `AWS-RunPatchBaseline` |
 | Operation | `Install` |
 | Reboot option | `RebootIfNeeded` |
@@ -76,7 +76,7 @@ for `sts:AssumeRole`, with no additional trust conditions.
 The role preserves these tags:
 
 | Tag | Value |
-|---|---|
+| --- | --- |
 | `Name` | `${var.name_prefix}-PatchMaintenanceWindowRole` |
 | `Terraform` | `"true"` |
 | `Environment` | `var.environment` |
@@ -161,7 +161,7 @@ tags = {
 ## Inputs
 
 | Name | Type | Default | Required | Description |
-|---|---|---|---:|---|
+| --- | --- | --- | ---: | --- |
 | `name_prefix` | `string` | n/a | Yes | Prefix used for resource names |
 | `environment` | `string` | n/a | Yes | Environment name used in tags |
 | `patch_tag_key` | `string` | `"PatchGroup"` | No | Tag key used to select patch targets |

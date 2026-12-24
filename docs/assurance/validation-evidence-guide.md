@@ -246,7 +246,7 @@ Keep original generated summaries/logs unchanged. Put reviewer-supplied provenan
 | Evidence integrity | Package location, retained original artifacts/logs, and separately generated checksums under the organization's evidence process |
 | Behavioral exercise | Tested commit/configuration, triggering action, expected/observed result, recovery and cleanup evidence |
 
-A no-change Terraform plan with the same effective inputs complements the live checks; `terraform output` alone reads stored outputs and is not a fresh plan. Record which configuration was actually deployed. Do not label an earlier R8 exercise or a later configuration-only regression as a new recovery test merely because the documentation has changed.
+A no-change Terraform plan with the same effective inputs complements the live checks; `terraform output` alone reads stored outputs and is not a fresh plan. Record which configuration was actually deployed. Keep the original date and scope of each recovery exercise. Documentation updates and configuration checks do not establish a new recovery result.
 
 ---
 
@@ -457,7 +457,8 @@ A script PASS can coexist with missing jobs or unresolved validation/cleanup war
 
 Operational alarm state remains deliberate: `OK` passes, `INSUFFICIENT_DATA` is a warning that metric evaluation is not yet complete, and `ALARM` fails runtime validation.
 
-The earlier R6 development qualification is historical Runtime Monitoring evidence, not evidence of a new execution. Generated summaries/logs plus retained run provenance remain the record for each individual evidence run.
+Keep development Runtime Monitoring results tied to the run that produced them. Retain the summaries, logs, and provenance for each run.
+
 ## What Automated Control-Plane Validation Covers
 
 Control-plane validation establishes the organization and access foundation that centralized security depends on.

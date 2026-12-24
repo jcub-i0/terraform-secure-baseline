@@ -175,7 +175,7 @@ The `check "security_operations_account"` assertion tests uniqueness only when `
 ## Inputs
 
 | Variable | Type | Default | Purpose |
-|---|---|---:|---|
+| --- | --- | ---: | --- |
 | `enable_securityhub_delegated_administrator` | `bool` | `false` | Enables Security Hub trusted access and delegated-administrator registration. |
 | `security_operations_account_name` | `string` | `security-operations` | Organization account name used for centralized security administration. |
 | `enable_guardduty_delegated_administrator` | `bool` | `false` | Enables GuardDuty trusted access and delegated-administrator registration. |
@@ -191,7 +191,7 @@ Configure these environment variables explicitly for the established central
 security deployment:
 
 | GitHub environment variable | Terraform input | Established value |
-|---|---|---|
+| --- | --- | --- |
 | `ENABLE_SECURITYHUB_DELEGATED_ADMINISTRATOR` | `enable_securityhub_delegated_administrator` | `true` |
 | `ENABLE_GUARDDUTY_DELEGATED_ADMINISTRATOR` | `enable_guardduty_delegated_administrator` | `true` |
 | `ENABLE_SECURITYHUB_V2_ORGANIZATION_MANAGEMENT` | `enable_securityhub_v2_organization_management` | `true` |
@@ -222,7 +222,7 @@ variables; they must be configured separately before this Plan job can proceed.
 ## Outputs
 
 | Output | Purpose |
-|---|---|
+| --- | --- |
 | `organization_id` | AWS Organizations organization ID. |
 | `organization_root_id` | Organization root ID. |
 | `organizational_unit_ids` | IDs for `Workloads`, `NonProd`, `Prod`, and `Security`. |

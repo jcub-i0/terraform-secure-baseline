@@ -55,7 +55,7 @@ Application Auto Scaling creates and manages the CloudWatch alarms associated wi
 ## Inputs
 
 | Input | Type | Required | Default | Description |
-|---|---|---:|---|---|
+| --- | --- | ---: | --- | --- |
 | `name_prefix` | `string` | Yes | — | Baseline naming prefix used to construct ECS service resources. |
 | `environment` | `string` | Yes | — | Workload environment identity used for tagging. |
 | `primary_region` | `string` | Yes | — | Region used by the `awslogs` configuration. Baseline supplies the active provider region; this input does not configure an AWS provider or state backend. |
@@ -129,7 +129,7 @@ services = {
 Each service entry supports:
 
 | Field | Type | Required | Default | Description |
-|---|---|---:|---|---|
+| --- | --- | ---: | --- | --- |
 | `image` | `string` | Yes | — | Container image reference. Must be pinned to a SHA-256 digest. |
 | `container_port` | `number` | Yes | — | Container and host port exposed by the task. |
 | `cpu` | `number` | Yes | — | Fargate task CPU allocation. |
@@ -159,7 +159,7 @@ The primary container uses the service key as its name, sets `essential = true`,
 Each `sidecars.<name>` object supports:
 
 | Field | Default | Usage and limits |
-|---|---|---|
+| --- | --- | --- |
 | `image` | Required | Complete digest-pinned image reference; the same integrity rules apply to the primary and sidecars. |
 | `essential` | `true` | Set `false` for a prerequisite used with `COMPLETE` or `SUCCESS`. |
 | `cpu_units` | `null` | Optional container CPU shares; ECS task allocation rules apply. |
@@ -192,7 +192,7 @@ These are low-level `services` inputs. The canonical baseline `ecs_services` int
 When `scaling` is non-null, the object supports:
 
 | Field | Type | Required | Default | Description |
-|---|---|---:|---|---|
+| --- | --- | ---: | --- | --- |
 | `min_capacity` | `number` | Yes | — | Minimum ECS task count registered with Application Auto Scaling. |
 | `max_capacity` | `number` | Yes | — | Maximum ECS task count registered with Application Auto Scaling. |
 | `cpu_target_percent` | `number` | No | `null` | Target value for `ECSServiceAverageCPUUtilization`. |
@@ -218,7 +218,7 @@ The low-level module requires both `target_group_arn` and `alb_request_resource_
 The optional `deployment` object supports:
 
 | Field | Type | Required | Default | Description |
-|---|---|---:|---|---|
+| --- | --- | ---: | --- | --- |
 | `minimum_healthy_percent` | `number` | No | `100` | Minimum healthy task percentage ECS maintains during deployment. |
 | `maximum_percent` | `number` | No | `200` | Maximum task percentage ECS may run during deployment. |
 | `health_check_grace_period_seconds` | `number` | No | `0` | Time after task startup during which ECS ignores unhealthy load-balancer, VPC Lattice, and container health checks. |
@@ -247,7 +247,7 @@ exactly two elements: the marker and one shell command; the image must support i
 ECS validates the health-check syntax and timing limits; Terraform preserves the configured command.
 
 | Field | Default | Accepted values |
-|---|---:|---|
+| --- | ---: | --- |
 | `command` | Required when enabled | `CMD` with at least one executable element, or `CMD-SHELL` with exactly one command element |
 | `interval` | 30 | Whole seconds, 5–300 |
 | `timeout` | 5 | Whole seconds, 2–60 |
@@ -613,7 +613,7 @@ The normal production runtime validator additionally requires `minimum_healthy_p
 There is no longer a hard-coded `force_delete = true` for every service. Both ECS service resources consume the required `force_delete` input:
 
 | Baseline posture | `force_delete` |
-|---|---:|
+| --- | ---: |
 | Normal production | `false` |
 | Production retirement | `false` |
 | Development/minimal | `true` |

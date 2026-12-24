@@ -12,7 +12,7 @@ recorder status and rule/remediation creation, not whether the whole child or
 its recorder/channel exists:
 
 | Setting | Recorder/channel/fixed delay | Recorder status | Catalog rules | S3 remediation rule/configuration |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `enable_config = false` | Retained | Disabled | Absent | Absent |
 | `enable_config = true` | Retained | Enabled | Selected by family flags | Created independently of family flags |
 
@@ -98,7 +98,7 @@ When Config is enabled, a separate rule named
 `AWSConfigRemediation-ConfigureS3BucketPublicAccessBlock` automatically with:
 
 | Setting | Declared value |
-|---|---|
+| --- | --- |
 | Resource type | `AWS::S3::Bucket` |
 | Target type | `SSM_DOCUMENT` |
 | Automatic attempts | `3` |
@@ -139,7 +139,7 @@ resource. The parent does not independently verify a rule's AWS-managed
 implementation, resource applicability, or evaluation freshness.
 
 | Family | AWS-managed identifiers |
-|---|---|
+| --- | --- |
 | S3 | `S3_BUCKET_PUBLIC_READ_PROHIBITED`, `S3_BUCKET_PUBLIC_WRITE_PROHIBITED`, `S3_BUCKET_SERVER_SIDE_ENCRYPTION_ENABLED`, `S3_BUCKET_VERSIONING_ENABLED` |
 | CloudTrail | `CLOUD_TRAIL_ENABLED`, `MULTI_REGION_CLOUD_TRAIL_ENABLED`, `CLOUD_TRAIL_LOG_FILE_VALIDATION_ENABLED` |
 | RDS | `RDS_STORAGE_ENCRYPTED`, `RDS_INSTANCE_PUBLIC_ACCESS_CHECK` |
@@ -290,7 +290,7 @@ All inputs are declared in [variables.tf](variables.tf). The parent resolves
 workload profile defaults before calling this module.
 
 | Name | Type | Default | Description |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `name_prefix` | `string` | Required | Recorder/rule naming prefix, not evaluated-resource scope |
 | `account_id` | `string` | Required | Account for the service-linked-role ARN and IAM trust/permission conditions |
 | `environment` | `string` | Required | Tags on the separate remediation rule |
@@ -330,7 +330,7 @@ The parent does not pass `tags`, so the catalog uses the child default.
 [outputs.tf](outputs.tf) exposes exactly five child outputs:
 
 | Name | Meaning and disabled behavior |
-|---|---|
+| --- | --- |
 | `managed_config_rule_names` | Catalog rule names only; empty when Config is disabled |
 | `managed_config_rule_arns` | Catalog rule ARNs only; excludes the separate remediation rule |
 | `s3_public_access_remediation_rule_name` | Separate remediation rule name, or null when disabled |

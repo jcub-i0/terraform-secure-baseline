@@ -21,7 +21,7 @@ The caller composes these resources through [baseline/main.tf](../../baseline/ma
 ## File Layout
 
 | File | Purpose |
-|---|---|
+| --- | --- |
 | `security_integrations.tf` | Account-level Access Analyzer |
 | `shared_policies.tf` | Shared log read-only and KMS decrypt policies |
 | `break_glass.tf` | Emergency break-glass administrator role |
@@ -132,7 +132,7 @@ The `shared_policies.tf` file creates reusable IAM customer-managed policies tha
 Shared policies include:
 
 | Policy | Purpose |
-|---|---|
+| --- | --- |
 | `<name_prefix>-CentralizedLogsS3ReadOnly` | Read-only access to the centralized logs S3 bucket |
 | `<name_prefix>-LogsKmsDecrypt` | KMS decrypt and describe access for the logs CMK |
 
@@ -279,7 +279,7 @@ Expected output:
 ## Inputs
 
 | Name | Type | Description | Required |
-|---|---|---|---:|
+| --- | --- | --- | ---: |
 | `cloud_name` | `string` | Cloud or project name; retained but currently unused in this module | Yes |
 | `name_prefix` | `string` | Prefix used for resource naming | Yes |
 | `environment` | `string` | Environment name, such as `dev`, `staging`, or `prod` | Yes |
@@ -299,7 +299,7 @@ module's current resource or policy expressions.
 ## Outputs
 
 | Name | Description |
-|---|---|
+| --- | --- |
 | `logs_s3_readonly_policy_name` | Name of the centralized logs S3 read-only policy |
 | `logs_cmk_decrypt_policy_name` | Name of the logs CMK decrypt policy |
 | `break_glass_admin_role_arn` | ARN of the break-glass administrator role |

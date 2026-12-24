@@ -11,7 +11,7 @@ Unlike [`ecs_service`](../ecs_service/README.md), this module creates no ECS ser
 For each job key, the module creates:
 
 | Resource | Configuration |
-|---|---|
+| --- | --- |
 | `aws_ecs_task_definition.jobs[job]` | Family `${name_prefix}-job-${job}`, `FARGATE` compatibility, `awsvpc` networking, Linux runtime, and the configured CPU, memory, architecture, and roles. |
 | `aws_cloudwatch_log_group.job_logs[job]` | Name `/aws/ecs/${name_prefix}/jobs/${job}`, configured retention, and the supplied KMS key association. |
 
@@ -20,7 +20,7 @@ Both resources receive `Name`, `Environment`, and `Terraform = "true"` tags. All
 ## Inputs
 
 | Input | Type | Default | Description |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `name_prefix` | `string` | Required | Prefix for task families and log-group names. |
 | `environment` | `string` | Required | Value of the `Environment` tag. |
 | `primary_region` | `string` | Required | Region written into container logging options; does not configure the AWS provider. |
@@ -33,7 +33,7 @@ Both resources receive `Name`, `Environment`, and `Terraform = "true"` tags. All
 The job key also names the primary container, which is always `essential = true`.
 
 | Field | Type | Default | Description |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `image` | `string` | Required | Primary image as `repository@sha256:<64 lowercase hexadecimal characters>`. |
 | `cpu` | `number` | Required | CPU units for the whole task. |
 | `memory` | `number` | Required | Memory in MiB for the whole task. |
@@ -56,7 +56,7 @@ Each `mount_points` entry requires `source_volume` and `container_path` strings,
 Each `sidecars.<name>` object supports:
 
 | Field | Type | Default | Description |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `image` | `string` | Required | Digest-pinned image, using the same rule as the primary. |
 | `essential` | `bool` | `false` | Set explicitly to `true` for a companion whose continued operation is required. |
 | `command` | `list(string)` | `null` | Optional command override. |
@@ -78,7 +78,7 @@ Each job-level `depends_on` entry requires two strings: `container_name`, naming
 Both outputs are maps keyed by job name:
 
 | Output | Per-job fields |
-|---|---|
+| --- | --- |
 | `task_definitions` | `arn`, `family`, `revision`, `execution_role_arn`, `task_role_arn` |
 | `log_groups` | `arn`, `name` |
 
