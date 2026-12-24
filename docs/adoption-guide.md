@@ -996,7 +996,8 @@ Before adopting the baseline for a client or another organization:
 - Set `EXPECTED_ACCOUNT_ID` during migration.
 - Retain the external pre- and post-migration backups.
 - Record the full `tf_state_bucket_cmk_arn` output for each account. Export the matching value as `TF_VAR_tf_state_bucket_cmk_arn` before [local S3 backend initialization](../scripts/bootstrap/README.md#initialize-an-existing-s3-backend) and verify the migration with `--verify-only`.
-- Require remote-state validation for deployment acceptance evidence.
+- Set `TF_STATE_BUCKET_CMK_ARN` in the corresponding GitHub Environments and verify that each local and CI writer uses the same key.
+- Include [object encryption and lock evidence](terraform-state-encryption.md#verify-an-existing-backend) in deployment acceptance. Review the customer's recovery window before enabling any expiration of older versions.
 
 The existence of `backend.tf` alone is not proof of migration. The remote S3 object and `terraform state pull` must also succeed.
 

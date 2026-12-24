@@ -397,6 +397,8 @@ The helper validates the AWS identity and template, creates external backups, ch
 
 For subsequent local commands, replace each `<...-STATE-CMK-ARN>` placeholder with the full `tf_state_bucket_cmk_arn` from the selected account's state stack in the backend Region. Switch the key whenever you switch accounts. The shell passes it explicitly to `terraform init` because Terraform variable files cannot configure the backend. See [initializing an existing S3 backend](../scripts/bootstrap/README.md#initialize-an-existing-s3-backend) for a fresh checkout or a cached backend configuration change.
 
+For an existing deployment, [prepare all writers and check object encryption](terraform-state-encryption.md) before applying the state bucket policy. An older client can fail while creating a lock even when it can still read the state.
+
 To verify an existing control-plane migration, run the following from the repository root.
 
 ```bash
@@ -737,11 +739,13 @@ Workload Terraform uses paired GitHub Environments for Plan and Apply:
 | `staging-plan` | `staging` |
 | `prod-plan` | `prod` |
 
-Centralized security planning/evidence uses `security-operations-plan`.
+Set the GitHub Environment variable `TF_STATE_BUCKET_CMK_ARN` to the full `tf_state_bucket_cmk_arn` output for the account in each row above, on **both** sides of the pair. Set it separately in `control-plane-plan` and `security-operations-plan` for their respective administrative accounts. Plan and evidence jobs need the correct key even when no Apply job runs.
 
 At minimum, each workload `*-plan` environment must provide the values required by the workload plan path, including `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME`, `PLAN_ROLE_GITHUB_ARN`, `DEPLOYMENT_PROFILE`, and the other Terraform inputs used by that environment. `DEPLOYMENT_PROFILE` is required and must resolve to one of `production`, `development`, or `minimal`; the Plan path fails closed when it is missing or invalid.
 
 Each protected Apply environment provides the Apply-specific values including `APPLY_ROLE_GITHUB_ARN`. Shared values such as `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME`, `TF_STATE_BUCKET_ARN`, and `TF_STATE_BUCKET_CMK_ARN` must remain synchronized across each Plan/Apply pair.
+
+Apply, Destroy and workload-account reconciliation compare the state CMK ARN with the saved plan's metadata. If the key changes or the comparison fails, correct the environment settings and generate a fresh plan for review. Never edit the artifact to match the new settings.
 
 For application image publication, configure these variables in the matching workload `*-plan` environment:
 

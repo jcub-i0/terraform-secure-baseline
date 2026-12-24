@@ -733,6 +733,12 @@ use_lockfile = true
 
 Tracked `backend.tf.migrated.example` files document intended post-migration configuration, while active state-stack `backend.tf` files are ignored by Git.
 
+For every remote root, pass the account's full `tf_state_bucket_cmk_arn` output
+as the S3 backend's `kms_key_id`. The bucket policy requires that key on both
+state and lock writes. Before enabling enforcement on an existing bucket,
+[update every writer and verify the current objects](docs/terraform-state-encryption.md).
+Changing the bucket default or running `terraform init` leaves older objects unchanged.
+
 A state stack must never destroy the bucket containing its own active state.
 Intentional teardown first requires independent state and external backups; that
 step alone does not remove the state module's literal destruction guards. Workload

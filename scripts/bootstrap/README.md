@@ -119,6 +119,8 @@ Verification confirms that:
 
 `--verify-only` runs `terraform init` and uses temporary local files. Initializing an unchanged S3 location with the key leaves existing state objects and historical versions as they are. To verify encryption, check each object's S3 `HeadObject` metadata for `ServerSideEncryption = aws:kms` and an `SSEKMSKeyId` equal to the intended state key ARN.
 
+Follow the [state encryption runbook](../../docs/terraform-state-encryption.md) to check the current version, verify lock handling and resolve an existing SSE-S3 object without migrating state.
+
 ## Workload Account Reconciliation
 
 Use `reconcile-workload-account.sh` after applying `environments/<env>` when GitHub OIDC is enabled. The helper resolves current workload-created Lambda and Secrets Manager CMKs, validates account/region/repository context, and produces or applies a reviewable `bootstrap/<env>/account` plan.

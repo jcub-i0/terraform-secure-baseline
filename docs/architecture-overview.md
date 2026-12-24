@@ -745,7 +745,7 @@ The helper:
 - saves pre-migration state backups outside the repository
 - refuses a destination object that its lookup identifies as existing; an access-denied lookup is not independent proof that a key is unused
 - copies `backend.tf.migrated.example` to the ignored active `backend.tf`
-- runs interactive `terraform init -migrate-state`
+- passes the local `tf_state_bucket_cmk_arn` output as `kms_key_id` during interactive `terraform init -migrate-state`
 - verifies the S3 object, `terraform state pull`, outputs, and resource addresses
 
 The active `backend.tf` remains local and ignored by Git. GitHub evidence workflows materialize the same file from the tracked template at runtime.
@@ -786,7 +786,9 @@ bootstrap/control_plane/organizations
     -> remote backend key: control-plane/organizations.tfstate
 ```
 
-The security-operations account follows the same separation pattern: its `state`, `account`, and `security_services` roots use distinct state objects in the security-operations state bucket.
+The security-operations account has separate `state`, `account` and `security_services` objects. Preserve the singular `security-operation/` prefix for the security services root. See the [complete backend key inventory](terraform-state-encryption.md#verify-an-existing-backend).
+
+Each S3 backend receives the full ARN of its account's state key during initialization. The [bucket policy](../modules/state/README.md#bucket-policy-controls) requires explicit SSE-KMS with that key on state and lock writes. Existing object versions keep their original encryption until separately updated.
 
 All remote-backed stacks use S3 native locking with:
 

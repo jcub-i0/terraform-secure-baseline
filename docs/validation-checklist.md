@@ -859,7 +859,7 @@ aws s3api get-bucket-encryption \
 
 If the deployment uses a custom bucket name, use the value declared in the applicable backend template or returned by `tf_state_bucket_name`.
 
-This reports the bucket default. To check an existing state object, compare its `HeadObject` metadata with `ServerSideEncryption = aws:kms` and the verified state key ARN in `SSEKMSKeyId`. A successful `--verify-only` check establishes readability and does not prove object encryption.
+This reports the bucket default. Run the [object and lock checks](terraform-state-encryption.md#verify-an-existing-backend) for each root, including independent applications. Record the encryption algorithm and whether the key matches. A successful `--verify-only` check establishes readability and does not prove object encryption.
 
 ## Check S3 Native State Locking
 
@@ -924,7 +924,7 @@ Expected:
 ## Expected Outcome
 
 - State bucket exists.
-- KMS encryption is configured.
+- The bucket default and each current state object use `aws:kms` with the account's dedicated state CMK.
 - The state stack has been migrated to the intended S3 object.
 - State, account, and workload stacks use distinct state keys.
 - All remote-backed stacks use `use_lockfile = true`.
@@ -3273,6 +3273,7 @@ Check:
 - The active state-stack `backend.tf` points to the intended bucket and key.
 - Remote-backed stacks include `use_lockfile = true`.
 - The AWS principal running Terraform has S3 permissions for both the state object and the `.tflock` lock object.
+- The backend sends the full state CMK ARN as `kms_key_id`. For an access denial during lock creation, check [the writer, key and bucket policy](terraform-state-encryption.md#troubleshooting-and-recovery) before treating the lock as stale.
 - Use `terraform force-unlock` only after confirming no active operation is running.
 
 ---

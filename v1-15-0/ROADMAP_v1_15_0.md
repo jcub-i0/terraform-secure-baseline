@@ -17,7 +17,7 @@ Dependencies flow from **Bootstrap → Foundation → Application**. Each resour
 ### Completed recovery
 
 - **R3-R1 — Bootstrap compatibility.** Restored platform GitHub IAM module naming and Identity Center workload administration. The state address moves are complete.
-- **R3-R2 — State reconciliation.** Reconciled bootstrap roots across five accounts and checked the workload foundations. Object encryption remains a separate question.
+- **R3-R2 — State reconciliation.** Reconciled bootstrap roots across five accounts and checked the workload foundations. R3-R5 separately addresses object encryption.
 - **R3-R3 — PostgreSQL version selection.** The [database module](../modules/database/README.md) owns the default. Workload roots, baseline and workflows pass through an optional override.
 - **R3-R4 — Standalone Fargate deployment.** The [synthetic application](../applications/synthetic/dev/README.md) owns its task definition, roles and logs in separate state. It connects privately to PostgreSQL over verified TLS and can be removed independently.
 
@@ -25,12 +25,14 @@ Dependencies flow from **Bootstrap → Foundation → Application**. Each resour
 
 | Checkpoint | Intended outcome | Details to review |
 | --- | --- | --- |
-| **R3-R5** | [Use each account’s existing state key](https://github.com/jcub-i0/terraform-secure-baseline/issues/979) across local and CI backends without silent fallback. | Preserve local bootstrap and migration. Review any corrective writes separately and assess historical versions. |
+| **R3-R5** | [Use each account’s existing state key](https://github.com/jcub-i0/terraform-secure-baseline/issues/979) across local and CI backends without silent fallback. | Preserve local bootstrap and migration. [Verify state and lock encryption](../docs/terraform-state-encryption.md) and document historical limits. |
 | **R3-R6** | Support multiple standalone jobs, optional entry-point overrides and native EventBridge Scheduler. Preserve the image entry point by default. | Evaluate disabled schedules, separate activation, private networking, scoped `RunTask` and `PassRole`, retries and dead-letter delivery. Distinguish failed invocation from unsuccessful task exit. |
 | **R3-R7** | Deploy and retire an application-owned service independently while preserving foundation-managed services. | Review state access, deployment permissions and application task grants. Avoid circular dependencies and duplicate ownership. |
 | **R3-R8** | Demonstrate worker publication → successful one-off migration → API promotion. | Cover first install, failed migrations, recovery and safe shutdown using existing platform capabilities. |
 | **R3-R9** | Assess ReconoSense hosting through a proof of concept. | Compare storage, messaging, identity, observability and recovery requirements. Separate demonstrated reusable gaps from application work. Obtain approval before live execution. |
 | **R3-R10** | Prepare upgrade guidance and qualify the release candidate. | Document supported interfaces, state and IAM effects, operating responsibilities and remaining risks. Present a release recommendation to the owner. |
+
+[State retention and legacy key retirement](https://github.com/jcub-i0/terraform-secure-baseline/issues/1069) are a separate maintenance follow-up. They do not block R3-R5 or R3-R6.
 
 Before the next live workload deployment, evaluate [workload-account IAM reconciliation after Destroy](https://github.com/jcub-i0/terraform-secure-baseline/issues/978) separately from state encryption. Obsolete workload key grants can survive teardown.
 

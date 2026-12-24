@@ -54,6 +54,15 @@ The policy denies selected operations unless the request principal is in `bucket
 
 This list exempts principals from those denies; it does not itself grant state read/write access or all S3 administration rights. Consumer IAM roles require their own appropriate permissions. Do not describe this policy as an exhaustive state-access policy or a guarantee that no authorized operator can weaken protections.
 
+Two additional denies cover `s3:PutObject` on **every object** in the bucket, including `.tfstate` and `.tflock` files. They apply to every principal, including bucket administrators.
+
+| Statement | Request denied |
+| --- | --- |
+| `DenyNonKmsObjectWrites` | The encryption header is missing or differs from `aws:kms`. |
+| `DenyIncorrectStateKmsKey` | The key ID header is missing or differs from the full ARN of this bucket's state CMK. |
+
+The bucket default cannot supply a missing request header for these checks. Update all local and CI writers before applying the policy. Existing versions retain their encryption. See [verification and recovery](../../docs/terraform-state-encryption.md) for the rollout sequence and the separate permissions needed for in-place updates.
+
 ## Inputs
 
 | Input | Type | Default | Purpose |
@@ -72,7 +81,7 @@ The reusable module does not accept `primary_region` or `state_region`. The five
 |---|---|
 | `tf_state_bucket_name` | S3 state bucket name |
 | `tf_state_bucket_arn` | S3 state bucket ARN |
-| `tf_state_bucket_cmk_arn` | KMS key ARN used for default state-bucket encryption |
+| `tf_state_bucket_cmk_arn` | Dedicated key ARN for bucket defaults, write enforcement and the S3 backend's `kms_key_id` |
 
 The state roots additionally expose their resolved `account_id`; that is not an output of this reusable module.
 

@@ -305,6 +305,8 @@ The checks provide evidence that the configured state backend is not merely decl
 
 The validators do not perform migration. Use the [bootstrap helper](../../scripts/bootstrap/README.md#state-stack-migration) for a state root still held locally. For an existing remote root, [initialize with the account's state key](../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend) and run `--verify-only`. Readability and bucket defaults alone do not establish which key encrypted an object.
 
+Record [object-level verification](../terraform-state-encryption.md#verify-an-existing-backend) separately for each backend. Capture the target, observation date, algorithm, key match and lock release. Distinguish live Plan results from Apply permissions inferred from policies. The [#979 inventory](../terraform-state-encryption.md#qualification-record-for-979) records one qualification exercise. Repeat these checks for each deployment.
+
 ### Strict Workload CMK Policy Evidence
 
 `validate-bootstrap.sh` and `export-bootstrap.sh` use `STRICT_WORKLOAD_CMK_POLICY_CHECKS`.
