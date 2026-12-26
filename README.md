@@ -121,7 +121,7 @@ Optional endpoints add AWS charges and share the existing endpoint SG access pat
 - EC2 hosting with dependency-safe first boot and scheduled patching
 - One ECS cluster per workload environment
 - Generic long-running Fargate services using digest-pinned ECR images
-- [Standalone dev Fargate jobs](applications/synthetic/dev/README.md) with application-owned Terraform state and on-demand execution
+- [Standalone dev Fargate jobs](applications/synthetic/dev/README.md) with application-owned Terraform state, on-demand execution and optional EventBridge schedules
 - Conditional shared HTTPS Application Load Balancer
 - Separate task execution and application task IAM roles
 - Per-service task security groups and encrypted logs
@@ -378,7 +378,7 @@ validation run. Report suspected vulnerabilities through [SECURITY.md](SECURITY.
 ### Standalone jobs
 
 Use the [synthetic application runbook](applications/synthetic/dev/README.md)
-to deploy either or both on-demand jobs in dev. `synthetic-version` prints
+to deploy either or both jobs in dev. `synthetic-version` prints
 the PostgreSQL client version. `synthetic-db` runs one read-only query over
 verified TLS. They share a pinned image and use separate security groups.
 
@@ -390,9 +390,14 @@ verified TLS. They share a pinned image and use separate security groups.
 3. Choose one entry from `ecs_job_launches`. Review its `run_task` request,
    invoke ECS `RunTask` once and check the named container's exit code and logs.
 
-Keep both keys deployed to run either job on demand. [Removing a job](applications/synthetic/dev/README.md#remove-only-the-application)
-deletes its logs and leaves the foundation running. Shared resources can
-continue to incur charges.
+Optionally [configure `job_schedules`](applications/synthetic/dev/README.md#choose-schedules-for-deployed-jobs)
+for either or both deployed jobs. Each schedule defaults to disabled. Review
+`ecs_job_schedules` and [activate one schedule at a time](applications/synthetic/dev/README.md#activate-and-verify-one-schedule).
+On-demand launches remain available.
+
+[Disable schedules and drain tasks](applications/synthetic/dev/README.md#disable-schedules-and-drain-tasks)
+before removal. Deleting a schedule removes its dead-letter queue. Deleting
+a job removes its logs. Shared foundation resources can continue to incur charges.
 
 ### Long-running services
 
@@ -794,7 +799,7 @@ docs/            architecture, adoption, validation, assurance, and runtime desi
 | Document | Purpose |
 | --- | --- |
 | [`docs/quickstart.md`](docs/quickstart.md) | End-to-end deployment guide |
-| [Standalone Fargate jobs](applications/synthetic/dev/README.md) | Publish one image, register either or both dev jobs, run one and retire jobs safely |
+| [Standalone Fargate jobs](applications/synthetic/dev/README.md) | Publish one image, run dev jobs on demand or on a schedule, verify results and retire jobs safely |
 | [`docs/architecture-overview.md`](docs/architecture-overview.md) | Architecture and ownership boundaries |
 | [`docs/design-principles.md`](docs/design-principles.md) | Design rationale and tradeoffs |
 | [`docs/adoption-guide.md`](docs/adoption-guide.md) | Guidance for adapting the baseline |
@@ -882,9 +887,9 @@ for the exact inputs, approval gates, and recovery boundaries.
 
 ## Extension Boundaries
 
-The supplied runtime supports long-running ECS services, manually launched
-standalone Fargate jobs and standalone EC2 hosts. It does not provide job
-scheduling or automated retries, inline application IAM policy authoring, ECS Exec,
+The supplied runtime supports long-running ECS services, on-demand and
+scheduled standalone Fargate jobs, and standalone EC2 hosts. It does not provide
+automatic retries of failed jobs, inline application IAM policy authoring, ECS Exec,
 application database-user/migration lifecycle, general-purpose WAF policy
 management, Terraform-managed DNS zone/record ownership, or cross-Region
 application recovery. Automatic ECS/Fargate containment is also absent.

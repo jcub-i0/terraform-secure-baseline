@@ -61,7 +61,7 @@ At a high level:
 | `bootstrap/<env>/state` | Two-phase bootstrap stack that creates its state bucket and CMK locally, then migrates its own state to S3 |
 | `bootstrap/<env>/account` | Creates GitHub OIDC roles for a workload environment |
 | `environments/<env>` | Deploys the workload-local security baseline |
-| [`applications/synthetic/dev`](../applications/synthetic/dev/README.md) | Registers one or both on-demand Fargate jobs in a single application state separate from the foundation |
+| [`applications/synthetic/dev`](../applications/synthetic/dev/README.md) | Owns one or both standalone Fargate jobs and their optional EventBridge schedules in application state separate from the foundation |
 
 The `state` stacks are applied locally first because they create the remote backend resources that later Terraform stacks depend on. After each initial apply, its state is migrated to S3 with `scripts/bootstrap/migrate-state-stack.sh`.
 
@@ -1056,10 +1056,10 @@ validation suite and review the recovery, log delivery and WAF settings you enab
 
 Choose the deployment path that matches how the application runs.
 
-- **On-demand jobs.** Follow the [synthetic application runbook](../applications/synthetic/dev/README.md). The dev inventory declares separate private job networks and one shared repository. After foundation deployment, pass the selected `ecs_job_foundations` entries as `foundations` with one image digest. Start with `synthetic-version` to check the client without credentials. Include a restricted secret ARN only if deploying `synthetic-db` for the TLS query. Review one `ecs_job_launches` entry and submit its `run_task` object to ECS. Neither job needs a service release PR.
+- **Standalone jobs.** Follow the [synthetic application runbook](../applications/synthetic/dev/README.md). The dev inventory declares separate private job networks and one shared repository. After foundation deployment, pass the selected `ecs_job_foundations` entries as `foundations` with one image digest. Start with `synthetic-version` to check the client without credentials. Include a restricted secret ARN only if deploying `synthetic-db` for the TLS query. Review one `ecs_job_launches` entry and submit its `run_task` object to ECS. Neither job needs a service release PR.
 - **Long-running service.** Follow the steps below when ECS should maintain the desired number of tasks. EC2 remains available for host-based workloads.
 
-The foundation reads both workload types from the tracked inventory.
+The foundation reads the shared workload configuration from the tracked inventory. For scheduled runs, [set `job_schedules` in the application](../applications/synthetic/dev/README.md#choose-schedules-for-deployed-jobs). It defaults to `{}`. Provision each schedule disabled, verify the manual run, then [activate and observe the schedule](../applications/synthetic/dev/README.md#activate-and-verify-one-schedule). Keep every desired schedule key on subsequent plans, even while disabled.
 
 ```text
 environments/<env>/container-workloads.auto.tfvars.json
@@ -1418,7 +1418,7 @@ Recommended validation order:
 
 Review each validation layer separately for the control plane, centralized security operations, workload bootstrap and workload baseline. Check warnings and skipped operations against your deployed configuration.
 
-For a running service, check the deployed image, task placement and target health. For an on-demand job, [inspect the application container and its log stream](../applications/synthetic/dev/README.md#check-completion-and-logs). The service inventory can be empty while a job runs.
+For a running service, check the deployed image, task placement and target health. For a standalone job, [inspect the application container and its log stream](../applications/synthetic/dev/README.md#check-completion-and-logs). For scheduled runs, [check delivery separately](../applications/synthetic/dev/README.md#diagnose-a-missed-or-failed-run). The service inventory can be empty while a job runs.
 
 `validate-backup.sh` can pass with warnings when a fresh environment has no restore-test jobs or no current recovery points. Check the restore schedule, completed jobs and cleanup of temporary resources separately. Verify recovered data against the application's requirements.
 
@@ -1632,7 +1632,7 @@ A state root must never destroy the S3 bucket holding its own active state. Movi
 
 ## Workload Environment Destruction
 
-First [remove any standalone application](../applications/synthetic/dev/README.md#remove-only-the-application) that depends on the foundation. The workload workflow cannot remove resources in a separate application state. Review externally managed database logins and secrets before withdrawing database access or scheduling key deletion.
+First [disable schedules and drain tasks](../applications/synthetic/dev/README.md#disable-schedules-and-drain-tasks). Preserve required logs and dead-letter messages, then [remove any standalone application](../applications/synthetic/dev/README.md#remove-only-the-application) that depends on the foundation. The workload workflow cannot remove resources in a separate application state. Review externally managed database logins and secrets before withdrawing database access or scheduling key deletion.
 
 ### Development and minimal profiles
 
