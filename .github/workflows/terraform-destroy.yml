@@ -30,6 +30,11 @@ on:
                 required: false
                 default: ""
                 type: string
+            reconcile_workload_account:
+                description: "Plan account IAM cleanup after successful destroy and require separate approval to apply"
+                required: true
+                default: false
+                type: boolean
 
 permissions: {}
 
@@ -372,6 +377,7 @@ jobs:
                     echo "- Production retirement mode: \`${TF_VAR_production_retirement_mode:-<not resolved>}\`"
                     echo "- Durable-data deletion authorized: \`${DELETE_DURABLE_RETIREMENT_DATA:-<not resolved>}\`"
                     echo "- Audit-log disposition record: \`${AUDIT_LOG_DISPOSITION_REFERENCE:-<none>}\`"
+                    echo "- Post-destroy account reconciliation requested: \`${{ inputs.reconcile_workload_account }}\`"
                     echo "- Status: \`${{ job.status }}\`"
                   } >> "${GITHUB_STEP_SUMMARY}"
 
@@ -745,6 +751,7 @@ jobs:
                     echo "- Deployment profile: \`${TF_VAR_deployment_profile:-<not resolved>}\`"
                     echo "- Production retirement mode: \`${TF_VAR_production_retirement_mode:-<not resolved>}\`"
                     echo "- Durable-data cleanup authorized: \`${{ inputs.delete_durable_retirement_data }}\`"
+                    echo "- Post-destroy account reconciliation requested: \`${{ inputs.reconcile_workload_account }}\`"
                     echo "- Status: \`${{ job.status }}\`"
                     echo
                   } >> "${GITHUB_STEP_SUMMARY}"
@@ -931,5 +938,19 @@ jobs:
                     echo "- Deployment profile: \`${DEPLOYMENT_PROFILE}\`"
                     echo "- Production retirement mode: \`${PRODUCTION_RETIREMENT_MODE}\`"
                     echo "- Audit-log disposition record: \`${AUDIT_LOG_DISPOSITION_REFERENCE:-<none>}\`"
+                    echo "- Post-destroy account reconciliation requested: \`${{ inputs.reconcile_workload_account }}\`"
                     echo "- Status: \`${{ job.status }}\`"
                   } >> "${GITHUB_STEP_SUMMARY}"
+
+    reconcile-workload-account:
+        name: Reconcile ${{ inputs.environment }} account after destroy
+        needs: terraform-destroy-apply
+        if: ${{ !cancelled() && inputs.reconcile_workload_account && needs.terraform-destroy-apply.result == 'success' }}
+        uses: ./.github/workflows/reconcile-workload-account.yml
+        with:
+            environment: ${{ inputs.environment }}
+            workload_state: destroyed
+            operation: plan-and-apply
+        permissions:
+            contents: read
+            id-token: write
