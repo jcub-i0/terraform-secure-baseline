@@ -201,16 +201,17 @@ Validation scripts failed:  0/1
 ### Strict Workload CMK Policy Checks
 
 | Field | Value |
-|---|---|
+| --- | --- |
+| `EXPECTED_WORKLOAD_STATE` | `<deployed/destroyed>` |
 | `STRICT_WORKLOAD_CMK_POLICY_CHECKS` | `<true/false>` |
 | `lambda_cmk_arn` output present | `<yes/no/not-reviewed>` |
 | `secrets_manager_cmk_arn` output present | `<yes/no/not-reviewed>` |
-| GitHub Apply role references current Lambda CMK ARN | `<PASS/WARN/FAIL/Not Reviewed>` |
-| GitHub Apply role references current Secrets Manager CMK ARN | `<PASS/WARN/FAIL/Not Reviewed>` |
+| Plan policy workload grants match expected state | `<PASS/WARN/FAIL/Not Reviewed>` |
+| Apply policy workload grants match expected state | `<PASS/WARN/FAIL/Not Reviewed>` |
+| State bucket, lockfile and state CMK access retained | `<PASS/FAIL/Not Reviewed>` |
+| Foundation Destroy and separate account reconciliation | `<outcomes and private evidence references, or N/A>` |
 
-When `STRICT_WORKLOAD_CMK_POLICY_CHECKS=true`, stale or missing workload Lambda / Secrets Manager CMK policy references should be treated as validation failures.
-
-When `STRICT_WORKLOAD_CMK_POLICY_CHECKS=false`, stale or missing workload CMK policy references are advisory warnings. This setting should be documented as an exception when used for client-facing evidence.
+For `deployed`, both policies must reference the current workload keys. Record advisory checks as an exception. For `destroyed`, require [strict teardown evidence](validation-evidence-guide.md#strict-workload-cmk-policy-evidence), including absence of both outputs and workload grants. Identify any outstanding cleanup separately from the Destroy result.
 
 ### Remote State Stack Validation
 

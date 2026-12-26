@@ -92,7 +92,8 @@ Most scripts use the following environment variables:
 | `IDENTITY_CENTER_SECOPS` | JSON object containing the security-operations Identity Center configuration. Required by the control-plane validator and exporter. | Control plane only |
 | `WORKLOADS_OU_NAME` | Workloads OU name used by centralized-security validation. Defaults to `Workloads`. | Security operations / control plane |
 | `WORKLOAD_ACCOUNT_NAMES` | Space-delimited workload account names used by the security-operations exporter. Defaults to `dev staging prod`. | Security operations only |
-| `STRICT_WORKLOAD_CMK_POLICY_CHECKS` | Current workload CMK references in bootstrap IAM; default `true` | Workload bootstrap only |
+| `EXPECTED_WORKLOAD_STATE` | `deployed` (default) or `destroyed` after a verified foundation teardown | Workload bootstrap only |
+| `STRICT_WORKLOAD_CMK_POLICY_CHECKS` | Defaults to `true` and must remain `true` in destroyed mode | Workload bootstrap only |
 | `REQUIRE_BOOTSTRAP_GITHUB_OIDC` / `REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE` | Required bootstrap OIDC/Apply-role checks; each defaults to `true` | Workload bootstrap only |
 | `STRICT_ACCOUNT_OU_CHECKS` / `STRICT_IDENTITY_CENTER_ASSIGNMENTS` | Required topology/assignment findings fail by default (`true`) | Control plane only |
 | `REQUIRE_CONTROL_PLANE_GITHUB_OIDC` | Control-plane OIDC checks; default `true` | Control plane only |
@@ -163,8 +164,8 @@ This script validates:
 - GitHub OIDC provider exists
 - GitHub Plan and Apply roles exist
 - GitHub trust policies reference the expected repository and subjects
-- GitHub role policies reference the Terraform state bucket, state objects including `.tflock` objects, and state CMK
-- GitHub Apply role references the current workload-created Lambda and Secrets Manager CMKs
+- each required GitHub role has its Terraform-managed policy attached, with the expected state bucket, object, lockfile and state CMK permissions
+- workload grants in the default Plan and Apply policy versions match `EXPECTED_WORKLOAD_STATE`
 - the optional GitHub Image Publisher role is validated whenever `image_publisher_role_github_arn` is present, and is required when `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true`
 - the Image Publisher role ARN belongs to the active workload account and resolves to the expected live IAM role
 - Image Publisher trust is exactly one `Allow` statement using `sts:AssumeRoleWithWebIdentity`, the workload-account GitHub OIDC provider, `sts.amazonaws.com` audience, and the exact configured branch subjects
@@ -235,27 +236,35 @@ The workload bootstrap and control-plane GitHub evidence workflows default this 
 
 ### Workload CMK Policy Validation
 
-`validate-bootstrap.sh` checks whether the workload GitHub Apply role policy references the current workload-created CMK outputs from `environments/<env>`:
+[validate-bootstrap.sh](validate-bootstrap.sh) checks the default version of each attached `<name-prefix>-github-plan-policy` and `<name-prefix>-github-apply-policy` required by the selected configuration. A reference in a different policy cannot satisfy these checks. Plan needs state reads and separate write access to `*.tflock` objects. Apply needs read, write and delete access to state objects. Both require `TerraformStateBucketKmsAccess` on the backend CMK.
 
-```text
-lambda_cmk_arn
-secrets_manager_cmk_arn
-```
+| `EXPECTED_WORKLOAD_STATE` | Required workload evidence |
+| --- | --- |
+| `deployed` (default) | `LambdaKmsDecrypt` and `SecretsManagerKmsDecrypt` each grant only `kms:Decrypt` and `kms:DescribeKey` on the matching current `lambda_cmk_arn` and `secrets_manager_cmk_arn` outputs. |
+| `destroyed` | Both roles are required. Both statements must be absent and the checked policies must contain no other KMS grants beyond state access. Workload state contains no managed resources and neither workload CMK output. |
 
-This behavior is controlled by:
+`STRICT_WORKLOAD_CMK_POLICY_CHECKS=true` is the default. Only deployed mode permits advisory workload findings. Policy attachment, readability and state access checks stay mandatory for each required role. These checks cover the named customer-managed policies. The separate AWS-managed `ReadOnlyAccess` and `AdministratorAccess` attachments still affect effective permissions.
+
+#### Verify a destroyed foundation
+
+After successful foundation destruction and [account reconciliation](../bootstrap/README.md#after-a-foundation-destroy), use the following read-only check from the repository root. It can also diagnose an incomplete cleanup. First [initialize all three backends](#local-and-github-workflow-usage) in the default workspace. For a destroyed foundation, replace the deployed validation command in that example with this one. Supply the approved publisher branch list if it differs from the default.
 
 ```bash
-STRICT_WORKLOAD_CMK_POLICY_CHECKS="${STRICT_WORKLOAD_CMK_POLICY_CHECKS:-true}"
+AWS_PROFILE=dev \
+AWS_REGION=us-east-1 \
+EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
+EXPECTED_GITHUB_REPOSITORY="<owner>/<repo>" \
+EXPECTED_WORKLOAD_STATE=destroyed \
+REQUIRE_STATE_STACK_REMOTE=true \
+REQUIRE_BOOTSTRAP_GITHUB_OIDC=true \
+REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE=true \
+STRICT_WORKLOAD_CMK_POLICY_CHECKS=true \
+./scripts/validation/validate-bootstrap.sh dev
 ```
 
-Behavior:
+Confirm that the validation summary shows `destroyed` and the script reports success. The validator compares the migrated state root's key with bucket encryption and checks the workload object's owner, encryption and version. Validation fails if the object is missing or unreadable, its version changes during validation or managed resources remain. Review residual AWS resources and effective access separately.
 
-| Value | Behavior |
-|---|---|
-| `true` | Stale or missing workload Lambda / Secrets Manager CMK policy references fail validation. This is the default and is recommended for client-readiness evidence. |
-| `false` | Stale or missing workload CMK policy references are reported as warnings. The checks still run; they become advisory rather than skipped. |
-
-Use `STRICT_WORKLOAD_CMK_POLICY_CHECKS=false` only for transitional runs, early/manual GitHub workflow testing, or environments where the workload stack has not yet been reconciled back into `bootstrap/<env>/account`.
+The GitHub `Export Bootstrap Evidence` workflow has no workload-state selector and uses the deployed default. For destroyed-mode evidence, retain the reconciliation validation result or the output of the direct check above. Protect logs and record the selected mode explicitly.
 
 ### GitHub Image Publisher Validation
 
@@ -340,7 +349,7 @@ REQUIRE_STATE_STACK_REMOTE=true \
 
 If the workload environment has not been applied yet, or if `bootstrap/<env>/account` has not yet been re-applied with the current workload-created CMK ARNs, strict workload CMK policy validation may fail.
 
-Use advisory mode only when stale/missing workload CMK policy references should be warnings rather than failures:
+Use the following transitional check only in deployed mode. Never use advisory findings as evidence of completed teardown.
 
 ```bash
 STRICT_WORKLOAD_CMK_POLICY_CHECKS=false \
@@ -1070,7 +1079,7 @@ Examples:
 - backend missing `use_lockfile = true`
 - state stack S3 object missing, unreadable, or sharing another root's backend key while `REQUIRE_STATE_STACK_REMOTE=true`
 - state bucket encryption missing
-- current workload Lambda or Secrets Manager CMK policy reference missing from the GitHub Apply role when strict workload CMK policy checks are enabled
+- either required Plan or Apply policy has stale or missing deployed workload grants, or retains workload grants after cleanup
 
 Failures should be fixed before using the environment as validated evidence.
 
@@ -1158,15 +1167,7 @@ If output reads still fail, confirm that the selected AWS principal has access t
 
 ### Missing Workload CMK Policy References
 
-If `validate-bootstrap.sh` fails because the GitHub Apply role does not reference `lambda_cmk_arn` or `secrets_manager_cmk_arn`, re-apply the corresponding `bootstrap/<env>/account` stack after passing in the current workload-created CMK ARNs from `environments/<env>`.
-
-For transitional validation only, set:
-
-```bash
-export STRICT_WORKLOAD_CMK_POLICY_CHECKS=false
-```
-
-This keeps the checks enabled but reports stale/missing workload CMK policy references as warnings instead of failures.
+First confirm the account, backend and actual foundation state. For a deployed workload, [reconcile both roles](../bootstrap/README.md#workload-account-reconciliation) against current outputs. For a completed Destroy, follow [cleanup recovery](../bootstrap/README.md#recover-an-incomplete-reconciliation) and rerun strict validation with `EXPECTED_WORKLOAD_STATE=destroyed`. If teardown was partial or state is inaccessible, resolve that issue first.
 
 ### Image Publisher Validation Fails
 

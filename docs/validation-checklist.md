@@ -289,8 +289,8 @@ REQUIRE_STATE_STACK_REMOTE=true \
 - GitHub OIDC provider existence
 - workload GitHub plan/apply role existence
 - GitHub OIDC trust policy conditions for the expected repository and GitHub environments
-- GitHub role policy access to the Terraform state bucket, state objects including `.tflock` objects, and state CMK
-- GitHub Apply role access to current workload-created Lambda and Secrets Manager CMKs
+- the required Plan and Apply policies retain their distinct state object and lockfile permissions and access to the state CMK
+- both customer-managed policies match the expected foundation state for the Lambda and Secrets Manager CMKs
 
 The state stack is applied with local state only during initial bootstrap. After the backend resources exist, `scripts/bootstrap/migrate-state-stack.sh` creates the ignored active `backend.tf`, migrates the state to S3, and verifies the result.
 
@@ -340,25 +340,11 @@ A tracked `backend.tf.migrated.example` file alone is not proof of migration. Th
 
 ### Workload CMK Policy Validation
 
-`validate-bootstrap.sh` checks whether the workload GitHub Apply role policy references the current workload-created CMK outputs from `environments/<env>`:
+Choose [the expected foundation state](../scripts/validation/README.md#workload-cmk-policy-validation) before checking the default policy versions attached to GitHub Plan and Apply.
 
-```text
-lambda_cmk_arn
-secrets_manager_cmk_arn
-```
-
-This behavior is controlled by:
-
-```bash
-STRICT_WORKLOAD_CMK_POLICY_CHECKS="${STRICT_WORKLOAD_CMK_POLICY_CHECKS:-true}"
-```
-
-| Value | Behavior |
-|---|---|
-| `true` | Stale or missing workload Lambda / Secrets Manager CMK policy references fail validation. This is the default and is recommended for client-readiness evidence. |
-| `false` | Stale or missing workload CMK policy references are reported as warnings. The checks still run; they become advisory rather than skipped. |
-
-Use `STRICT_WORKLOAD_CMK_POLICY_CHECKS=false` only for transitional runs, early/manual GitHub workflow testing, or environments where the workload stack has not yet been reconciled back into `bootstrap/<env>/account`.
+- **Deployed or rebuilt** — Use `EXPECTED_WORKLOAD_STATE=deployed` (default). Both workload statements must reference the matching current `lambda_cmk_arn` and `secrets_manager_cmk_arn`. Keep `STRICT_WORKLOAD_CMK_POLICY_CHECKS=true` for qualification.
+- **Successfully destroyed** — Use [strict destroyed-mode validation](../scripts/validation/README.md#verify-a-destroyed-foundation). Confirm the workload state has no managed resources or workload key outputs, its S3 version stayed stable and neither policy retains the two workload grants. Record the state access checks separately. Advisory mode is invalid.
+- **Incomplete or uncertain teardown** — Stop. Verify the target account, backend, state version and Destroy result before considering a cleanup plan.
 
 For strict workload CMK and remote-state evidence, the expected deployment sequence is:
 
@@ -399,7 +385,7 @@ The one-step `--apply` mode generates, displays, confirms, and applies a saved p
 
 Run the two commands as separate reviewed steps, not an unattended copy/paste batch. Retain the protected plan only for the approved review/apply window and remove it according to your evidence-retention policy. `AWS_REGION` selects service execution; reconciliation reports backend Region separately.
 
-The reconciliation helper reads `lambda_cmk_arn` and `secrets_manager_cmk_arn` directly from the workload Terraform state, validates the resolved account-stack inputs from the saved plan, applies the current or explicitly supplied saved plan, and runs strict bootstrap validation after apply unless `--skip-validation` is used.
+For deployed workloads, the helper reads both workload CMK outputs from Terraform state and validates the resolved account inputs. After Destroy, use the [separate cleanup procedure](../scripts/bootstrap/README.md#after-a-foundation-destroy). Keep the saved plan and its `.workload.json` file together. Cleanup forbids `--skip-validation`.
 
 ### GitHub Workflow Usage
 
@@ -433,14 +419,14 @@ Do not infer those values from the workload root defaults: the reusable baseline
 
 Apply uses the reviewed saved plan and does not re-resolve this variable. Destroy uses a safe `false` fallback when the value is absent.
 
-`Terraform Apply` publishes and uploads its own saved baseline plan, waits for approval, then applies that exact artifact. Its optional reconciliation input invokes `Reconcile Workload Account` with `plan-and-apply`.
+The optional `reconcile_workload_account` input requests a separate `plan-and-apply` reconciliation after successful `Terraform Apply` (`deployed`) or `Terraform Destroy` (`destroyed`). Both inputs default to `false`. Preserve the protected account approval after reviewing the account plan.
 
 `Reconcile Workload Account` supports:
 
 - `plan-only`: publish and upload the reconciliation plan, then stop;
 - `plan-and-apply`: publish and upload the plan, wait for approval, apply the exact saved plan, and run strict bootstrap validation.
 
-The workload bootstrap evidence workflow remains read-only. It:
+The workload bootstrap evidence workflow uses the deployed default. Keep the strict reconciliation result or direct validator log for destroyed-mode evidence. The read-only evidence workflow performs these steps.
 
 1. materializes the ignored state-stack `backend.tf`;
 2. initializes the state, account, and workload Terraform roots;
@@ -2832,6 +2818,7 @@ Expected:
 - Saved-plan metadata and checksum validation succeed.
 - `Reconcile Workload Account` `plan-only` stops after publishing the plan.
 - `Reconcile Workload Account` `plan-and-apply` waits for approval, applies the exact saved account plan, and completes strict bootstrap validation.
+- When post-destroy reconciliation was requested, record the successful workload Destroy, separate account plan and approval, saved-plan verification and strict `destroyed` result. If deferred, record the outstanding grants and follow [account recovery](../scripts/bootstrap/README.md#recover-an-incomplete-reconciliation).
 - The Plan and Apply jobs validate the configured role ARN account and active AWS caller against `ACCOUNT_ID`.
 - Evidence workflows assume the intended GitHub Plan role through OIDC.
 - Bootstrap and control-plane evidence workflows materialize their ignored state-stack `backend.tf`; do not assume every evidence workflow initializes every state/account root.
@@ -2888,7 +2875,7 @@ The implemented sequence is Stage-1 saved-plan review/apply, inventory and conve
 
 Protected retirement and durable cleanup support `dev`, `staging`, and `prod` when the deployed profile is `production` and all guards and approvals are satisfied; production-profile Destroy requires `delete_durable_retirement_data=true` even for an empty inventory. Stage 1 keeps production ECR/ECS/Backup force-deletion flags false. Setting a service digest to null, changing production to a cheaper profile, or manually stopping tasks is not a substitute for the staged contract. Autoscaled ECS resources still ignore direct `desired_count` changes, so planned zero capacity alone is not live quiescence evidence.
 
-Use the [production retirement runbook](production-retirement.md) for the exact approval chain. Retain separate Stage-1, durable-cleanup, readiness, and destroy evidence. Moving a state stack to an independent backend does not remove the state module's literal `prevent_destroy` guards; whole-platform retirement is not established by successful workload destruction.
+Use the [production retirement runbook](production-retirement.md) for the exact approval chain. Retain separate Stage-1, durable cleanup, readiness and Destroy evidence. Record any [post-destroy IAM reconciliation](../scripts/bootstrap/README.md#after-a-foundation-destroy) and its validation independently. Moving state to a different backend leaves the state module's literal `prevent_destroy` guards in place. Workload destruction alone cannot establish whole-platform retirement.
 
 ## Final convergence and qualification record
 
@@ -3128,7 +3115,7 @@ Check:
 - `REQUIRE_STATE_STACK_REMOTE=true` is set when missing or unreadable migrated state should fail validation.
 - workload-account reconciliation completed successfully after workload deployment, either through `plan-and-apply` or a local exact saved-plan apply.
 
-If strict workload CMK policy checks fail, first run the `Reconcile Workload Account` workflow with `plan-and-apply`, or use an exact local saved-plan handoff:
+If validation fails after successful destruction, use [post-destroy recovery](../scripts/bootstrap/README.md#recover-an-incomplete-reconciliation). For stale grants on a deployed foundation, select `workload_state=deployed` and `operation=plan-and-apply` in `Reconcile Workload Account` or use the following local saved-plan procedure.
 
 ```bash
 # Run only in the selected workload account shell; apply mode changes IAM.
@@ -3151,13 +3138,7 @@ RECONCILIATION_PLAN="${RECONCILIATION_DIR}/account-reconciliation.tfplan"
 
 For GitHub failures before OIDC configuration, confirm `ACCOUNT_ID` exists in both `<env>-plan` and `<env>` and contains the same 12-digit workload account ID.
 
-If reconciliation cannot be completed yet, run validation temporarily with:
-
-```bash
-export STRICT_WORKLOAD_CMK_POLICY_CHECKS=false
-```
-
-This keeps the checks enabled but reports stale/missing workload CMK policy references as warnings instead of failures.
+For a transitional deployed check only, set `STRICT_WORKLOAD_CMK_POLICY_CHECKS=false` on the individual validation command. This can report stale or missing workload references as warnings. It cannot establish successful cleanup.
 
 If Terraform suddenly wants to create existing bootstrap/account resources, stop and confirm the S3 backend bucket and key point to the intended state object before applying.
 

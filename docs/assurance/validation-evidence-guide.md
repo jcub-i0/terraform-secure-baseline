@@ -269,7 +269,7 @@ Workload bootstrap validation is handled separately from workload baseline valid
 | GitHub Plan/Apply Roles | Confirms workload GitHub plan/apply roles exist |
 | GitHub Trust Conditions | Confirms Plan/Apply trust policies reference the expected GitHub repository and environment subjects |
 | State Access Policies | Confirms GitHub roles reference the state bucket, state objects including `.tflock` objects, and the state CMK |
-| Workload CMK Policy Access | Confirms the GitHub Apply role references current workload-created Lambda and Secrets Manager CMK ARNs |
+| Workload CMK Policy Access | Checks the attached Plan and Apply customer-managed policy versions against the selected foundation state |
 | Image Publisher Role | When enabled or explicitly required, confirms the role exists in the active workload account and matches the Terraform output |
 | Image Publisher Trust | Confirms one `Allow` trust statement for `sts:AssumeRoleWithWebIdentity`, the workload OIDC provider, `sts.amazonaws.com`, and the exact configured branch subjects |
 | Image Publisher ECR Policy | Confirms the exact Terraform-defined ECR publication/query action set, one registry-wide `ecr:GetAuthorizationToken`, and repository-scoped access limited to `<name-prefix>-*` |
@@ -309,27 +309,14 @@ Record [object-level verification](../terraform-state-encryption.md#verify-an-ex
 
 ### Strict Workload CMK Policy Evidence
 
-`validate-bootstrap.sh` and `export-bootstrap.sh` use `STRICT_WORKLOAD_CMK_POLICY_CHECKS`.
+Record `EXPECTED_WORKLOAD_STATE` from the [bootstrap validator](../../scripts/validation/README.md#workload-cmk-policy-validation) together with the account, environment, source revision and result. The GitHub bootstrap evidence export uses `deployed` by default and offers no state selector.
 
-Default behavior:
+| Expected state | Evidence to retain |
+| --- | --- |
+| `deployed` | Both customer-managed policies reference the current `lambda_cmk_arn` and `secrets_manager_cmk_arn` in the corresponding decrypt/describe statements. Document any transitional `STRICT_WORKLOAD_CMK_POLICY_CHECKS=false` run as advisory. |
+| `destroyed` | Record successful foundation destruction, the account plan review and separate approval if applied, and the strict validation log. Confirm stable, readable workload state without managed resources or either key output, absent workload grants on both roles and retained backend access. |
 
-```bash
-STRICT_WORKLOAD_CMK_POLICY_CHECKS="${STRICT_WORKLOAD_CMK_POLICY_CHECKS:-true}"
-```
-
-| Value | Evidence Meaning |
-|---|---|
-| `true` | Stale or missing workload Lambda / Secrets Manager CMK policy references fail validation. This is the default and is recommended for client-readiness evidence. |
-| `false` | Stale or missing workload CMK policy references are reported as warnings. The checks still run; they become advisory rather than skipped. |
-
-Strict workload CMK evidence indicates that `bootstrap/<env>/account` has been reconciled with the current workload-created CMK outputs from `environments/<env>`:
-
-```text
-lambda_cmk_arn
-secrets_manager_cmk_arn
-```
-
-Set `STRICT_WORKLOAD_CMK_POLICY_CHECKS=false` only for transitional runs, early/manual GitHub workflow testing, or environments where the workload stack has not yet been reconciled back into `bootstrap/<env>/account`.
+Record deferred or failed [post-destroy reconciliation](../../scripts/bootstrap/README.md#recover-an-incomplete-reconciliation) separately. A successful Destroy alone cannot establish IAM cleanup. Neither mode establishes effective permissions across all policies. Keep raw state and binary plans out of the report.
 
 ## v1.12.0 runtime-extension evidence
 
@@ -631,7 +618,7 @@ A failed validation script may indicate:
 - Missing AWS resources
 - Incorrect account or region
 - Incorrect `CLOUD_NAME` or `NAME_PREFIX`
-- Missing current workload CMK policy references in the GitHub Apply role when strict workload CMK checks are enabled
+- Plan or Apply workload key grants inconsistent with the expected foundation state
 - Missing, colliding, or unreadable state-stack S3 backend when `REQUIRE_STATE_STACK_REMOTE=true`
 - Incorrect deployment profile assumptions
 - Incorrect control-plane account profile
@@ -790,7 +777,7 @@ Before using validation evidence for client delivery or internal sign-off:
 7. Confirm control-plane validation/evidence export was run with the control-plane profile, when applicable.
 8. Confirm security-operations validation/evidence export was run from the delegated administrator account, when applicable.
 9. Confirm `EXPECTED_GITHUB_REPOSITORY` matched the repository trusted by the GitHub OIDC roles.
-10. Confirm `STRICT_WORKLOAD_CMK_POLICY_CHECKS=true` unless advisory behavior was intentionally documented.
+10. Confirm the expected workload state and strict CMK result. Document advisory exceptions only for deployed workloads.
 11. Confirm `REQUIRE_STATE_STACK_REMOTE=true` for bootstrap and control-plane release or client-facing evidence.
 12. For publisher-enabled workloads, confirm `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true` and `EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES` matches the approved branch set.
 13. When ECS runtime security is in scope, review `validate-ecs-runtime.log` together with `validate-iam.log`, `validate-vpc-endpoints.log`, and `validate-eventbridge.log` so cluster intent, live agent/coverage state, exact ECR authority, endpoint ownership, and coverage notification routing are all represented.
