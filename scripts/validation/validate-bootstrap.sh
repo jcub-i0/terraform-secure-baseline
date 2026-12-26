@@ -33,11 +33,11 @@
 #   - Set REQUIRE_STATE_STACK_REMOTE=true to require explicit proof that the
 #     state stack backend has been migrated and is readable from S3.
 #
-#   Workload-created CMK policy validation:
-#   - By default, stale/missing workload Lambda or Secrets Manager CMK policy
-#     references fail validation.
-#   - Set STRICT_WORKLOAD_CMK_POLICY_CHECKS=false to report stale/missing
-#     workload CMK policy references as warnings instead of failures.
+#   EXPECTED_WORKLOAD_STATE defaults to deployed. Both GitHub policies must
+#   reference the current workload CMKs. Only deployed mode permits advisory
+#   workload findings with STRICT_WORKLOAD_CMK_POLICY_CHECKS=false.
+#   Destroyed mode requires verified teardown and no workload CMK grants.
+#   State bucket and state CMK access are always checked for each required role.
 #
 #   Image Publisher validation:
 #   - If image_publisher_role_github_arn is present, the role is validated even
@@ -76,6 +76,7 @@ EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:-}"
 REQUIRE_BOOTSTRAP_GITHUB_OIDC="${REQUIRE_BOOTSTRAP_GITHUB_OIDC:-true}"
 REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE="${REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE:-true}"
 REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE="${REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE:-false}"
+EXPECTED_WORKLOAD_STATE="${EXPECTED_WORKLOAD_STATE-deployed}"
 STRICT_WORKLOAD_CMK_POLICY_CHECKS="${STRICT_WORKLOAD_CMK_POLICY_CHECKS:-true}"
 REQUIRE_STATE_STACK_REMOTE="${REQUIRE_STATE_STACK_REMOTE:-false}"
 STRICT_GITHUB_SUBJECT_CHECKS="${STRICT_GITHUB_SUBJECT_CHECKS:-true}"
@@ -87,11 +88,20 @@ if [[ -z "$EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES" ]]; then
   EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES="${BRANCHES_IMAGE_PUBLISHER_GITHUB:-[\"main\"]}"
 fi
 
-# Workload-created CMK policy checks always run when workload outputs are readable.
-# By default, stale/missing workload CMK policy references fail validation because
-# they indicate the bootstrap account stack may not be reconciled with the current
-# workload-created Lambda and Secrets Manager CMK ARNs.
-# Set STRICT_WORKLOAD_CMK_POLICY_CHECKS=false to make those findings advisory.
+case "$EXPECTED_WORKLOAD_STATE" in
+  deployed) ;;
+  destroyed)
+    [[ "$EXPECTED_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] ||
+      fail "Destroyed mode requires EXPECTED_ACCOUNT_ID."
+    [[ "$REQUIRE_STATE_STACK_REMOTE" == true &&
+       "$REQUIRE_BOOTSTRAP_GITHUB_OIDC" == true &&
+       "$REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE" == true &&
+       "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" == true ]] ||
+      fail "Destroyed mode requires remote state, OIDC, Apply and strict CMK checks."
+    ;;
+  *) fail "EXPECTED_WORKLOAD_STATE must be deployed or destroyed." ;;
+esac
+
 case "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" in
   true|false)
     ;;
@@ -351,6 +361,12 @@ validate_backend_state_config() {
     success "Account and workload backends use distinct state keys"
   else
     fail "Account and workload backends use the same state key: ${account_backend_key}"
+  fi
+
+  if [[ "$EXPECTED_WORKLOAD_STATE" == destroyed ]]; then
+    [[ "$env_backend_key" == "baseline/$ENV_NAME.tfstate" &&
+       "$account_backend_key" == "bootstrap/account/$ENV_NAME.tfstate" ]] ||
+      fail "Unexpected workload or account backend key."
   fi
 
   STATE_REGION="$account_backend_region"
@@ -1280,191 +1296,159 @@ get_all_policy_documents_for_role() {
   get_inline_policy_documents_for_role "$role_name"
 }
 
-check_role_policy_contains() {
-  local role_arn="$1"
-  local role_description="$2"
-  local expected_value="$3"
-  local expected_description="$4"
-
-  if [[ -z "$expected_value" || "$expected_value" == "null" ]]; then
-    warn "${expected_description} not set. Skipping policy reference check for ${role_description}."
-    return 0
-  fi
-
-  local role_name
-  role_name="$(get_role_name_from_arn "$role_arn")"
-
-  local policy_documents
-  policy_documents="$(get_all_policy_documents_for_role "$role_name")"
-
-  local match_count
-  match_count="$(
-    echo "$policy_documents" |
-      jq -s --arg value "$expected_value" '[.. | strings | select(. == $value or contains($value))] | length'
-  )"
-
-  if [[ "$match_count" -gt 0 ]]; then
-    success "${role_description} attached/inline policy references ${expected_description}"
-  else
-    echo "$policy_documents" | jq -s .
-    fail "${role_description} attached/inline policies do not reference ${expected_description}: ${expected_value}"
-  fi
+workload_state_version() {
+  aws s3api head-object "${state_aws_args[@]}" \
+    --expected-bucket-owner "$ACTIVE_ACCOUNT_ID" \
+    --bucket "$TF_STATE_BUCKET_NAME" --key "baseline/$ENV_NAME.tfstate" \
+    --output json |
+    jq -ers --arg key "$TF_STATE_BUCKET_CMK_ARN" '
+      select(length == 1) | .[0] |
+      select(.ServerSideEncryption == "aws:kms" and .SSEKMSKeyId == $key) |
+      .VersionId | strings | select(length > 0 and . != "null")
+    '
 }
 
-role_policy_contains_value() {
-  local role_arn="$1"
-  local expected_value="$2"
+verify_destroyed_workload() {
+  local dir workspace state_key
 
-  if [[ -z "$expected_value" || "$expected_value" == "null" ]]; then
-    return 1
-  fi
+  state_key=$(terraform_output_raw "$STATE_DIR" tf_state_bucket_cmk_arn) ||
+    fail "Cannot read state stack CMK ARN."
 
-  local role_name
-  role_name="$(get_role_name_from_arn "$role_arn")"
+  [[ "$state_key" == "$TF_STATE_BUCKET_CMK_ARN" ]] ||
+    fail "State stack CMK does not match bucket encryption."
 
-  local policy_documents
-  policy_documents="$(get_all_policy_documents_for_role "$role_name")"
+  for dir in "$STATE_DIR" "$ACCOUNT_DIR" "$ENV_DIR"; do
+    workspace=$(terraform -chdir="$dir" workspace show) ||
+      fail "Cannot read workspace in $dir."
 
-  local match_count
-  match_count="$(
-    echo "$policy_documents" |
-      jq -s --arg value "$expected_value" '[.. | strings | select(. == $value or contains($value))] | length'
-  )"
+    [[ "$workspace" == default ]] ||
+      fail "Expected default workspace in $dir."
+  done
 
-  [[ "$match_count" -gt 0 ]]
+  WORKLOAD_VERSION=$(workload_state_version) ||
+    fail "Cannot verify workload state object."
+
+  terraform -chdir="$ENV_DIR" state pull |
+    jq -es '
+      length == 1 and (.[0] |
+        .version == 4 and
+        (.lineage | type == "string" and length > 0) and
+        (.resources | type == "array" and all(.[]; .mode == "data")) and
+        (.outputs | type == "object" and
+          ((has("lambda_cmk_arn") or has("secrets_manager_cmk_arn")) | not))
+      )
+    ' >/dev/null || fail "Cannot confirm workload teardown."
 }
 
-check_role_policy_contains_workload_cmk() {
-  local role_arn="$1"
-  local role_description="$2"
-  local expected_value="$3"
-  local expected_description="$4"
+resolve_workload_keys() {
+  WORKLOAD_KEYS='{}'
 
-  if [[ -z "$expected_value" || "$expected_value" == "null" ]]; then
-    local message="${expected_description} not set. Unable to check policy reference for ${role_description}."
-
-    if [[ "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" == "true" ]]; then
-      fail "$message"
-    fi
-
-    warn "$message"
+  if [[ "$EXPECTED_WORKLOAD_STATE" == destroyed ]]; then
+    verify_destroyed_workload
     return 0
   fi
 
-  if role_policy_contains_value "$role_arn" "$expected_value"; then
-    success "${role_description} attached/inline policy references ${expected_description}"
-    return 0
+  if ! WORKLOAD_KEYS=$(
+    terraform_output_json "$ENV_DIR" |
+      jq -ces --arg prefix "arn:$AWS_PARTITION:kms:$AWS_REGION:$ACTIVE_ACCOUNT_ID:key/" \
+        --arg state "$TF_STATE_BUCKET_CMK_ARN" '
+        select(length == 1) | .[0] |
+        {lambda: .lambda_cmk_arn.value, secrets: .secrets_manager_cmk_arn.value} |
+        select(all(.[]; type == "string" and startswith($prefix) and
+          . != $state and (ltrimstr($prefix) | test("^[a-zA-Z0-9-]+$"))))
+      '
+  ); then
+    [[ "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" == false ]] ||
+      fail "Cannot resolve both current workload CMK ARNs."
+
+    WORKLOAD_KEYS='{}'
+    warn "Current workload CMK ARNs unavailable. Workload grants cannot be verified."
   fi
-
-  local message="${role_description} attached/inline policies do not reference current ${expected_description}: ${expected_value}"
-
-  if [[ "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" == "true" ]]; then
-    local role_name
-    role_name="$(get_role_name_from_arn "$role_arn")"
-
-    local policy_documents
-    policy_documents="$(get_all_policy_documents_for_role "$role_name")"
-
-    echo "$policy_documents" | jq -s .
-    fail "$message"
-  fi
-
-  warn "$message"
-  warn "Re-apply bootstrap/${ENV_NAME}/account with the latest workload CMK outputs if strict least-privilege evidence is required."
-  return 0
 }
 
 check_github_role_policies() {
-  local role_arn="$1"
-  local role_description="$2"
-  local tf_state_bucket_arn="$3"
-  local tf_state_bucket_cmk_arn="$4"
+  local role_arn="$1" kind="$2"
+  local role_name policy_arn version result
 
-  check_role_policy_contains "$role_arn" "$role_description" "$tf_state_bucket_arn" "Terraform state bucket ARN"
-  check_role_policy_contains "$role_arn" "$role_description" "${tf_state_bucket_arn}/*" "Terraform state bucket object ARN including .tflock objects"
-  check_role_policy_contains "$role_arn" "$role_description" "$tf_state_bucket_cmk_arn" "Terraform state CMK ARN"
-}
+  role_name=$(get_role_name_from_arn "$role_arn")
 
-check_workload_cmk_permissions() {
-  local env_dir="$1"
-  local apply_role_arn="$2"
+  [[ "$role_arn" == "arn:$AWS_PARTITION:iam::$ACTIVE_ACCOUNT_ID:role/$role_name" &&
+     "$role_name" == *-"$ENV_NAME-github-$kind-role" ]] ||
+    fail "Unexpected GitHub $kind role ARN."
 
-  section "Checking workload-created CMK permissions on GitHub Apply role"
+  policy_arn="arn:$AWS_PARTITION:iam::$ACTIVE_ACCOUNT_ID:policy/${role_name%-role}-policy"
 
-  info "Strict workload CMK policy checks: ${STRICT_WORKLOAD_CMK_POLICY_CHECKS}"
+  aws iam list-attached-role-policies "${aws_args[@]}" \
+    --role-name "$role_name" --output json |
+    jq -es --arg arn "$policy_arn" 'length == 1 and any(.[0].AttachedPolicies[]; .PolicyArn == $arn)' \
+      >/dev/null || fail "Cannot confirm attachment of $policy_arn to $role_name."
 
-  require_directory "$env_dir"
+  version=$(aws iam get-policy "${aws_args[@]}" --policy-arn "$policy_arn" \
+    --query 'Policy.DefaultVersionId' --output text) ||
+    fail "Cannot read default version of $policy_arn."
 
-  local env_outputs_json
-  env_outputs_json="$(terraform_output_json_optional "$env_dir")"
+  require_non_empty "$version" "default version of $policy_arn"
 
-  if [[ -z "$env_outputs_json" ]]; then
-    local message="Unable to read Terraform outputs for environments/${ENV_NAME}. Run workload apply before checking workload CMK permissions."
+  result=$(
+    aws iam get-policy-version "${aws_args[@]}" --policy-arn "$policy_arn" \
+      --version-id "$version" --output json |
+      jq -er --arg version "$version" --arg kind "$kind" \
+        --arg bucket "$TF_STATE_BUCKET_ARN" --arg state "$TF_STATE_BUCKET_CMK_ARN" \
+        --arg mode "$EXPECTED_WORKLOAD_STATE" --argjson keys "$WORKLOAD_KEYS" '
+        def list: if type == "array" then . else [.] end;
 
-    if [[ "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" == "true" ]]; then
-      fail "$message"
-    fi
+        def grant($sid; $resource; $actions):
+          [.[] | select(.Sid == $sid)] ==
+          [{Sid: $sid, Effect: "Allow", Resource: [$resource], Action: ($actions | sort)}];
 
-    warn "$message"
-    return 0
-  fi
+        def state_ok:
+          ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"] as $rw |
+          grant("TerraformStateBucketList"; $bucket; ["s3:ListBucket"]) and
+          grant("TerraformStateBucketKmsAccess"; $state;
+            ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey"]) and
+          (if $kind == "plan" then
+             grant("TerraformStateObjectAccess"; $bucket + "/*"; ["s3:GetObject"]) and
+             grant("TerraformStateLockfileAccess"; $bucket + "/*.tflock"; $rw)
+           else
+             grant("TerraformStateObjectAccess"; $bucket + "/*"; $rw)
+           end);
 
-  local missing_outputs=0
+        def workload_ok:
+          ["kms:Decrypt", "kms:DescribeKey"] as $read |
+          map(select(.Sid != "TerraformStateBucketKmsAccess")) |
+          map(select(.Sid == "LambdaKmsDecrypt" or .Sid == "SecretsManagerKmsDecrypt" or
+            (.Effect == "Allow" and (has("NotAction") or
+              any(.Action[]; . == "*" or test("^kms:"; "i")))))) |
+          if $mode == "destroyed" then length == 0
+          else
+            length == 2 and ($keys | length == 2) and
+            grant("LambdaKmsDecrypt"; $keys.lambda; $read) and
+            grant("SecretsManagerKmsDecrypt"; $keys.secrets; $read)
+          end;
 
-  if terraform_output_exists "$env_outputs_json" lambda_cmk_arn; then
-    success "environments/${ENV_NAME} Terraform output exists: lambda_cmk_arn"
-  else
-    warn "Missing Terraform output in environments/${ENV_NAME}: lambda_cmk_arn"
-    missing_outputs=1
-  fi
+        .PolicyVersion |
+        select(.IsDefaultVersion == true and .VersionId == $version) |
+        .Document.Statement | arrays |
+        map(.Action |= (list | sort) | .Resource |= list) |
+        if (state_ok | not) then "state"
+        elif (workload_ok | not) then "workload"
+        else "ok" end
+      '
+  ) || fail "Cannot read or validate the default version of $policy_arn."
 
-  if terraform_output_exists "$env_outputs_json" secrets_manager_cmk_arn; then
-    success "environments/${ENV_NAME} Terraform output exists: secrets_manager_cmk_arn"
-  else
-    warn "Missing Terraform output in environments/${ENV_NAME}: secrets_manager_cmk_arn"
-    missing_outputs=1
-  fi
-
-  if [[ "$missing_outputs" -ne 0 ]]; then
-    local message="One or more workload CMK outputs are missing from environments/${ENV_NAME}."
-
-    if [[ "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" == "true" ]]; then
-      fail "$message"
-    fi
-
-    warn "$message"
-    return 0
-  fi
-
-  local lambda_cmk_arn
-  local secrets_manager_cmk_arn
-
-  lambda_cmk_arn="$(get_output_string "$env_outputs_json" lambda_cmk_arn)"
-  secrets_manager_cmk_arn="$(get_output_string "$env_outputs_json" secrets_manager_cmk_arn)"
-
-  if [[ -z "$lambda_cmk_arn" || "$lambda_cmk_arn" == "null" || "$lambda_cmk_arn" == "None" ]]; then
-    local message="Unable to resolve workload Lambda CMK ARN"
-
-    if [[ "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" == "true" ]]; then
-      fail "$message"
-    fi
-
-    warn "$message"
-  else
-    check_role_policy_contains_workload_cmk "$apply_role_arn" "Bootstrap GitHub Apply" "$lambda_cmk_arn" "workload Lambda CMK ARN"
-  fi
-
-  if [[ -z "$secrets_manager_cmk_arn" || "$secrets_manager_cmk_arn" == "null" || "$secrets_manager_cmk_arn" == "None" ]]; then
-    local message="Unable to resolve workload Secrets Manager CMK ARN"
-
-    if [[ "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" == "true" ]]; then
-      fail "$message"
-    fi
-
-    warn "$message"
-  else
-    check_role_policy_contains_workload_cmk "$apply_role_arn" "Bootstrap GitHub Apply" "$secrets_manager_cmk_arn" "workload Secrets Manager CMK ARN"
-  fi
+  case "$result" in
+    ok)
+      success "$role_name policy $version matches $EXPECTED_WORKLOAD_STATE."
+      ;;
+    workload)
+      if [[ "$EXPECTED_WORKLOAD_STATE" == deployed && "$STRICT_WORKLOAD_CMK_POLICY_CHECKS" == false ]]; then
+        warn "Cannot confirm current workload CMK grants on $role_name."
+      else
+        fail "$role_name workload CMK grants do not match $EXPECTED_WORKLOAD_STATE."
+      fi
+      ;;
+    *) fail "$role_name is missing required state bucket or state CMK grants." ;;
+  esac
 }
 
 
@@ -1516,6 +1500,7 @@ IMAGE_PUBLISHER_ROLE_ARN="$(get_output_string "$ACCOUNT_OUTPUTS_JSON" image_publ
 if [[ "$REQUIRE_BOOTSTRAP_GITHUB_OIDC" == "true" ]]; then
   require_non_empty "$PLAN_ROLE_ARN" "bootstrap GitHub plan role ARN"
   check_oidc_provider
+  resolve_workload_keys
 
   if [[ -n "$EXPECTED_GITHUB_REPOSITORY" && -z "$EXPECTED_GITHUB_PLAN_SUBJECT" ]]; then
     EXPECTED_GITHUB_PLAN_SUBJECT="repo:${EXPECTED_GITHUB_REPOSITORY}:environment:${ENV_NAME}-plan"
@@ -1523,7 +1508,7 @@ if [[ "$REQUIRE_BOOTSTRAP_GITHUB_OIDC" == "true" ]]; then
 
   section "Checking bootstrap GitHub Plan role"
   check_github_role "$PLAN_ROLE_ARN" "Bootstrap GitHub Plan" "$EXPECTED_GITHUB_PLAN_SUBJECT"
-  check_github_role_policies "$PLAN_ROLE_ARN" "Bootstrap GitHub Plan" "$TF_STATE_BUCKET_ARN" "$TF_STATE_BUCKET_CMK_ARN"
+  check_github_role_policies "$PLAN_ROLE_ARN" plan
 
   if [[ "$REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE" == "true" ]]; then
     require_non_empty "$APPLY_ROLE_ARN" "bootstrap GitHub apply role ARN"
@@ -1534,8 +1519,7 @@ if [[ "$REQUIRE_BOOTSTRAP_GITHUB_OIDC" == "true" ]]; then
 
     section "Checking bootstrap GitHub Apply role"
     check_github_role "$APPLY_ROLE_ARN" "Bootstrap GitHub Apply" "$EXPECTED_GITHUB_APPLY_SUBJECT"
-    check_github_role_policies "$APPLY_ROLE_ARN" "Bootstrap GitHub Apply" "$TF_STATE_BUCKET_ARN" "$TF_STATE_BUCKET_CMK_ARN"
-    check_workload_cmk_permissions "$ENV_DIR" "$APPLY_ROLE_ARN"
+    check_github_role_policies "$APPLY_ROLE_ARN" apply
   else
     warn "REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE is false. Skipping apply role validation."
   fi
@@ -1552,6 +1536,16 @@ if [[ "$REQUIRE_BOOTSTRAP_GITHUB_OIDC" == "true" ]]; then
   fi
 else
   warn "REQUIRE_BOOTSTRAP_GITHUB_OIDC is false. Skipping GitHub OIDC role validation."
+fi
+
+if [[ "$EXPECTED_WORKLOAD_STATE" == destroyed ]]; then
+  current_version=$(workload_state_version) ||
+    fail "Cannot recheck workload state object."
+
+  [[ "$current_version" == "$WORKLOAD_VERSION" ]] ||
+    fail "Workload state changed during validation."
+
+  success "Verified destroyed workload state and both GitHub policies."
 fi
 
 section "Bootstrap validation summary"
@@ -1573,6 +1567,7 @@ Expected GitHub plan subject:      ${EXPECTED_GITHUB_PLAN_SUBJECT:-<not checked>
 Expected GitHub apply subject:     ${EXPECTED_GITHUB_APPLY_SUBJECT:-<not checked>}
 Expected publisher branches:       ${EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES}
 Image publisher role required:     ${REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE}
+Expected workload state:           ${EXPECTED_WORKLOAD_STATE}
 Strict workload CMK policy checks: ${STRICT_WORKLOAD_CMK_POLICY_CHECKS}
 State stack remote required:       ${REQUIRE_STATE_STACK_REMOTE}
 SUMMARY
