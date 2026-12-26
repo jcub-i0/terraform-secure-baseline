@@ -23,6 +23,8 @@ locals {
     }
   ]))
 
+  fargate_platform_version = "1.4.0"
+
   image = "${local.shared.repository.repository_url}@${var.image_digest}"
 
   # Derive these independently of ecs_task to avoid an IAM dependency cycle.
@@ -102,7 +104,7 @@ locals {
         cluster         = local.shared.cluster_arn
         taskDefinition  = module.ecs_task.task_definitions[name].arn
         launchType      = "FARGATE"
-        platformVersion = "1.4.0"
+        platformVersion = local.fargate_platform_version
         count           = 1
 
         networkConfiguration = {
@@ -115,4 +117,24 @@ locals {
       }
     }
   }
+}
+
+module "ecs_schedule" {
+  source   = "../../../modules/ecs_schedule"
+  for_each = var.job_schedules
+
+  name        = "${local.shared.name_prefix}-${each.key}-scheduler"
+  environment = local.shared.environment
+  account_id  = local.shared.account_id
+
+  schedule_expression = each.value.schedule_expression
+  enabled             = each.value.enabled
+
+  cluster_arn      = local.shared.cluster_arn
+  task_definition  = module.ecs_task.task_definitions[each.key]
+  network          = local.jobs[each.key].network
+  platform_version = local.fargate_platform_version
+
+  # The task definition references the roles, but their policies attach separately.
+  depends_on = [module.ecs_workload_iam.execution_policy_ids]
 }

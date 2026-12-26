@@ -144,3 +144,24 @@ variable "database_secret_arn" {
     error_message = "Supply the synthetic application secret ARN in the foundation account and Region only when deploying the database job."
   }
 }
+
+variable "job_schedules" {
+  description = "Optional EventBridge schedules keyed by selected synthetic job name."
+
+  type = map(object({
+    schedule_expression = string
+    enabled             = optional(bool, false)
+  }))
+
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue([
+      for name, config in var.job_schedules :
+      config != null && contains(keys(local.jobs), name)
+    ])
+
+    error_message = "Each job_schedules entry must configure a job selected by foundation or foundations."
+  }
+}
