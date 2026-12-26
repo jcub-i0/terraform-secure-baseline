@@ -27,20 +27,22 @@ The [synthetic dev application](../applications/synthetic/dev/README.md) has an 
 
 | Responsibility | Long-running service | Standalone synthetic job |
 | --- | --- | --- |
-| Declaration | Foundation `ecs_services` entry | Application root with one selected foundation job |
+| Declaration | Foundation `ecs_services` entry | One key per selected job in the application root |
 | Task definition, roles, execution policy and log group | Foundation state | Application state |
 | Task security group | Foundation `ecs_service` module | Foundation `networking` module |
 | Endpoint, S3 and optional database rules | Foundation security policy | Foundation security policy |
 | Execution | ECS service maintains desired count | Trusted operator runs one registered revision |
 | Removal | Change the service configuration and review its plan | Remove the application resources while retaining the foundation |
 
-1. The foundation creates a group for each `ecs_job_networks` key before image publication. The optional `ecs_job_handoff` selects one job and one repository by key. The [`ecs_job_foundation` output](../environments/dev/outputs.tf) includes database metadata only for a job with `database_access = true`. Omitting the selector leaves the output null.
-2. The foundation operator passes only that named output to the application as `foundation`. The application combines those references with an image digest and a restricted database secret ARN. It needs no `terraform_remote_state` data source. Separate state keys in the dev bucket give independent lifecycles. Bucket and key permissions still determine which identities can read each state.
-3. Application Terraform registers a task definition and publishes [`ecs_job_launch`](../applications/synthetic/dev/outputs.tf). Its `run_task` object selects the revision ARN, cluster, private subnets and job security group. The operator reviews the request and invokes ECS directly after both applies complete. The output describes the intended launch. ECS callers can submit different network settings or container overrides, so launch authority stays with a trusted operator.
+1. The foundation creates a security group for each `ecs_job_networks` key. The `ecs_job_handoffs` map associates jobs with repository keys. The [`ecs_job_foundations` output](../environments/dev/outputs.tf) includes database metadata only for jobs with `database_access = true`.
+2. The foundation operator passes the selected entries as `foundations`. The application uses one image digest, separate security groups and individual IAM roles. `synthetic-version` sets `entry_point = ["psql"]` and `command = ["--version"]`. `synthetic-db` leaves both unset and uses the restricted database credential. The application needs no `terraform_remote_state` data source. Bucket and key permissions still determine access to the two state objects.
+3. Application Terraform registers each task definition and publishes [`ecs_job_launches`](../applications/synthetic/dev/outputs.tf). Each `run_task` object selects one revision ARN, the cluster, private subnets and that job's security group. A trusted operator reviews one request and invokes ECS directly. The output describes the intended launch. ECS callers can submit different network settings or container overrides.
 
-For the synthetic job, [check the application container and its log stream](../applications/synthetic/dev/README.md#check-completion-and-logs) after each launch. A normal run reaches `STOPPED` when the essential container exits. Use the container name to distinguish the application's exit code from the GuardDuty agent's exit code.
+For existing callers, `ecs_job_handoff` also contributes to the map and selects the singular `ecs_job_foundation` output. Both selectors must agree on any shared job's repository. At the application boundary, supply either the singular `foundation` for a database job or a nonempty `foundations` map. The singular `ecs_job_launch` is available only when a database job is deployed.
 
-When retiring the job, let active tasks finish and [remove the application resources](../applications/synthetic/dev/README.md#remove-only-the-application) first. The foundation still owns the network rules, repository and shared keys. Refresh the handoff before deploying against a rebuilt foundation.
+[Check the named container and its log stream](../applications/synthetic/dev/README.md#check-completion-and-logs) after each launch. A normal run reaches `STOPPED` when the essential container exits. Require the expected job-specific message and the application's zero exit code. The GuardDuty agent has its own exit code.
+
+Before [removing a job](../applications/synthetic/dev/README.md#remove-only-the-application), let active tasks finish and preserve required logs. Removing a deployment key deletes that job's resources, including its log group. Keep the foundation until all dependent jobs are retired. Refresh the handoff before deploying against a rebuilt foundation.
 
 ## Network placement
 
@@ -403,11 +405,11 @@ Database outputs expose non-secret RDS consumer metadata such as address, endpoi
 
 ECS services may reference explicitly approved Secrets Manager and SSM ARNs. The generic runtime does not create application database users, rotate application credentials, run schema migrations, or grant broad application AWS permissions.
 
-For the standalone job, `ecs_job_foundation.database` supplies the address, port, database name and Secrets Manager key ARN. The database operator [provisions a restricted login and separate secret](../applications/synthetic/dev/README.md#provision-the-restricted-database-credential). Pass the full secret ARN to the application. The execution role reads that secret and ECS injects its JSON fields at startup. Start a new task to pick up a changed credential.
+For `synthetic-db`, `ecs_job_foundations["synthetic-db"].database` supplies the address, port, database name and Secrets Manager key ARN. The database operator [provisions a restricted login and separate secret](../applications/synthetic/dev/README.md#provision-the-restricted-database-credential). Pass the full secret ARN to the application. The database job's execution role reads that secret and ECS injects its JSON fields at startup. Start a new task to pick up a changed credential. The version job receives no database settings, secret references or secret-key permissions.
 
 ## Application publication and release lifecycle
 
-The following release workflow applies to long-running services. The standalone job consumes a separately published digest through the [application runbook](../applications/synthetic/dev/README.md). Service artifact delivery uses `scripts/deployment/` and `.github/workflows/deploy-application.yml`.
+The following release workflow applies to long-running services. Both standalone jobs use one separately published digest through the [application runbook](../applications/synthetic/dev/README.md). Service artifact delivery uses `scripts/deployment/` and `.github/workflows/deploy-application.yml`.
 
 The implemented flow is:
 
@@ -772,7 +774,7 @@ For `minimal`, validation proves:
 
 ## Operational boundaries
 
-The standalone job runs on demand. The operator decides when to launch a new execution or retry a failed one. The application owner manages scheduling, retry policy, database logins and schema migrations. The baseline supplies no automated ECS task containment.
+Both synthetic jobs run on demand. The application creates no schedules. The operator decides when to launch a new execution or retry a failed one. The application owner manages scheduling, retry policy, database logins and schema migrations. The baseline supplies no automated ECS task containment.
 
 Plan separately for application-specific DNS and certificates, custom WAF policies, ECS Exec access and long-term image retention. The supplied task definitions target Linux Fargate.
 

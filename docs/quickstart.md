@@ -61,7 +61,7 @@ At a high level:
 | `bootstrap/<env>/state` | Two-phase bootstrap stack that creates its state bucket and CMK locally, then migrates its own state to S3 |
 | `bootstrap/<env>/account` | Creates GitHub OIDC roles for a workload environment |
 | `environments/<env>` | Deploys the workload-local security baseline |
-| [`applications/synthetic/dev`](../applications/synthetic/dev/README.md) | Registers an on-demand Fargate job in separate Terraform state |
+| [`applications/synthetic/dev`](../applications/synthetic/dev/README.md) | Registers one or both on-demand Fargate jobs in a single application state separate from the foundation |
 
 The `state` stacks are applied locally first because they create the remote backend resources that later Terraform stacks depend on. After each initial apply, its state is migrated to S3 with `scripts/bootstrap/migrate-state-stack.sh`.
 
@@ -1056,7 +1056,7 @@ validation suite and review the recovery, log delivery and WAF settings you enab
 
 Choose the deployment path that matches how the application runs.
 
-- **On-demand job.** Follow the [standalone Fargate job runbook](../applications/synthetic/dev/README.md). The dev inventory already selects a private job network and a repository. Deploy the foundation first, then pass `ecs_job_foundation` to the separate application root. Review `ecs_job_launch` before calling ECS `RunTask`. The job needs no service release PR.
+- **On-demand jobs.** Follow the [synthetic application runbook](../applications/synthetic/dev/README.md). The dev inventory declares separate private job networks and one shared repository. After foundation deployment, pass the selected `ecs_job_foundations` entries as `foundations` with one image digest. Start with `synthetic-version` to check the client without credentials. Include a restricted secret ARN only if deploying `synthetic-db` for the TLS query. Review one `ecs_job_launches` entry and submit its `run_task` object to ECS. Neither job needs a service release PR.
 - **Long-running service.** Follow the steps below when ECS should maintain the desired number of tasks. EC2 remains available for host-based workloads.
 
 The foundation reads both workload types from the tracked inventory.
@@ -1065,7 +1065,7 @@ The foundation reads both workload types from the tracked inventory.
 environments/<env>/container-workloads.auto.tfvars.json
 ```
 
-Keep all long-running services in one `ecs_services` map. Baseline derives the ECR, IAM, ALB, security policy and ECS service inputs. Merge the examples below into your inventory, preserving existing repositories, services, `ecs_job_networks` and `ecs_job_handoff`.
+Keep all long-running services in one `ecs_services` map. Baseline derives the ECR, IAM, ALB, security policy and ECS service inputs. Merge the examples below into your inventory, preserving existing repositories, services, `ecs_job_networks`, `ecs_job_handoffs` and the optional `ecs_job_handoff`.
 
 A service can be **registered but unreleased** by setting its digest to `null`:
 

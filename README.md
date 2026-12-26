@@ -121,7 +121,7 @@ Optional endpoints add AWS charges and share the existing endpoint SG access pat
 - EC2 hosting with dependency-safe first boot and scheduled patching
 - One ECS cluster per workload environment
 - Generic long-running Fargate services using digest-pinned ECR images
-- [Standalone dev Fargate job](applications/synthetic/dev/README.md) with application-owned Terraform state and operator-initiated execution
+- [Standalone dev Fargate jobs](applications/synthetic/dev/README.md) with application-owned Terraform state and on-demand execution
 - Conditional shared HTTPS Application Load Balancer
 - Separate task execution and application task IAM roles
 - Per-service task security groups and encrypted logs
@@ -377,20 +377,22 @@ validation run. Report suspected vulnerabilities through [SECURITY.md](SECURITY.
 
 ### Standalone jobs
 
-Use the [standalone Fargate job runbook](applications/synthetic/dev/README.md)
-to run a single PostgreSQL query over verified TLS from a private subnet.
-The dev foundation supplies the cluster, network, ECR repository, database
-and shared keys through `ecs_job_foundation`.
+Use the [synthetic application runbook](applications/synthetic/dev/README.md)
+to deploy either or both on-demand jobs in dev. `synthetic-version` prints
+the PostgreSQL client version. `synthetic-db` runs one read-only query over
+verified TLS. They share a pinned image and use separate security groups.
 
-1. Publish the image to ECR and supply its digest and the restricted database
-   secret ARN to the application root.
-2. Apply the application plan to register the task definition and create its
-   roles, execution policy and encrypted log group in separate Terraform state.
-3. Review `ecs_job_launch` and invoke ECS `RunTask` once. Check the application
-   container's exit code and its CloudWatch log stream.
+1. Pass the selected `ecs_job_foundations` entries to the application as
+   `foundations`. Supply one image digest and include the restricted secret
+   ARN only when deploying `synthetic-db`.
+2. Apply the reviewed application plan to register each job and create its
+   roles, execution policy and encrypted log group in separate state.
+3. Choose one entry from `ecs_job_launches`. Review its `run_task` request,
+   invoke ECS `RunTask` once and check the named container's exit code and logs.
 
-[Removing the job](applications/synthetic/dev/README.md#remove-only-the-application)
-leaves the foundation running. Shared resources continue to incur charges.
+Keep both keys deployed to run either job on demand. [Removing a job](applications/synthetic/dev/README.md#remove-only-the-application)
+deletes its logs and leaves the foundation running. Shared resources can
+continue to incur charges.
 
 ### Long-running services
 
@@ -441,7 +443,7 @@ Both logging paths are Terraform-owned and use the effective workload retention 
 
 The workload `fargate_platform_version` input defaults to `LATEST` and is passed
 through baseline to the ECS service module. Leave the development sample's
-`image_digest = null` when running only the standalone job.
+`image_digest = null` when running only standalone jobs.
 
 ### Scaling ownership
 
@@ -585,8 +587,8 @@ Archive entries use normalized `0644` modes to avoid permission-driven hash drif
 ### Application publication
 
 The application publication workflow updates long-running services. The
-[standalone job](applications/synthetic/dev/README.md) consumes its image
-digest directly in the application root.
+[standalone jobs](applications/synthetic/dev/README.md) use one published
+image digest supplied directly to the application root.
 
 ```text
 application source + Dockerfile
@@ -792,7 +794,7 @@ docs/            architecture, adoption, validation, assurance, and runtime desi
 | Document | Purpose |
 | --- | --- |
 | [`docs/quickstart.md`](docs/quickstart.md) | End-to-end deployment guide |
-| [Standalone Fargate job](applications/synthetic/dev/README.md) | Publish, register, run and remove the synthetic dev job |
+| [Standalone Fargate jobs](applications/synthetic/dev/README.md) | Publish one image, register either or both dev jobs, run one and retire jobs safely |
 | [`docs/architecture-overview.md`](docs/architecture-overview.md) | Architecture and ownership boundaries |
 | [`docs/design-principles.md`](docs/design-principles.md) | Design rationale and tradeoffs |
 | [`docs/adoption-guide.md`](docs/adoption-guide.md) | Guidance for adapting the baseline |
