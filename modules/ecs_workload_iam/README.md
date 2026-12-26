@@ -170,7 +170,7 @@ module "ecs_workload_iam" {
 
 ### Direct consumer (standalone jobs)
 
-Pass the same key ARN to each workload's `log_cmk_arn` and to `ecs_task.logs_cmk_arn`. When using the foundation's `ecs_job_foundation` output, take this value from `logging.kms_key_arn`.
+Pass the same key ARN to each workload's `log_cmk_arn` and to `ecs_task.logs_cmk_arn`. Use `ecs_job_foundations[job].logging.kms_key_arn` from the selected foundation entry, or `ecs_job_foundation.logging.kms_key_arn` for a single legacy handoff. Scope each workload's `log_group_arns` to its own group, including jobs that read no secrets.
 
 Build log-group ARNs from the consumer's naming contract. **Do not** feed `module.ecs_task.log_groups` (or `module.ecs_service.log_groups`) back into `workloads`. Those log groups are created from task inputs that already contain the role ARNs, so the reverse reference creates a Terraform dependency cycle. `ecs_task` names job log groups `/aws/ecs/<name_prefix>/jobs/<job>`:
 

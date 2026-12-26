@@ -10,6 +10,6 @@ terraform {
 }
 
 provider "aws" {
-  region              = var.foundation.primary_region
-  allowed_account_ids = [var.foundation.account_id]
+  region              = local.shared.primary_region
+  allowed_account_ids = [local.shared.account_id]
 }

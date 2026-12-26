@@ -38,16 +38,85 @@ variable "foundation" {
     })
   })
 
+  default = null
+
+  validation {
+    condition = var.foundation == null ? true : (
+      var.foundation.environment == "dev" &&
+      var.foundation.database != null &&
+      var.foundation.job_name != "synthetic-version"
+    )
+
+    error_message = "The single handoff must be a dev database job. synthetic-version is reserved for the version check."
+  }
+}
+
+variable "foundations" {
+  description = "Selected dev job handoffs from ecs_job_foundations."
+
+  type = map(object({
+    account_id     = string
+    environment    = string
+    primary_region = string
+    name_prefix    = string
+    job_name       = string
+
+    cluster = object({
+      arn  = string
+      name = string
+    })
+
+    network = object({
+      compute_private_subnet_ids = list(string)
+      security_group_id          = string
+    })
+
+    repository = object({
+      arn            = string
+      repository_url = string
+    })
+
+    logging = object({
+      kms_key_arn    = string
+      retention_days = number
+    })
+
+    guardduty_agent_ecr_repository_arn = string
+
+    database = object({
+      address                 = string
+      port                    = number
+      database_name           = string
+      secrets_manager_cmk_arn = string
+    })
+  }))
+
+  default  = {}
   nullable = false
 
   validation {
-    condition     = var.foundation.environment == "dev"
-    error_message = "The synthetic dev application requires a dev foundation."
+    condition     = var.foundation == null ? length(var.foundations) > 0 : length(var.foundations) == 0
+    error_message = "Supply either foundation or a nonempty foundations map."
   }
 
   validation {
-    condition     = var.foundation.database != null
-    error_message = "The synthetic ECS job requires foundation database connectivity."
+    condition = alltrue([
+      for name, f in var.foundations :
+      f.job_name == name && f.environment == "dev" && (
+        (name == "synthetic-db" && f.database != null) ||
+        (name == "synthetic-version" && f.database == null)
+      )
+    ])
+
+    error_message = "Select matching dev handoffs for synthetic-db with database access or synthetic-version without it."
+  }
+
+  validation {
+    condition = length(distinct(compact([
+      for f in var.foundations : f.network.security_group_id
+    ]))) == length(var.foundations)
+
+    error_message = "Each selected job needs a distinct security group."
   }
 }
 
@@ -59,17 +128,19 @@ variable "image_digest" {
 }
 
 variable "database_secret_arn" {
-  description = "Secrets Manager ARN containing the restricted synthetic application database credential."
+  description = "Restricted synthetic database credential ARN, required only for the database job."
 
-  type     = string
-  nullable = false
+  type    = string
+  default = null
 
   validation {
-    condition = startswith(
-      var.database_secret_arn,
-      "arn:${data.aws_partition.current.partition}:secretsmanager:${var.foundation.primary_region}:${var.foundation.account_id}:secret:${var.foundation.name_prefix}/applications/synthetic/"
+    condition = var.database_secret_arn == null ? !local.has_database_job : (
+      local.has_database_job && startswith(
+        var.database_secret_arn,
+        "arn:${data.aws_partition.current.partition}:secretsmanager:${local.shared.primary_region}:${local.shared.account_id}:secret:${local.shared.name_prefix}/applications/synthetic/"
+      )
     )
 
-    error_message = "The database credential must belong to the synthetic application's Secrets Manager namespace in the foundation account and Region."
+    error_message = "Supply the synthetic application secret ARN in the foundation account and Region only when deploying the database job."
   }
 }

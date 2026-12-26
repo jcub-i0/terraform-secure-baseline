@@ -1019,6 +1019,37 @@ variable "ecs_job_networks" {
   nullable = false
 }
 
+variable "ecs_job_handoff" {
+  description = "Standalone ECS job and ECR repository selected for the application foundation handoff."
+
+  type = object({
+    job_name       = string
+    repository_key = string
+  })
+
+  default = null
+}
+
+variable "ecs_job_handoffs" {
+  description = "ECR repository keys selected for standalone ECS job foundation handoffs, keyed by stable job name."
+
+  type     = map(string)
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = var.ecs_job_handoff == null ? true : (
+      lookup(
+        var.ecs_job_handoffs,
+        var.ecs_job_handoff.job_name,
+        var.ecs_job_handoff.repository_key
+      ) == var.ecs_job_handoff.repository_key
+    )
+
+    error_message = "A job selected by both ecs_job_handoff and ecs_job_handoffs must reference the same ECR repository."
+  }
+}
+
 variable "fargate_platform_version" {
   description = "AWS Fargate platform version. Defaults to the latest available platform."
   type        = string

@@ -1,51 +1,54 @@
 data "aws_partition" "current" {}
 
 locals {
-  job_name = var.foundation.job_name
-  database = var.foundation.database
+  jobs = var.foundation == null ? var.foundations : tomap({
+    (var.foundation.job_name) = var.foundation
+  })
 
-  image = "${var.foundation.repository.repository_url}@${var.image_digest}"
+  database_job_name = var.foundation == null ? "synthetic-db" : var.foundation.job_name
+  has_database_job  = contains(keys(local.jobs), local.database_job_name)
 
-  # Derive the log-group ARN independently of the task definition
-  # to avoid a circular dependency between workload IAM and ECS.
-  log_group_name = "/aws/ecs/${var.foundation.name_prefix}/jobs/${local.job_name}"
+  # The two jobs share one deployment, image and logging configuration.
+  shared = one(distinct([
+    for f in local.jobs : {
+      account_id           = f.account_id
+      primary_region       = f.primary_region
+      environment          = f.environment
+      name_prefix          = f.name_prefix
+      cluster_arn          = f.cluster.arn
+      subnets              = f.network.compute_private_subnet_ids
+      repository           = f.repository
+      logging              = f.logging
+      agent_repository_arn = f.guardduty_agent_ecr_repository_arn
+    }
+  ]))
 
-  log_group_arn = "arn:${data.aws_partition.current.partition}:logs:${var.foundation.primary_region}:${var.foundation.account_id}:log-group:${local.log_group_name}"
+  image = "${local.shared.repository.repository_url}@${var.image_digest}"
+
+  # Derive these independently of ecs_task to avoid an IAM dependency cycle.
+  log_group_arns = {
+    for name in keys(local.jobs) :
+    name => "arn:${data.aws_partition.current.partition}:logs:${local.shared.primary_region}:${local.shared.account_id}:log-group:/aws/ecs/${local.shared.name_prefix}/jobs/${name}"
+  }
 }
 
 module "ecs_workload_iam" {
   source = "../../../modules/ecs_workload_iam"
 
-  name_prefix    = var.foundation.name_prefix
-  environment    = var.foundation.environment
-  account_id     = var.foundation.account_id
-  primary_region = var.foundation.primary_region
+  name_prefix    = local.shared.name_prefix
+  environment    = local.shared.environment
+  account_id     = local.shared.account_id
+  primary_region = local.shared.primary_region
 
   workloads = {
-    (local.job_name) = {
-      ecr_repository_arns = [
-        var.foundation.repository.arn
-      ]
+    for name, f in local.jobs : name => {
+      ecr_repository_arns                 = [local.shared.repository.arn]
+      guardduty_agent_ecr_repository_arns = local.shared.agent_repository_arn[*]
+      log_group_arns                      = [local.log_group_arns[name]]
+      log_cmk_arn                         = local.shared.logging.kms_key_arn
 
-      guardduty_agent_ecr_repository_arns = (
-        var.foundation.guardduty_agent_ecr_repository_arn == null
-        ? toset([])
-        : toset([var.foundation.guardduty_agent_ecr_repository_arn])
-      )
-
-      log_group_arns = [
-        local.log_group_arn
-      ]
-
-      log_cmk_arn = var.foundation.logging.kms_key_arn
-
-      execution_secret_arns = [
-        var.database_secret_arn
-      ]
-
-      task_execution_kms_key_arns = [
-        local.database.secrets_manager_cmk_arn
-      ]
+      execution_secret_arns       = name == local.database_job_name ? [var.database_secret_arn] : []
+      task_execution_kms_key_arns = name == local.database_job_name ? [f.database.secrets_manager_cmk_arn] : []
     }
   }
 }
@@ -53,33 +56,62 @@ module "ecs_workload_iam" {
 module "ecs_task" {
   source = "../../../modules/ecs_task"
 
-  name_prefix    = var.foundation.name_prefix
-  environment    = var.foundation.environment
-  primary_region = var.foundation.primary_region
+  name_prefix    = local.shared.name_prefix
+  environment    = local.shared.environment
+  primary_region = local.shared.primary_region
 
-  logs_cmk_arn              = var.foundation.logging.kms_key_arn
-  cloudwatch_retention_days = var.foundation.logging.retention_days
+  logs_cmk_arn              = local.shared.logging.kms_key_arn
+  cloudwatch_retention_days = local.shared.logging.retention_days
 
   tasks = {
-    (local.job_name) = {
-      image  = local.image
-      cpu    = 256
-      memory = 512
+    for name, f in local.jobs : name => {
+      image       = local.image
+      cpu         = 256
+      memory      = 512
+      entry_point = name == "synthetic-version" ? ["psql"] : null
+      command     = name == "synthetic-version" ? ["--version"] : null
 
-      execution_role_arn = module.ecs_workload_iam.execution_roles[local.job_name].arn
-      task_role_arn      = module.ecs_workload_iam.task_roles[local.job_name].arn
+      execution_role_arn = module.ecs_workload_iam.execution_roles[name].arn
+      task_role_arn      = module.ecs_workload_iam.task_roles[name].arn
 
-      environment_variables = {
-        PGHOST        = local.database.address
-        PGPORT        = tostring(local.database.port)
-        PGDATABASE    = local.database.database_name
+      environment_variables = name == local.database_job_name ? {
+        PGHOST        = f.database.address
+        PGPORT        = tostring(f.database.port)
+        PGDATABASE    = f.database.database_name
         PGSSLMODE     = "verify-full"
         PGSSLROOTCERT = "/etc/ssl/certs/rds-global-bundle.pem"
-      }
+      } : {}
 
-      secrets = {
+      secrets = name == local.database_job_name ? {
         PGUSER     = "${var.database_secret_arn}:username::"
         PGPASSWORD = "${var.database_secret_arn}:password::"
+      } : {}
+    }
+  }
+}
+
+locals {
+  ecs_job_launches = {
+    for name, f in local.jobs : name => {
+      account_id     = local.shared.account_id
+      primary_region = local.shared.primary_region
+      container_name = name
+      log_group_name = module.ecs_task.log_groups[name].name
+
+      run_task = {
+        cluster         = local.shared.cluster_arn
+        taskDefinition  = module.ecs_task.task_definitions[name].arn
+        launchType      = "FARGATE"
+        platformVersion = "1.4.0"
+        count           = 1
+
+        networkConfiguration = {
+          awsvpcConfiguration = {
+            subnets        = local.shared.subnets
+            securityGroups = [f.network.security_group_id]
+            assignPublicIp = "DISABLED"
+          }
+        }
       }
     }
   }

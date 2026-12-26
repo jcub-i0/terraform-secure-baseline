@@ -183,57 +183,14 @@ output "ecs_cluster" {
   value       = module.baseline.ecs_cluster
 }
 
+output "ecs_job_foundations" {
+  description = "Selected non-secret foundation references for standalone ECS jobs, keyed by job name."
+  value       = module.baseline.ecs_job_foundations
+}
+
 output "ecs_job_foundation" {
   description = "Selected non-secret foundation references for an independently managed standalone ECS job."
-
-  value = var.ecs_job_handoff == null ? null : {
-    account_id     = data.aws_caller_identity.current.account_id
-    environment    = var.environment
-    primary_region = module.baseline.primary_region
-    name_prefix    = module.baseline.name_prefix
-    job_name       = var.ecs_job_handoff.job_name
-
-    cluster = {
-      arn  = module.baseline.ecs_cluster.arn
-      name = module.baseline.ecs_cluster.name
-    }
-
-    network = {
-      compute_private_subnet_ids = values(
-        module.baseline.network_topology.compute_private_subnet_ids_by_az
-      )
-
-      security_group_id = (
-        module.baseline.ecs_job_security_group_ids[var.ecs_job_handoff.job_name]
-      )
-    }
-
-    repository = {
-      arn = (
-        module.baseline.ecr_repositories[var.ecs_job_handoff.repository_key].arn
-      )
-
-      repository_url = (
-        module.baseline.ecr_repositories[var.ecs_job_handoff.repository_key].repository_url
-      )
-    }
-
-    logging = {
-      kms_key_arn    = module.baseline.logs_cmk_arn
-      retention_days = module.baseline.effective_cloudwatch_retention_days
-    }
-
-    guardduty_agent_ecr_repository_arn = (
-      module.baseline.guardduty_fargate_agent_ecr_repository_arn
-    )
-
-    database = var.ecs_job_networks[var.ecs_job_handoff.job_name].database_access ? {
-      address                 = module.baseline.rds_address
-      port                    = module.baseline.rds_port
-      database_name           = module.baseline.rds_database_name
-      secrets_manager_cmk_arn = module.baseline.secrets_manager_cmk_arn
-    } : null
-  }
+  value       = module.baseline.ecs_job_foundation
 }
 
 output "ecs_services" {

@@ -40,7 +40,8 @@ The job key also names the primary container, which is always `essential = true`
 | `execution_role_arn` | `string` | Required | Externally managed execution role for ECS image pulls, logging, and secret retrieval. |
 | `task_role_arn` | `string` | Required | Externally managed application role used by the job containers. |
 | `cpu_architecture` | `string` | `"X86_64"` | Task architecture; use an architecture supported by Fargate and the images, such as `ARM64`. |
-| `command` | `list(string)` | `null` | Primary command override; null omits the field and leaves the image command in effect. |
+| `entry_point` | `list(string)` | `null` | Primary executable and any fixed arguments, rendered as ECS `entryPoint`. Null omits the field. |
+| `command` | `list(string)` | `null` | Primary command or arguments, rendered as ECS `command`. Null omits the field. |
 | `environment_variables` | `map(string)` | `{}` | Primary plaintext environment variables. |
 | `secrets` | `map(string)` | `{}` | Primary environment names mapped to ECS secret `valueFrom` references, such as Secrets Manager or SSM Parameter Store ARNs. |
 | `task_volumes` | `set(string)` | `[]` | Names of task-local volumes; no EFS or host-path configuration. |
@@ -48,6 +49,8 @@ The job key also names the primary container, which is always `essential = true`
 | `ephemeral_storage_gib` | `number` | `null` | Task storage override in GiB; null omits the block and uses the platform default. |
 | `sidecars` | `map(object(...))` | `{}` | Companion containers keyed by name; schema below. |
 | `depends_on` | `list(object(...))` | `[]` | Primary-container startup prerequisites; schema below. |
+
+The two overrides are independent. Omit both to use the image's `ENTRYPOINT` and `CMD`. To run a different executable, set `entry_point` and pass arguments as separate `command` elements. Setting only `command` leaves the image's entry point in place.
 
 Each `mount_points` entry requires `source_volume` and `container_path` strings, with optional `read_only` boolean defaulting to `false`. Every `source_volume` must be declared in the job's `task_volumes`. Mounts are currently exposed only for the primary container.
 
@@ -71,7 +74,7 @@ Each job-level `depends_on` entry requires two strings: `container_name`, naming
 - `COMPLETE`: wait for the sidecar to finish, regardless of exit status.
 - `SUCCESS`: wait for the sidecar to finish with exit status zero.
 
-`COMPLETE` and `SUCCESS` require a nonessential sidecar. Only the primary can declare dependencies; sidecar-to-sidecar graphs and `HEALTHY` dependencies are not supported. There are no health-check, startup/shutdown timeout, entry-point, or sidecar mount inputs. A nonessential sidecar is not an ongoing readiness guarantee.
+`COMPLETE` and `SUCCESS` require a nonessential sidecar. Only the primary can declare dependencies. Sidecars support `command` but have no `entry_point` or mount inputs. The module provides no health checks, startup or shutdown timeouts, sidecar-to-sidecar graphs or `HEALTHY` dependencies. A nonessential sidecar is not an ongoing readiness guarantee.
 
 ## Outputs
 
@@ -112,6 +115,8 @@ module "jobs" {
       memory             = 512
       execution_role_arn = "arn:aws:iam::123456789012:role/report-execution"
       task_role_arn      = "arn:aws:iam::123456789012:role/report-task"
+      entry_point        = ["/usr/local/bin/report"]
+      command            = ["--format", "csv"]
     }
   }
 }

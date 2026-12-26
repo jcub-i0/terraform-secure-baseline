@@ -83,6 +83,10 @@ resource "aws_ecs_task_definition" "jobs" {
           }
         },
 
+        each.value.entry_point == null ? {} : {
+          entryPoint = each.value.entry_point
+        },
+
         each.value.command == null ? {} : {
           command = each.value.command
         },

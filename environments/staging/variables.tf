@@ -504,6 +504,14 @@ variable "ecs_job_handoff" {
   default = null
 }
 
+variable "ecs_job_handoffs" {
+  description = "ECR repository keys selected for standalone ECS job foundation handoffs, keyed by stable job name."
+
+  type     = map(string)
+  default  = {}
+  nullable = false
+}
+
 variable "fargate_platform_version" {
   description = "AWS Fargate platform version. Defaults to the latest available platform."
   type        = string

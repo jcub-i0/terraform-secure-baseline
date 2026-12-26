@@ -230,11 +230,11 @@ The foundation provides a shared ECS cluster, KMS-encrypted ECR repositories and
 
 ### Standalone jobs
 
-Use a job for work that runs to completion. The foundation creates a security group for each `ecs_job_networks` entry and permits database access only when requested. These rules can exist before the first task definition or service. The optional `ecs_job_handoff` selects one job and repository for the `ecs_job_foundation` output.
+Use a job for work that runs to completion. The foundation creates a security group for each `ecs_job_networks` entry and permits database access only when requested. The `ecs_job_handoffs` map selects repository keys by job name. The foundation exports the selected references in `ecs_job_foundations`, with database metadata only for jobs that have database access.
 
-The [synthetic dev application](../applications/synthetic/dev/README.md) combines that output with an image digest and a restricted database secret ARN. Its own Terraform state contains the task definition, execution role and policy, task role and encrypted log group. The application consumes the selected references without reading the foundation state.
+The [synthetic dev application](../applications/synthetic/dev/README.md) accepts either or both job entries without reading foundation state. Both use one image digest. `synthetic-version` overrides the primary entry point to run `psql --version`. `synthetic-db` uses the image defaults and requires a restricted database secret ARN. One application state owns each job's task definition, role pair, execution policy and encrypted log group.
 
-A trusted operator submits the `ecs_job_launch` request to ECS `RunTask`. No service replaces the task when it exits. Remove the application before retiring the foundation that supplies its network, repository, database and keys.
+A trusted operator selects one `ecs_job_launches` entry and submits its `run_task` request to ECS. Registration starts no tasks and creates no schedule. Let active tasks finish and remove the application before retiring the foundation that supplies its networks, repository, database and keys.
 
 ### Long-running services
 
