@@ -239,6 +239,8 @@ jobs:
         shell: bash
         env:
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE: ${{ env.TF_VAR_enable_image_publisher_role_github }}
+          EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES: ${{ env.TF_VAR_branches_image_publisher_github }}
         run: |
           set -euo pipefail
 

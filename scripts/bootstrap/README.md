@@ -148,7 +148,7 @@ Use **one** of these paths to generate an account plan.
 
 The workflow retains the saved plan artifact for one day. Its checksum manifest covers the binary plan, metadata and, in destroyed mode, `account-reconciliation.tfplan.workload.json`. Apply verifies the manifest digest from the Plan job and checks the account, mode, environment, repository, commit, run ID and attempt, Terraform version and state CMK. Keep plans and logs private. The checksums verify file integrity. GitHub Environment protection rules control approval.
 
-**Custom Image Publisher branches.** The Plan job uses `BRANCHES_IMAGE_PUBLISHER_GITHUB` (default `["main"]`) for Terraform. The Apply job does not forward a custom list to the validator, so validation can fail after the IAM update. Keep the approved trust settings. If this affects your account, use the local procedure with `EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES` set to the approved JSON array.
+**Custom Image Publisher branches.** Set `BRANCHES_IMAGE_PUBLISHER_GITHUB` in `<env>-plan` to the approved JSON array of branch names (default `["main"]`). Reconciliation checks the planned branches against that setting before approval. After Apply, the helper validates live trust against the branches stored in the reviewed plan. For local reconciliation, set `EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES` to require an independent match. The separate bootstrap evidence workflow reads the branch list from `<env>-plan`.
 
 ### Local saved-plan procedure
 

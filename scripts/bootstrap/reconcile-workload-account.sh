@@ -863,6 +863,29 @@ RESOLVED_ENVIRONMENT_APPLY_GITHUB="$(
     environment_apply_github
 )"
 
+RESOLVED_PUBLISHER_ENABLED="$(
+  get_plan_variable "$PLAN_JSON" enable_image_publisher_role_github
+)"
+
+if [[ "$RESOLVED_PUBLISHER_ENABLED" == true ]]; then
+  RESOLVED_PUBLISHER_BRANCHES="$(
+    get_plan_variable "$PLAN_JSON" branches_image_publisher_github
+  )"
+
+  EXPECTED_PUBLISHER_BRANCHES_INPUT="${EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES:-${BRANCHES_IMAGE_PUBLISHER_GITHUB:-}}"
+
+  if [[ -n "$EXPECTED_PUBLISHER_BRANCHES_INPUT" ]]; then
+    jq -en \
+      --argjson expected "$EXPECTED_PUBLISHER_BRANCHES_INPUT" \
+      --argjson planned "$RESOLVED_PUBLISHER_BRANCHES" \
+      '($expected | type == "array") and
+       (($expected | unique) == ($planned | unique))' >/dev/null ||
+      fail "Planned Image Publisher branches do not match the expected branch list"
+  fi
+elif [[ "${REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE:-false}" == true ]]; then
+  fail "The account plan disables the required Image Publisher role"
+fi
+
 if [[ "$RESOLVED_ENVIRONMENT" != "$TARGET" ]]; then
   fail \
     "Resolved environment (${RESOLVED_ENVIRONMENT}) must match target (${TARGET})"
@@ -1053,6 +1076,13 @@ else
     "STRICT_WORKLOAD_CMK_POLICY_CHECKS=true"
     "EXPECTED_WORKLOAD_STATE=${WORKLOAD_STATE}"
   )
+
+  if [[ "$RESOLVED_PUBLISHER_ENABLED" == true ]]; then
+    VALIDATION_ENV+=(
+      "REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true"
+      "EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES=${RESOLVED_PUBLISHER_BRANCHES}"
+    )
+  fi
 
   if [[ "$WORKLOAD_STATE" == destroyed ]]; then
     VALIDATION_ENV+=(
