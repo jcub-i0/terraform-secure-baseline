@@ -1,6 +1,6 @@
 name: Reconcile Workload Account
 
-run-name: Workload account reconciliation - ${{ inputs.environment }} - ${{ inputs.operation }}
+run-name: Reconcile - ${{ inputs.environment }} - ${{ inputs.workload_state }} - ${{ inputs.operation }}
 
 on:
   workflow_dispatch:
@@ -23,6 +23,12 @@ on:
         options:
           - plan-only
           - plan-and-apply
+      workload_state:
+        description: "Expected foundation state (destroyed requires verified teardown)"
+        required: true
+        default: deployed
+        type: choice
+        options: [deployed, destroyed]
   workflow_call:
     inputs:
       environment:
@@ -30,9 +36,14 @@ on:
         required: true
         type: string
       operation:
-        description: "Reconciliation operation: plan or apply"
+        description: "Reconciliation operation: plan-only or plan-and-apply"
         required: false
         default: "plan-only"
+        type: string
+      workload_state:
+        description: "Expected foundation state"
+        required: false
+        default: deployed
         type: string
 
 permissions:
@@ -40,10 +51,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: reconcile-workload-account-${{ inputs.environment }}
+  # Apply and Destroy already hold terraform-workload-<env> while calling us.
+  group: >-
+    ${{ (github.workflow == 'Terraform Apply' || github.workflow == 'Terraform Destroy')
+    && 'reconcile-workload-account' || 'terraform-workload' }}-${{ inputs.environment }}
   cancel-in-progress: false
 
 env:
+  WORKLOAD_STATE: ${{ inputs.workload_state }}
   AWS_PAGER: ""
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"
@@ -88,12 +103,23 @@ jobs:
               ;;
           esac
 
+          case "$WORKLOAD_STATE" in
+            deployed|destroyed) ;;
+            *)
+              echo "::error::Expected workload_state deployed or destroyed."
+              exit 1
+              ;;
+          esac
+
   reconcile-plan:
     name: Plan ${{ inputs.environment }} account reconciliation
     needs: validate-request
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: ${{ format('{0}-plan', inputs.environment) }}
+
+    outputs:
+      manifest_sha256: ${{ steps.saved_plan.outputs.manifest_sha256 }}
 
     env:
       CLOUD_NAME: ${{ vars.CLOUD_NAME }}
@@ -209,9 +235,12 @@ jobs:
           terraform_wrapper: false
 
       - name: Generate saved workload account reconciliation plan
+        id: saved_plan
         shell: bash
         env:
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE: ${{ env.TF_VAR_enable_image_publisher_role_github }}
+          EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES: ${{ env.TF_VAR_branches_image_publisher_github }}
         run: |
           set -euo pipefail
 
@@ -226,6 +255,7 @@ jobs:
 
           ./scripts/bootstrap/reconcile-workload-account.sh \
             "${TARGET_ENVIRONMENT}" \
+            --workload-state="${WORKLOAD_STATE}" \
             --plan-file="${PLAN_FILE}" \
             2>&1 | tee "${PLAN_LOG_FILE}"
 
@@ -240,6 +270,8 @@ jobs:
 
           jq -n \
             --arg environment "${TARGET_ENVIRONMENT}" \
+            --arg workload_state "$WORKLOAD_STATE" \
+            --arg account_id "$EXPECTED_ACCOUNT_ID" \
             --arg commit_sha "${GITHUB_SHA}" \
             --arg state_cmk_arn "${TF_VAR_tf_state_bucket_cmk_arn}" \
             --arg repository "${GITHUB_REPOSITORY}" \
@@ -248,6 +280,8 @@ jobs:
             --arg terraform_version "${TERRAFORM_CLI_VERSION}" \
             '{
               environment: $environment,
+              workload_state: $workload_state,
+              account_id: $account_id,
               commit_sha: $commit_sha,
               state_cmk_arn: $state_cmk_arn,
               repository: $repository,
@@ -258,7 +292,19 @@ jobs:
 
           (
             cd "${PLAN_ARTIFACT_PATH}"
-            sha256sum "${PLAN_FILE_NAME}" > "${PLAN_FILE_NAME}.sha256"
+
+            files=("$PLAN_FILE_NAME" "$PLAN_METADATA_FILE_NAME")
+
+            if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+              test -s "$PLAN_FILE_NAME.workload.json"
+              files+=("$PLAN_FILE_NAME.workload.json")
+            fi
+
+            sha256sum "${files[@]}" > "$PLAN_FILE_NAME.sha256"
+
+            digest=$(sha256sum < "$PLAN_FILE_NAME.sha256")
+
+            echo "manifest_sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
           )
 
       - name: Publish reconciliation plan summary
@@ -276,6 +322,7 @@ jobs:
             echo
             echo "- Environment: \`${{ inputs.environment }}\`"
             echo "- Requested operation: \`${{ inputs.operation }}\`"
+            echo "- Expected workload state: \`${WORKLOAD_STATE}\`"
             echo "- GitHub Environment: \`${{ format('{0}-plan', inputs.environment) }}\`"
             echo "- AWS Region: \`${AWS_REGION:-<not resolved>}\`"
             echo "- Expected AWS Account ID: \`${EXPECTED_ACCOUNT_ID:-<not resolved>}\`"
@@ -443,6 +490,8 @@ jobs:
 
       - name: Verify saved reconciliation plan
         shell: bash
+        env:
+          EXPECTED_MANIFEST_SHA256: ${{ needs.reconcile-plan.outputs.manifest_sha256 }}
         run: |
           set -euo pipefail
 
@@ -455,11 +504,17 @@ jobs:
 
           (
             cd "${PLAN_ARTIFACT_PATH}"
-            sha256sum --check "${PLAN_FILE_NAME}.sha256"
+
+            printf '%s  %s\n' "${EXPECTED_MANIFEST_SHA256:?Missing plan manifest digest}" \
+              "$PLAN_FILE_NAME.sha256" | sha256sum --check --strict -
+
+            sha256sum --check --strict "$PLAN_FILE_NAME.sha256"
           )
 
           jq -e \
             --arg environment "${{ inputs.environment }}" \
+            --arg workload_state "$WORKLOAD_STATE" \
+            --arg account_id "$EXPECTED_ACCOUNT_ID" \
             --arg commit_sha "${GITHUB_SHA}" \
             --arg state_cmk_arn "${TF_VAR_tf_state_bucket_cmk_arn}" \
             --arg repository "${GITHUB_REPOSITORY}" \
@@ -468,6 +523,8 @@ jobs:
             --arg terraform_version "${TERRAFORM_VERSION}" \
             '
               .environment == $environment and
+              .workload_state == $workload_state and
+              .account_id == $account_id and
               .commit_sha == $commit_sha and
               .state_cmk_arn == $state_cmk_arn and
               .repository == $repository and
@@ -541,6 +598,7 @@ jobs:
 
           ./scripts/bootstrap/reconcile-workload-account.sh \
             "${TARGET_ENVIRONMENT}" \
+            --workload-state="${WORKLOAD_STATE}" \
             --apply-plan="${PLAN_FILE}" \
             --auto-approve \
             2>&1 | tee "${RECONCILIATION_LOG}"
@@ -555,6 +613,7 @@ jobs:
             echo "# Workload Account Reconciliation Apply"
             echo
             echo "- Environment: \`${{ inputs.environment }}\`"
+            echo "- Expected workload state: \`${WORKLOAD_STATE}\`"
             echo "- GitHub Environment: \`${{ inputs.environment }}\`"
             echo "- AWS Region: \`${AWS_REGION:-<not resolved>}\`"
             echo "- Expected AWS Account ID: \`${EXPECTED_ACCOUNT_ID:-<not resolved>}\`"

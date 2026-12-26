@@ -11,8 +11,7 @@ source "${SCRIPT_DIR}/lib/common.sh"
 usage() {
   cat <<'USAGE'
 This script requires GitHub OIDC and the GitHub Apply role to be enabled.
-It reconciles workload-created CMK permissions into the existing GitHub
-Apply role.
+It reconciles workload key permissions in the GitHub Plan and Apply policies.
 
 Usage:
   reconcile-workload-account.sh <dev|staging|prod> [options]
@@ -64,6 +63,11 @@ Terraform input requirements:
     secrets_manager_cmk_arn
 
 Options:
+  --workload-state <deployed|destroyed>
+                        Default: deployed. Cleanup requires EXPECTED_ACCOUNT_ID
+                        and verified empty workload state. Keep the saved plan
+                        and its .workload.json file together. Cleanup forbids
+                        --skip-validation and unattended fresh applies.
   --apply               Apply the generated Terraform plan.
                         Without this option, the script is plan-only.
   --plan-file <path>    Save the generated Terraform plan at this path.
@@ -206,6 +210,155 @@ validate_kms_arn() {
   success "${description} is a valid, enabled customer-managed KMS key"
 }
 
+state_version() {
+  aws s3api head-object --region "$STATE_REGION" \
+    --expected-bucket-owner "$ACTIVE_ACCOUNT_ID" \
+    --bucket "$STATE_BUCKET" --key "$1" --output json |
+    jq -ers --arg key "$BACKEND_CMK_ARN" '
+      select(length == 1) | .[0] |
+      select(.ServerSideEncryption == "aws:kms" and .SSEKMSKeyId == $key)
+      | .VersionId | strings | select(length > 0 and . != "null")
+    '
+}
+
+verify_destroyed_workload() {
+  local dir current workspace
+
+  for dir in "$ENV_DIR" "$ACCOUNT_DIR"; do
+    workspace=$(terraform -chdir="$dir" workspace show) ||
+      fail "Cannot read workspace in $dir"
+    [[ "$workspace" == default ]] ||
+      fail "Expected the default workspace in $dir"
+  done
+
+  terraform -chdir="$ENV_DIR" state pull |
+    jq -es '
+      length == 1 and (.[0] |
+        .version == 4 and
+        (.lineage | type == "string" and length > 0) and
+        (.resources | type == "array" and all(.[]; .mode == "data")) and
+        (.outputs | type == "object" and
+          ((has("lambda_cmk_arn") or has("secrets_manager_cmk_arn")) | not))
+      )
+    ' >/dev/null || fail "Cannot confirm workload teardown"
+
+  current=$(state_version "$WORKLOAD_KEY") ||
+    fail "Cannot verify workload state version"
+
+  [[ "$current" == "$WORKLOAD_VERSION" ]] ||
+    fail "Workload state changed. Discard the plan."
+}
+
+validate_cleanup_plan() {
+  jq -e --arg key "$BACKEND_CMK_ARN" \
+    --arg prefix "arn:$PARTITION:kms:$AWS_REGION:$ACTIVE_ACCOUNT_ID:key/" '
+    def list:
+      if type == "array" then . else [.] end;
+
+    def workload:
+      .Sid == "LambdaKmsDecrypt" or
+      .Sid == "SecretsManagerKmsDecrypt";
+
+    def normalized:
+      .Statement |= (
+        map(
+          .Action |= (list | sort) |
+          .Resource |= (list | sort)
+        ) |
+        sort_by(.Sid)
+      );
+
+    def safe_policy:
+      .change as $c |
+      ($c.before.policy | fromjson | normalized) as $old |
+      ($c.after.policy | fromjson | normalized) as $new |
+
+      ($c.actions == ["update"] or $c.actions == ["no-op"]) and
+      (($c.before | del(.policy)) == ($c.after | del(.policy))) and
+      ([$c.after_unknown | .. | select(. == true)] == []) and
+
+      all($old.Statement[] | select(workload);
+        .Effect == "Allow" and
+        .Action == ["kms:Decrypt","kms:DescribeKey"] and
+        (.Resource | length) == 1 and
+        .Resource[0] != $key and
+        (.Resource[0] |
+          startswith($prefix) and (test("[*?]") | not))
+      ) and
+
+      any($new.Statement[];
+        .Sid == "TerraformStateBucketKmsAccess" and
+        .Effect == "Allow" and
+        .Resource == [$key]
+      ) and
+
+      ($old | .Statement |= map(select(workload | not))) == $new;
+
+    [
+      "module.platform_github_iam[0].aws_iam_policy.github_plan",
+      "module.platform_github_iam[0].aws_iam_policy.github_apply[0]"
+    ] as $allowed |
+
+    def target:
+      .address as $a | ($allowed | index($a)) != null;
+
+    .complete == true and
+    .errored == false and
+
+    (.variables.lambda_cmk_arn == {"value":null}) and
+    (.variables.secrets_manager_cmk_arn == {"value":null}) and
+
+    ((.deferred_changes // []) == []) and
+    ((.action_invocations // []) == []) and
+
+    all(.resource_drift[]?; .mode == "data") and
+    all(.output_changes[]?; .actions == ["no-op"]) and
+
+    ([.resource_changes[] | select(target) | .address] | sort)
+      == ($allowed | sort) and
+
+    all(.resource_changes[];
+      .previous_address == null and
+      .change.importing == null and
+
+      (if target then
+         safe_policy
+       elif .mode == "data" then
+         .change.actions == ["read"] or
+         .change.actions == ["no-op"]
+       else
+         .change.actions == ["no-op"]
+       end)
+    )
+  ' "$PLAN_JSON" >/dev/null ||
+    fail "Plan exceeds the permitted workload CMK cleanup"
+}
+
+cleanup_context() {
+  local digest
+
+  digest=$(sha256sum < "$PLAN_FILE") ||
+    fail "Cannot hash the account plan"
+
+  jq -cnS \
+    --arg env "$TARGET" \
+    --arg account "$ACTIVE_ACCOUNT_ID" \
+    --arg bucket "$STATE_BUCKET" \
+    --arg key "$WORKLOAD_KEY" \
+    --arg version "$WORKLOAD_VERSION" \
+    --arg sha "${digest%% *}" '
+      {
+        workload_state: "destroyed",
+        environment: $env,
+        account: $account,
+        bucket: $bucket,
+        key: $key,
+        version_id: $version,
+        plan_sha256: $sha
+      }
+    '
+}
+
 TARGET="${1:-}"
 
 if [[ -z "$TARGET" ]]; then
@@ -223,6 +376,7 @@ esac
 require_env_name "$TARGET"
 shift
 
+WORKLOAD_STATE=deployed
 APPLY=false
 AUTO_APPROVE=false
 SKIP_VALIDATION=false
@@ -233,6 +387,15 @@ VAR_FILE_PATHS=()
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
+    --workload-state)
+      [[ $# -ge 2 ]] || fail "--workload-state requires deployed or destroyed"
+      WORKLOAD_STATE="$2"
+      shift 2
+      ;;
+    --workload-state=*)
+      WORKLOAD_STATE="${1#*=}"
+      shift
+      ;;
     --apply)
       APPLY=true
       shift
@@ -341,6 +504,24 @@ fi
 if [[ -n "$APPLY_PLAN_PATH" && "${#TERRAFORM_INPUT_ARGS[@]}" -gt 0 ]]; then
   fail "--apply-plan cannot be combined with --var or --var-file"
 fi
+
+case "$WORKLOAD_STATE" in
+  deployed) ;;
+  destroyed)
+    require_command sha256sum
+    umask 077
+    require_non_empty "${EXPECTED_ACCOUNT_ID:-}" "EXPECTED_ACCOUNT_ID"
+    [[ "${TF_WORKSPACE:-default}" == default ]] || fail "Use the default workspace"
+    [[ "$SKIP_VALIDATION" == false ]] || fail "Cleanup requires strict validation"
+
+    if [[ "$AUTO_APPROVE" == true && -z "$APPLY_PLAN_PATH" ]]; then
+      fail "Noninteractive cleanup requires a reviewed saved plan"
+    fi
+    ;;
+  *) fail "Expected --workload-state deployed or destroyed" ;;
+esac
+
+info "Expected workload state: $WORKLOAD_STATE"
 
 section "Workload account reconciliation: ${TARGET}"
 
@@ -482,6 +663,34 @@ else
     "EXPECTED_ACCOUNT_ID is not set. The active account will still be checked against both CMK ARNs."
 fi
 
+if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+  [[ "$BACKEND_CMK_ARN" =~ ^arn:([^:]+):kms:([^:]+):([0-9]{12}):key/.+$ ]] ||
+    fail "Expected a full state key ARN"
+
+  PARTITION="${BASH_REMATCH[1]}"
+
+  [[ "${BASH_REMATCH[2]}" == "$STATE_REGION" &&
+     "${BASH_REMATCH[3]}" == "$ACTIVE_ACCOUNT_ID" ]] ||
+    fail "State key account or Region mismatch"
+
+  STATE_BUCKET=$(get_backend_string_value "$ENV_BACKEND" bucket)
+  WORKLOAD_KEY=$(get_backend_string_value "$ENV_BACKEND" key)
+  ACCOUNT_KEY=$(get_backend_string_value "$ACCOUNT_BACKEND" key)
+
+  require_non_empty "$STATE_BUCKET" "workload state bucket"
+
+  [[ "$STATE_BUCKET" == "$(get_backend_string_value "$ACCOUNT_BACKEND" bucket)" &&
+     "$WORKLOAD_KEY" == "baseline/$TARGET.tfstate" &&
+     "$ACCOUNT_KEY" == "bootstrap/account/$TARGET.tfstate" ]] ||
+    fail "Unexpected workload or account backend"
+
+  WORKLOAD_VERSION=$(state_version "$WORKLOAD_KEY") ||
+    fail "Cannot verify existing workload state"
+
+  state_version "$ACCOUNT_KEY" >/dev/null ||
+    fail "Cannot verify existing account state"
+fi
+
 section "Initializing Terraform roots"
 
 info "Initializing workload Terraform root"
@@ -506,28 +715,25 @@ fi
 
 success "Bootstrap account Terraform root initialized"
 
-section "Resolving workload-created CMK outputs"
+if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+  verify_destroyed_workload
 
-LAMBDA_CMK_ARN="$(
-  get_required_terraform_output \
-    "$ENV_DIR" \
-    "lambda_cmk_arn"
-)"
+  LAMBDA_CMK_ARN="<removed>"
+  SECRETS_MANAGER_CMK_ARN="<removed>"
+else
+  section "Resolving workload-created CMK outputs"
 
-SECRETS_MANAGER_CMK_ARN="$(
-  get_required_terraform_output \
-    "$ENV_DIR" \
-    "secrets_manager_cmk_arn"
-)"
+  LAMBDA_CMK_ARN=$(
+    get_required_terraform_output "$ENV_DIR" lambda_cmk_arn
+  )
 
-success "Resolved workload-created CMK outputs"
-info "Lambda CMK ARN: ${LAMBDA_CMK_ARN}"
-info "Secrets Manager CMK ARN: ${SECRETS_MANAGER_CMK_ARN}"
+  SECRETS_MANAGER_CMK_ARN=$(
+    get_required_terraform_output "$ENV_DIR" secrets_manager_cmk_arn
+  )
 
-section "Validating workload-created CMKs"
-
-validate_kms_arn "$LAMBDA_CMK_ARN" "Lambda CMK"
-validate_kms_arn "$SECRETS_MANAGER_CMK_ARN" "Secrets Manager CMK"
+  validate_kms_arn "$LAMBDA_CMK_ARN" "Lambda CMK"
+  validate_kms_arn "$SECRETS_MANAGER_CMK_ARN" "Secrets Manager CMK"
+fi
 
 TEMP_DIR="$(mktemp -d)"
 PLAN_JSON="${TEMP_DIR}/${TARGET}-account-reconciliation.json"
@@ -560,16 +766,31 @@ else
 
   section "Generating bootstrap account reconciliation plan"
 
+  if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+    printf '%s\n' \
+      '{"lambda_cmk_arn":null,"secrets_manager_cmk_arn":null}' \
+      > "$TEMP_DIR/cleanup.tfvars.json"
+
+    TERRAFORM_INPUT_ARGS+=("-var-file=$TEMP_DIR/cleanup.tfvars.json")
+  else
+    TERRAFORM_INPUT_ARGS+=(
+      "-var=lambda_cmk_arn=$LAMBDA_CMK_ARN"
+      "-var=secrets_manager_cmk_arn=$SECRETS_MANAGER_CMK_ARN"
+    )
+  fi
+
   terraform -chdir="$ACCOUNT_DIR" plan \
     -input=false \
     -no-color \
     -lock-timeout=5m \
     "${TERRAFORM_INPUT_ARGS[@]}" \
-    -var="lambda_cmk_arn=${LAMBDA_CMK_ARN}" \
-    -var="secrets_manager_cmk_arn=${SECRETS_MANAGER_CMK_ARN}" \
     -out="$PLAN_FILE"
 
   success "Terraform reconciliation plan generated: ${PLAN_FILE}"
+fi
+
+if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+  CLEANUP_CONTEXT=$(cleanup_context)
 fi
 
 terraform -chdir="$ACCOUNT_DIR" show \
@@ -642,17 +863,28 @@ RESOLVED_ENVIRONMENT_APPLY_GITHUB="$(
     environment_apply_github
 )"
 
-RESOLVED_LAMBDA_CMK_ARN="$(
-  get_plan_variable \
-    "$PLAN_JSON" \
-    lambda_cmk_arn
+RESOLVED_PUBLISHER_ENABLED="$(
+  get_plan_variable "$PLAN_JSON" enable_image_publisher_role_github
 )"
 
-RESOLVED_SECRETS_MANAGER_CMK_ARN="$(
-  get_plan_variable \
-    "$PLAN_JSON" \
-    secrets_manager_cmk_arn
-)"
+if [[ "$RESOLVED_PUBLISHER_ENABLED" == true ]]; then
+  RESOLVED_PUBLISHER_BRANCHES="$(
+    get_plan_variable "$PLAN_JSON" branches_image_publisher_github
+  )"
+
+  EXPECTED_PUBLISHER_BRANCHES_INPUT="${EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES:-${BRANCHES_IMAGE_PUBLISHER_GITHUB:-}}"
+
+  if [[ -n "$EXPECTED_PUBLISHER_BRANCHES_INPUT" ]]; then
+    jq -en \
+      --argjson expected "$EXPECTED_PUBLISHER_BRANCHES_INPUT" \
+      --argjson planned "$RESOLVED_PUBLISHER_BRANCHES" \
+      '($expected | type == "array") and
+       (($expected | unique) == ($planned | unique))' >/dev/null ||
+      fail "Planned Image Publisher branches do not match the expected branch list"
+  fi
+elif [[ "${REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE:-false}" == true ]]; then
+  fail "The account plan disables the required Image Publisher role"
+fi
 
 if [[ "$RESOLVED_ENVIRONMENT" != "$TARGET" ]]; then
   fail \
@@ -683,14 +915,27 @@ if [[ "$RESOLVED_TF_STATE_BUCKET_CMK_ARN" != "$BACKEND_CMK_ARN" ]]; then
     "Resolved tf_state_bucket_cmk_arn does not match the backend state CMK ARN"
 fi
 
-if [[ "$RESOLVED_LAMBDA_CMK_ARN" != "$LAMBDA_CMK_ARN" ]]; then
-  fail \
-    "Resolved lambda_cmk_arn does not match the workload Terraform output"
-fi
+if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+  [[ "$RESOLVED_TF_STATE_BUCKET_ARN" == "arn:$PARTITION:s3:::$STATE_BUCKET" ]] ||
+    fail "Account IAM and backend buckets differ"
 
-if [[ "$RESOLVED_SECRETS_MANAGER_CMK_ARN" != "$SECRETS_MANAGER_CMK_ARN" ]]; then
-  fail \
-    "Resolved secrets_manager_cmk_arn does not match the workload Terraform output"
+  validate_cleanup_plan
+
+  if [[ -n "$APPLY_PLAN_PATH" ]]; then
+    require_file "$PLAN_FILE.workload.json"
+
+    jq -es \
+      --argjson expected "$CLEANUP_CONTEXT" \
+      '. == [$expected]' \
+      "$PLAN_FILE.workload.json" >/dev/null ||
+      fail "Saved cleanup context changed"
+  fi
+else
+  [[ "$(get_plan_variable "$PLAN_JSON" lambda_cmk_arn)" == "$LAMBDA_CMK_ARN" ]] ||
+    fail "Plan Lambda CMK differs from workload output"
+
+  [[ "$(get_plan_variable "$PLAN_JSON" secrets_manager_cmk_arn)" == "$SECRETS_MANAGER_CMK_ARN" ]] ||
+    fail "Plan Secrets Manager CMK differs from workload output"
 fi
 
 RESOLVED_GITHUB_REPOSITORY="${RESOLVED_OWNER_GITHUB}/${RESOLVED_REPO_GITHUB}"
@@ -702,6 +947,10 @@ if [[ -n "$EXPECTED_GITHUB_REPOSITORY_INPUT" &&
 fi
 
 EXPECTED_GITHUB_REPOSITORY="$RESOLVED_GITHUB_REPOSITORY"
+
+if [[ "$WORKLOAD_STATE" == destroyed && -z "$APPLY_PLAN_PATH" ]]; then
+  printf '%s\n' "$CLEANUP_CONTEXT" > "$PLAN_FILE.workload.json"
+fi
 
 success "Resolved account-stack Terraform inputs passed reconciliation checks"
 info "Cloud name: ${RESOLVED_CLOUD_NAME}"
@@ -766,6 +1015,7 @@ Apply the exact saved plan with:
   AWS_REGION=${AWS_REGION} \\
   EXPECTED_ACCOUNT_ID=${ACTIVE_ACCOUNT_ID} \\
   ./scripts/bootstrap/reconcile-workload-account.sh ${TARGET} \\
+    --workload-state="${WORKLOAD_STATE}" \\
     --apply-plan="${PLAN_FILE}"
 
 NEXT_STEPS
@@ -776,7 +1026,8 @@ Rerun with --apply and reuse the same --var and --var-file options, if any:
   AWS_PROFILE=${AWS_PROFILE:-<profile>} \\
   AWS_REGION=${AWS_REGION} \\
   EXPECTED_ACCOUNT_ID=${ACTIVE_ACCOUNT_ID} \\
-  ./scripts/bootstrap/reconcile-workload-account.sh ${TARGET} --apply
+  ./scripts/bootstrap/reconcile-workload-account.sh ${TARGET} \\
+    --workload-state="${WORKLOAD_STATE}" --apply
 
 NEXT_STEPS
   fi
@@ -794,6 +1045,13 @@ if [[ "$AUTO_APPROVE" != "true" ]]; then
 fi
 
 section "Applying bootstrap account reconciliation plan"
+
+if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+  [[ "$(cleanup_context)" == "$CLEANUP_CONTEXT" ]] ||
+    fail "Account plan changed after review"
+
+  verify_destroyed_workload
+fi
 
 terraform -chdir="$ACCOUNT_DIR" apply \
   -input=false \
@@ -816,7 +1074,22 @@ else
     "EXPECTED_GITHUB_REPOSITORY=${EXPECTED_GITHUB_REPOSITORY}"
     "REQUIRE_STATE_STACK_REMOTE=true"
     "STRICT_WORKLOAD_CMK_POLICY_CHECKS=true"
+    "EXPECTED_WORKLOAD_STATE=${WORKLOAD_STATE}"
   )
+
+  if [[ "$RESOLVED_PUBLISHER_ENABLED" == true ]]; then
+    VALIDATION_ENV+=(
+      "REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true"
+      "EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES=${RESOLVED_PUBLISHER_BRANCHES}"
+    )
+  fi
+
+  if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+    VALIDATION_ENV+=(
+      "REQUIRE_BOOTSTRAP_GITHUB_OIDC=true"
+      "REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE=true"
+    )
+  fi
 
   if [[ -n "$AWS_PROFILE" ]]; then
     VALIDATION_ENV+=("AWS_PROFILE=${AWS_PROFILE}")

@@ -323,7 +323,9 @@ Examples of changes that should not require this stack:
 
 ## Validation and reconciliation evidence
 
-Use [validate-bootstrap.sh](../../../scripts/validation/validate-bootstrap.sh) after the workload and account inputs are reconciled. This local example assumes a selected named profile and initialized roots; `${VAR:?message}` requires a non-empty variable and prints the message rather than running the command when missing. Presence checks do not validate correctness.
+After successful foundation destruction, use [post-destroy reconciliation](../../../scripts/bootstrap/README.md#after-a-foundation-destroy) to remove only the obsolete Lambda and Secrets Manager grants from the Plan and Apply policies. Keep this stack in place. Use [destroyed-mode validation](../../../scripts/validation/README.md#verify-a-destroyed-foundation) while the foundation is absent.
+
+Use [validate-bootstrap.sh](../../../scripts/validation/validate-bootstrap.sh) after the workload and account inputs are reconciled. This deployed-mode example assumes a selected named profile and initialized roots; `${VAR:?message}` requires a non-empty variable and prints the message rather than running the command when missing. Presence checks do not validate correctness.
 
 ```bash
 AWS_PROFILE="${AWS_PROFILE:?Set the dev profile}" \

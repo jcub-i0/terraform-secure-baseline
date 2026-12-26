@@ -123,58 +123,77 @@ Follow the [state encryption runbook](../../docs/terraform-state-encryption.md) 
 
 ## Workload Account Reconciliation
 
-Use `reconcile-workload-account.sh` after applying `environments/<env>` when GitHub OIDC is enabled. The helper resolves current workload-created Lambda and Secrets Manager CMKs, validates account/region/repository context, and produces or applies a reviewable `bootstrap/<env>/account` plan.
+The [reconciliation helper](reconcile-workload-account.sh) plans changes in `bootstrap/<env>/account` for `dev`, `staging` or `prod`. Choose the mode from the state of the **foundation** in `environments/<env>`. Removing an application or disabling a schedule leaves the foundation deployed.
 
-Run from the repository root with the account root's normal Terraform inputs in place. Every mode initializes both the workload and account backends with the same exported state key. Keep it set through `--apply-plan`. The workload Lambda and Secrets Manager keys serve separate purposes.
+| Foundation | GitHub `workload_state` / local `--workload-state` | What to review |
+| --- | --- | --- |
+| Applied or rebuilt | `deployed` (default) | The Plan and Apply policies must use the current `lambda_cmk_arn` and `secrets_manager_cmk_arn` outputs. Review the whole account plan for unrelated changes. |
+| Successfully destroyed, bootstrap retained | `destroyed` | Remove only obsolete workload key grants. A no-change plan is valid if both policies are already clean. |
+| Failed or partial Destroy, missing state, or uncertain ownership | Stop | Resolve the failed operation or restore verified access to the correct state before selecting a mode. |
+
+### After a foundation destroy
+
+Keep the GitHub roles and workload grants available through the final Destroy. [Post-destroy reconciliation](https://github.com/jcub-i0/terraform-secure-baseline/issues/978) leaves the account and state roots in place. It does not delete keys, retire a backend or prove all AWS resources are gone.
+
+Use **one** of these paths to generate an account plan.
+
+- **Planned teardown.** In [Terraform Destroy](../../.github/workflows/terraform-destroy.yml), select `reconcile_workload_account=true` (default `false`). After a successful `terraform-destroy-apply`, the workflow calls `plan-and-apply` with `workload_state=destroyed`. A failed, skipped or cancelled destruction cannot start cleanup. All [production retirement approvals](../../docs/production-retirement.md) still apply.
+- **Earlier successful teardown.** Run [Reconcile Workload Account](../../.github/workflows/reconcile-workload-account.yml) directly with the same `environment` and `workload_state=destroyed`. Choose `plan-only` for inspection or `plan-and-apply` for a new plan followed by approval. A later dispatch always generates its own plan.
+
+### Review and approve the account plan
+
+1. Confirm the repository, commit, account and target environment for the run. Both `<env>-plan` and `<env>` must agree on `ACCOUNT_ID`, `PRIMARY_REGION`, `TF_STATE_BUCKET_ARN` and `TF_STATE_BUCKET_CMK_ARN`. The protected `<env>` also needs `STATE_STACK_BACKEND_KEY` for the migrated state root.
+2. Review the account plan. The helper sets both workload key inputs to `null`. Accept only in-place removal of `LambdaKmsDecrypt` and `SecretsManagerKmsDecrypt` from `<name-prefix>-github-plan-policy` and `<name-prefix>-github-apply-policy`, or no changes. Reject unrelated drift, changes to state bucket, lockfile or state CMK permissions, changes to roles, trust or Image Publisher, and any resource creation, replacement or deletion.
+3. For `plan-and-apply`, approve the account plan separately in the protected `<env>` environment. Configure required reviewers before using this path. The account Apply job verifies the saved artifact, applies that exact plan and runs [strict destroyed-mode validation](../validation/README.md#verify-a-destroyed-foundation). Record the Destroy result, account approval, Apply result and validation outcome separately.
+
+The workflow retains the saved plan artifact for one day. Its checksum manifest covers the binary plan, metadata and, in destroyed mode, `account-reconciliation.tfplan.workload.json`. Apply verifies the manifest digest from the Plan job and checks the account, mode, environment, repository, commit, run ID and attempt, Terraform version and state CMK. Keep plans and logs private. The checksums verify file integrity. GitHub Environment protection rules control approval.
+
+**Custom Image Publisher branches.** Set `BRANCHES_IMAGE_PUBLISHER_GITHUB` in `<env>-plan` to the approved JSON array of branch names (default `["main"]`). Reconciliation checks the planned branches against that setting before approval. After Apply, the helper validates live trust against the branches stored in the reviewed plan. For local reconciliation, set `EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES` to require an independent match. The separate bootstrap evidence workflow reads the branch list from `<env>-plan`.
+
+### Local saved-plan procedure
+
+Use a dedicated shell at the repository root. Supply the selected account's normal Terraform inputs, enable GitHub OIDC and the Apply role, and preserve the Image Publisher configuration and exact branch allowlist. Check `enable_image_publisher_role_github` and `branches_image_publisher_github` against the existing account. The GitHub Plan job enables the publisher explicitly. Local planning uses your account inputs.
+
+First confirm the [existing state migration](#verify-an-existing-migration) and initialize the migrated state root for post-apply validation. Use the `default` workspace. Supply the verified full state key ARN in the backend Region and keep it exported for both commands. `AWS_REGION` is the workload service Region. The helper initializes the workload and account roots itself. Coordinate with other operators and workflows before planning.
+
+For an already destroyed dev foundation, replace the placeholders and review the resulting plan. For a live foundation, use `--workload-state=deployed` on both commands instead.
 
 ```bash
 export AWS_PROFILE=dev
-export AWS_REGION=us-east-1 # Workload/account service Region, not backend Region.
+export AWS_REGION=us-east-1
 export EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>"
+export EXPECTED_GITHUB_REPOSITORY="<owner>/<repo>"
 export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
+umask 077
+plans="$(mktemp -d)"
+plan="${plans:?Missing private plan directory}/account-reconciliation.tfplan"
 
 ./scripts/bootstrap/reconcile-workload-account.sh dev \
-  --plan-file /tmp/dev-account-reconciliation.tfplan
+  --workload-state=destroyed --plan-file="$plan"
 ```
 
-This invocation is plan-only. Review the saved plan and current account/workload CMK identities before applying it:
+For cleanup, the helper requires existing versioned state objects at `baseline/<env>.tfstate` and `bootstrap/account/<env>.tfstate` in the same account-owned bucket, encrypted with the selected state CMK. Workload state must be readable with no managed resources and neither workload key output. Data sources may remain. Keep `$plan.workload.json` beside `$plan`. It binds the plan digest to the environment, account, bucket, workload key and S3 version ID.
+
+**Only after separate approval**, use the same shell, mode and saved file. Confirm the displayed plan at the prompt.
 
 ```bash
 ./scripts/bootstrap/reconcile-workload-account.sh dev \
-  --apply-plan /tmp/dev-account-reconciliation.tfplan
+  --workload-state=destroyed --apply-plan="$plan"
 ```
 
-`--apply-plan` uses an existing saved plan rather than generating a new one. The script also supports `--apply`, `--var`, and `--var-file`; relative variable-file paths are resolved from `bootstrap/<env>/account`. Do not treat a plan generated before unrelated state/configuration changes as current authorization.
+Pass `--var` or `--var-file` only when generating the plan. Relative variable-file paths resolve from `bootstrap/<env>/account`. `--apply` creates a fresh plan. Cleanup rejects `--skip-validation` and requires `--apply-plan` for noninteractive `--auto-approve`. The helper rechecks the cleanup context and teardown before applying. Dispose of private plan files together under your retention policy.
 
-The account root must enable GitHub OIDC and the Apply role. The script derives current workload Lambda/Secrets Manager CMK ARNs and supplies those to the account plan. It checks workload/account backend consistency separately from service `AWS_REGION`.
+### Recover an incomplete reconciliation
 
-Current workload account reconciliation must preserve the three workload GitHub OIDC authorities when enabled: Plan, Apply, and Image Publisher. The GitHub reconciliation workflow explicitly passes:
+| Last confirmed result | Next operator action |
+| --- | --- |
+| Destroy succeeded and cleanup was omitted, declined or cancelled before account Apply | Record cleanup as outstanding. Use standalone `destroyed` reconciliation when authorized. Do not rerun Destroy to trigger cleanup. |
+| Plan expired, the context file is missing, a checksum failed or the state version changed | Stop and verify the target and current foundation state. Discard the stale bundle and generate a fresh plan for review. Never edit the context or reuse a plan across attempts. |
+| Cleanup plan shows unrelated drift | Recheck account inputs, roles and branch allowlists. Resolve unrelated changes separately before replanning. |
+| Account Apply started but its outcome is uncertain, or strict validation failed | Inspect the Apply result. Run [read-only validation](../validation/README.md#workload-cmk-policy-validation) against the confirmed state before deciding whether another plan is necessary. An IAM change may already have taken effect. |
+| The foundation has been rebuilt | Discard any cleanup plan. Use `deployed` with the new workload outputs and review both policies again. |
 
-```text
-TF_VAR_enable_image_publisher_role_github=true
-TF_VAR_branches_image_publisher_github=<BRANCHES_IMAGE_PUBLISHER_GITHUB or ["main"]>
-```
-
-This prevents normal account-stack reconciliation from deleting the publisher role and keeps its exact branch trust synchronized with the approved branch list. The reconciled account output includes `image_publisher_role_github_arn` when the role is enabled.
-
-The reconciliation workflow remains plan-first: its Plan job publishes a saved account-stack plan, and the protected Apply job verifies and applies that exact artifact. Local use may also retain a plan with `--plan-file` and later apply it with `--apply-plan`.
-
-The bootstrap validator checks the GitHub OIDC provider and Plan/Apply role/state/CMK contract. When `image_publisher_role_github_arn` is present, it also checks the Image Publisher's branch trust and exact ECR publication/query policy. `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true` additionally fails when that role is absent; leaving that flag false does not skip a role that exists.
-
-For strict remote-state evidence, run the layer explicitly:
-
-```bash
-AWS_PROFILE=dev \
-AWS_REGION=us-east-1 \
-EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
-EXPECTED_GITHUB_REPOSITORY="<owner>/<repo>" \
-REQUIRE_STATE_STACK_REMOTE=true \
-./scripts/validation/validate-bootstrap.sh dev
-```
-
-Supply the approved publisher branch expectations when they differ from the normal `main` default. Keep strict CMK checks enabled for qualification; stale workload-created CMK references should be reconciled rather than waived to obtain a pass.
-
-Supported workload targets are `dev`, `staging`, and `prod`. See each `bootstrap/<env>/account/README.md` and `modules/platform_github_iam/README.md` for the role-specific inputs and outputs.
+If Destroy failed part-way, follow the [retirement recovery procedure](../../docs/production-retirement.md#abort--recovery) where applicable. Missing outputs alone never establish teardown.
 
 ## Repository Behavior
 

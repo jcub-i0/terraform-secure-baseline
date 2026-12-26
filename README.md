@@ -865,13 +865,14 @@ reviewed Stage-1 plan and Apply
   -> final workload-destroy approval
   -> artifact verification and readiness recheck
   -> exact saved-plan Apply
+  -> if requested, separate account IAM plan, approval and strict validation
 ```
 
-The complete durable-cleanup path is restricted to the `prod` environment, even
-though profile-derived protections can apply elsewhere. Cleanup re-inventories at
-execution; it does not replay a frozen item manifest. Rejecting a later approval
-does not undo earlier cleanup. Required evidence, recovery artifacts, secrets, and
-usable encryption keys need a preservation plan outside the deletion scope.
+The durable-cleanup requirements follow the deployed `production` profile in
+`dev`, `staging` and `prod`. Cleanup inventories the current assets again at
+execution. Rejecting a later approval does not undo earlier cleanup. Preserve
+required evidence, recovery artifacts, secrets and usable keys outside the
+deletion scope.
 
 Production Destroy requires an audit-log disposition acknowledgment/reference
 and checks the live bucket-policy exception for the Apply role before durable
@@ -879,6 +880,12 @@ cleanup and final destruction. These checks do not prove archival or effective
 delete authorization. Workload Destroy no longer changes Identity Center;
 legacy Analyst/Engineer dependencies require a separately reviewed access
 migration before retiring their workload-owned policies.
+
+For any workload profile, `Terraform Destroy` can request
+[post-destroy IAM reconciliation](scripts/bootstrap/README.md#after-a-foundation-destroy)
+with `reconcile_workload_account=true` (default `false`). Keep the workload
+grants through teardown. Review their removal separately after the foundation
+is gone. The bootstrap roles, state bucket and state CMK remain in place.
 
 Follow the [retirement runbook](docs/production-retirement.md), not this overview,
 for the exact inputs, approval gates, and recovery boundaries.

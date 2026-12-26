@@ -49,6 +49,7 @@ jobs:
       TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
       REQUIRE_STATE_STACK_REMOTE: ${{ inputs.require_state_stack_remote }}
       STRICT_WORKLOAD_CMK_POLICY_CHECKS: ${{ inputs.strict_workload_cmk_policy_checks }}
+      EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES: ${{ vars.BRANCHES_IMAGE_PUBLISHER_GITHUB }}
 
     steps:
       - name: Checkout

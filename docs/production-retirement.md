@@ -61,6 +61,8 @@ Terraform Destroy: confirm=DESTROY, delete_durable_retirement_data=true
     -> workload-environment approval for final destroy
     -> verify saved destroy artifact and recheck readiness
     -> apply exact saved workload destroy plan
+    -> if requested, plan account IAM cleanup after successful destroy
+    -> separate workload-environment approval, saved account Apply and validation
 ```
 
 The workflows reference protected environments, but repository administrators must actually configure the required reviewer/deployment protection rules in GitHub. Declaring an `environment:` in YAML is not itself evidence that a human approval rule is configured.
@@ -156,7 +158,9 @@ confirm_audit_log_disposition  = true
 audit_log_disposition_reference = CHG-123456
 ```
 
-`delete_durable_retirement_data=true` is mandatory for a production-profile destroy **even when the repositories and vault are already empty**. Its workflow input defaults to false, so set it deliberately. Non-production-profile destruction requires this flag to remain false. Production also requires `confirm_audit_log_disposition=true` and a non-placeholder, non-secret `audit_log_disposition_reference` (4-200 characters; letters/digits and `._:/#-`). Development/minimal destroys must leave both new inputs false/empty. The reference is an approval/evidence pointer, not a verification of S3 archival.
+`delete_durable_retirement_data=true` is mandatory for a production-profile destroy **even when the repositories and vault are already empty**. Its workflow input defaults to false, so set it deliberately. Non-production-profile destruction requires this flag to remain false. Production also requires `confirm_audit_log_disposition=true` and a non-placeholder, non-secret `audit_log_disposition_reference` (4-200 characters; letters/digits and `._:/#-`). For development and minimal profiles, leave the audit-log acknowledgment false and its reference empty. The reference is an approval/evidence pointer, not a verification of S3 archival.
+
+Set `reconcile_workload_account=true` only if you want a separate IAM cleanup plan after successful destruction. It defaults to `false` and grants no permission to delete durable data. Leave the Plan and Apply policies intact through all retirement checks and the final destroy-plan Apply.
 
 The Destroy workflow evaluates retirement mode as true for production and checks that the prior retirement Apply has already converged. It does not apply Stage-1 changes on the operator's behalf.
 
@@ -255,11 +259,13 @@ concurrency:
   cancel-in-progress: false
 ```
 
-Do not change them to independent Apply/Destroy keys. This key does not lock out other workflows or local operators working on the same state or on Identity Center. Coordinate those operations as well.
+Standalone `Reconcile Workload Account` uses this same group. When called from `Terraform Apply` or `Terraform Destroy`, the parent keeps the workload group while the child uses `reconcile-workload-account-<env>`. Keep the caller names in sync with the [concurrency expression](../.github/workflows/reconcile-workload-account.yml). Coordinate local operators, other workflows and external changes separately.
 
 ## Post-Destroy Steps
 
 Record the workflow run, source commit, plan artifacts, readiness result, deletion result, and disposition of retained recovery assets and audit logs. A successful workload root destroy is not evidence that all account resources, historical snapshots, or state backends are gone.
+
+If requested, review the [post-destroy account plan](../scripts/bootstrap/README.md#after-a-foundation-destroy) before its separate approval. Allow only removal of the two obsolete workload CMK grants from the Plan and Apply policies or a no-change result. Preserve state access and the bootstrap roles. Record strict `destroyed` validation separately from durable cleanup, workload destruction and retained-asset checks.
 
 Only consider removing `bootstrap/<env>/account` for the selected workload after its roles and access are no longer required. Its state root (`bootstrap/<env>/state`) is handled last and only from independent state with retained external backups. Its bucket and CMK remain guarded by literal `prevent_destroy = true`; workload retirement does not remove these guards or supply a turnkey state teardown.
 
@@ -272,6 +278,8 @@ If only Stage 1 has been applied, cancel retirement through a reviewed Apply wit
 After durable cleanup has executed, changing retirement mode back does not recreate deleted images or recovery points. Confirm that the required image and recovery assets still exist in an approved location before attempting service recovery. Customer-managed access assignments and any earlier Identity Center migration remain separate administrative responsibilities.
 
 If final destruction fails part-way, inspect the failed resource and Terraform state, preserve evidence, and generate/review a new plan for the remaining work. Do not enable force-delete flags or manually remove unrelated resources simply to turn the workflow green. Previously applied cleanup is not rolled back by a failed or rejected final destroy.
+
+If workload destruction succeeded but reconciliation was skipped, rejected or failed, keep bootstrap available and follow [account recovery](../scripts/bootstrap/README.md#recover-an-incomplete-reconciliation). Inspect the last successful job before retrying. A failed account check does not roll back workload destruction or justify repeating durable cleanup.
 
 ## Production Retirement Exit Criteria
 
