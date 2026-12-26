@@ -11,7 +11,8 @@ Terraform state. The calling application controls schedule selection,
 execution frequency and activation.
 
 Existing task definitions remain available for independent on-demand
-execution.
+execution. For a worked example, see the [synthetic application runbook](../../applications/synthetic/dev/README.md#choose-schedules-for-deployed-jobs)
+for selection, activation, delivery checks and retirement.
 
 ## Resources
 

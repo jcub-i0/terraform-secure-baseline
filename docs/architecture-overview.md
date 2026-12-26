@@ -234,7 +234,9 @@ Use a job for work that runs to completion. The foundation creates a security gr
 
 The [synthetic dev application](../applications/synthetic/dev/README.md) accepts either or both job entries without reading foundation state. Both use one image digest. `synthetic-version` overrides the primary entry point to run `psql --version`. `synthetic-db` uses the image defaults and requires a restricted database secret ARN. One application state owns each job's task definition, role pair, execution policy and encrypted log group.
 
-A trusted operator selects one `ecs_job_launches` entry and submits its `run_task` request to ECS. Registration starts no tasks and creates no schedule. Let active tasks finish and remove the application before retiring the foundation that supplies its networks, repository, database and keys.
+A trusted operator can submit any deployed job's `ecs_job_launches` request to ECS on demand. The optional [`job_schedules` map](../applications/synthetic/dev/README.md#choose-schedules-for-deployed-jobs) selects deployed jobs for native EventBridge Scheduler. Each entry adds a schedule, dedicated group, invocation role and policy, and encrypted SQS dead-letter queue to application state. Schedules default to disabled. An enabled schedule targets the same cluster, exact revision and private network as the job's manual request.
+
+[Disable schedules and drain tasks](../applications/synthetic/dev/README.md#disable-schedules-and-drain-tasks) before removing the application. Keep the foundation's networks, repository, database and keys available until all dependent jobs are retired.
 
 ### Long-running services
 

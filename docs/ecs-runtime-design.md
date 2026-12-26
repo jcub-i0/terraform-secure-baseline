@@ -3,7 +3,7 @@
 ## Choose a runtime
 
 - Use a [long-running ECS service](#canonical-service-interface) when ECS should maintain a desired count, replace stopped tasks or route traffic through an ALB.
-- Use a [standalone Fargate job](#standalone-jobs-and-state-ownership) when an operator should start a task that exits after completing its work. Each execution uses a specific task definition revision.
+- Use a [standalone Fargate job](#standalone-jobs-and-state-ownership) for work that runs to completion on demand or on a schedule. Each execution uses a specific task definition revision.
 - Use [EC2](../modules/compute/README.md) for a host-based workload.
 
 ## Implemented module boundaries
@@ -23,7 +23,7 @@ Keep the existing `ecs_services` map and service resources in the foundation sta
 
 ### Standalone jobs and state ownership
 
-The [synthetic dev application](../applications/synthetic/dev/README.md) has an independent deployment and removal lifecycle. Its [root module](../applications/synthetic/dev/main.tf) calls [`ecs_workload_iam`](../modules/ecs_workload_iam/README.md) and [`ecs_task`](../modules/ecs_task/README.md) directly. Both deployment patterns use the same foundation cluster and shared infrastructure.
+The [synthetic dev application](../applications/synthetic/dev/README.md) has an independent deployment and removal lifecycle. Its [root module](../applications/synthetic/dev/main.tf) calls [`ecs_workload_iam`](../modules/ecs_workload_iam/README.md), [`ecs_task`](../modules/ecs_task/README.md) and optionally [`ecs_schedule`](../modules/ecs_schedule/README.md). Both deployment patterns use the same foundation cluster and shared infrastructure.
 
 | Responsibility | Long-running service | Standalone synthetic job |
 | --- | --- | --- |
@@ -31,18 +31,19 @@ The [synthetic dev application](../applications/synthetic/dev/README.md) has an 
 | Task definition, roles, execution policy and log group | Foundation state | Application state |
 | Task security group | Foundation `ecs_service` module | Foundation `networking` module |
 | Endpoint, S3 and optional database rules | Foundation security policy | Foundation security policy |
-| Execution | ECS service maintains desired count | Trusted operator runs one registered revision |
+| Execution | ECS service maintains desired count | A trusted operator or EventBridge Scheduler invokes `RunTask` for one registered revision |
 | Removal | Change the service configuration and review its plan | Remove the application resources while retaining the foundation |
 
 1. The foundation creates a security group for each `ecs_job_networks` key. The `ecs_job_handoffs` map associates jobs with repository keys. The [`ecs_job_foundations` output](../environments/dev/outputs.tf) includes database metadata only for jobs with `database_access = true`.
 2. The foundation operator passes the selected entries as `foundations`. The application uses one image digest, separate security groups and individual IAM roles. `synthetic-version` sets `entry_point = ["psql"]` and `command = ["--version"]`. `synthetic-db` leaves both unset and uses the restricted database credential. The application needs no `terraform_remote_state` data source. Bucket and key permissions still determine access to the two state objects.
 3. Application Terraform registers each task definition and publishes [`ecs_job_launches`](../applications/synthetic/dev/outputs.tf). Each `run_task` object selects one revision ARN, the cluster, private subnets and that job's security group. A trusted operator reviews one request and invokes ECS directly. The output describes the intended launch. ECS callers can submit different network settings or container overrides.
+4. The [`job_schedules` map](../applications/synthetic/dev/README.md#choose-schedules-for-deployed-jobs) defaults to `{}`. Each entry provisions a dedicated group, schedule, Scheduler role, inline policy and encrypted SQS dead-letter queue in application state. The `ecs_job_schedules` output includes both disabled and enabled schedules. Each target uses the corresponding job's revision, cluster, private subnets and security group. On-demand launches remain available.
 
 For existing callers, `ecs_job_handoff` also contributes to the map and selects the singular `ecs_job_foundation` output. Both selectors must agree on any shared job's repository. At the application boundary, supply either the singular `foundation` for a database job or a nonempty `foundations` map. The singular `ecs_job_launch` is available only when a database job is deployed.
 
 [Check the named container and its log stream](../applications/synthetic/dev/README.md#check-completion-and-logs) after each launch. A normal run reaches `STOPPED` when the essential container exits. Require the expected job-specific message and the application's zero exit code. The GuardDuty agent has its own exit code.
 
-Before [removing a job](../applications/synthetic/dev/README.md#remove-only-the-application), let active tasks finish and preserve required logs. Removing a deployment key deletes that job's resources, including its log group. Keep the foundation until all dependent jobs are retired. Refresh the handoff before deploying against a rebuilt foundation.
+Before [removing a job](../applications/synthetic/dev/README.md#remove-only-the-application), disable its schedule, let active tasks finish and preserve required logs and dead-letter messages. Removing a schedule key deletes its queue. Removing a job key deletes its log group. Keep the foundation until all dependent jobs are retired. Refresh the handoff before deploying against a rebuilt foundation.
 
 ## Network placement
 
@@ -774,10 +775,12 @@ For `minimal`, validation proves:
 
 ## Operational boundaries
 
-Both synthetic jobs run on demand. The application creates no schedules. The operator decides when to launch a new execution or retry a failed one. The application owner manages scheduling, retry policy, database logins and schema migrations. The baseline supplies no automated ECS task containment.
+The application owner controls each schedule's UTC expression and activation. The invocation role trusts EventBridge Scheduler for the workload account and the dedicated schedule group. It can launch the selected revision on the approved cluster, pass the two job roles to ECS tasks and send failed invocations to its queue. Review both the target and the role policy when changing revisions.
+
+Automatic invocation retries are disabled. [Check Scheduler delivery and ECS results separately](../applications/synthetic/dev/README.md#diagnose-a-missed-or-failed-run) before deciding whether to rerun a job. Executions can overlap. The application owner manages database logins and schema migrations. The baseline supplies no automated ECS task containment.
 
 Plan separately for application-specific DNS and certificates, custom WAF policies, ECS Exec access and long-term image retention. The supplied task definitions target Linux Fargate.
 
 ## Implementation references
 
-See [canonical inputs](../baseline/variables.tf), [runtime derivation](../baseline/locals.tf), [ECS services](../modules/ecs_service/main.tf), [standalone tasks](../modules/ecs_task/main.tf), [workload IAM](../modules/ecs_workload_iam/main.tf), [ALB](../modules/application_load_balancer/main.tf), [runtime validator entry point](../scripts/validation/validate-ecs-runtime.sh), [service checks](../scripts/validation/lib/ecs-runtime/services.sh), [GuardDuty checks](../scripts/validation/lib/ecs-runtime/guardduty.sh), and [image publication](../scripts/deployment/deploy-application.sh).
+See [canonical inputs](../baseline/variables.tf), [runtime derivation](../baseline/locals.tf), [ECS services](../modules/ecs_service/main.tf), [standalone tasks](../modules/ecs_task/main.tf), [EventBridge schedules](../modules/ecs_schedule/main.tf), [workload IAM](../modules/ecs_workload_iam/main.tf), [ALB](../modules/application_load_balancer/main.tf), [runtime validator entry point](../scripts/validation/validate-ecs-runtime.sh), [service checks](../scripts/validation/lib/ecs-runtime/services.sh), [GuardDuty checks](../scripts/validation/lib/ecs-runtime/guardduty.sh), and [image publication](../scripts/deployment/deploy-application.sh).
