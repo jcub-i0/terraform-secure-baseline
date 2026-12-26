@@ -380,6 +380,57 @@ locals {
   }
 
   # ---------------------------------------------------------------------------
+  # Standalone ECS job foundation handoffs
+  # ---------------------------------------------------------------------------
+
+  ecs_job_repositories = merge(
+    var.ecs_job_handoff == null ? {} : {
+      (var.ecs_job_handoff.job_name) = var.ecs_job_handoff.repository_key
+    },
+    var.ecs_job_handoffs
+  )
+
+  ecs_job_foundations = {
+    for job_name, repository_key in local.ecs_job_repositories :
+    job_name => {
+      account_id     = var.account_id
+      environment    = var.environment
+      primary_region = data.aws_region.current.region
+      name_prefix    = local.name_prefix
+      job_name       = job_name
+
+      cluster = {
+        arn  = module.ecs_cluster.cluster_arn
+        name = module.ecs_cluster.cluster_name
+      }
+
+      network = {
+        compute_private_subnet_ids = values(module.networking.compute_private_subnet_ids_map)
+        security_group_id          = module.networking.ecs_job_security_group_ids[job_name]
+      }
+
+      repository = {
+        arn            = module.ecr.repositories[repository_key].arn
+        repository_url = module.ecr.repositories[repository_key].repository_url
+      }
+
+      logging = {
+        kms_key_arn    = module.security.logs_cmk_arn
+        retention_days = local.effective_cloudwatch_retention_days
+      }
+
+      guardduty_agent_ecr_repository_arn = local.guardduty_fargate_agent_ecr_repository_arn
+
+      database = var.ecs_job_networks[job_name].database_access ? {
+        address                 = module.database.rds_address
+        port                    = module.database.rds_port
+        database_name           = module.database.rds_database_name
+        secrets_manager_cmk_arn = module.security.secrets_manager_cmk_arn
+      } : null
+    }
+  }
+
+  # ---------------------------------------------------------------------------
   # ECS security-policy inputs and readiness dependencies
   # ---------------------------------------------------------------------------
 

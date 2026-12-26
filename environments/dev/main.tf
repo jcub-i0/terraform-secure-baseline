@@ -50,6 +50,8 @@ module "baseline" {
   waf_sampled_requests_enabled           = var.waf_sampled_requests_enabled
   ecs_services                           = var.ecs_services
   ecs_job_networks                       = var.ecs_job_networks
+  ecs_job_handoff                        = var.ecs_job_handoff
+  ecs_job_handoffs                       = var.ecs_job_handoffs
   fargate_platform_version               = var.fargate_platform_version
   additional_interface_endpoint_services = var.additional_interface_endpoint_services
 }

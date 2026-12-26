@@ -301,6 +301,19 @@ output "ecs_job_security_group_ids" {
   value       = module.networking.ecs_job_security_group_ids
 }
 
+output "ecs_job_foundations" {
+  description = "Selected non-secret foundation references for standalone ECS jobs, keyed by job name."
+  value       = local.ecs_job_foundations
+}
+
+output "ecs_job_foundation" {
+  description = "Selected non-secret foundation references for an independently managed standalone ECS job."
+
+  value = var.ecs_job_handoff == null ? null : (
+    local.ecs_job_foundations[var.ecs_job_handoff.job_name]
+  )
+}
+
 output "ecs_services" {
   description = "ECS service metadata keyed by service name"
   value       = module.ecs_service.services
