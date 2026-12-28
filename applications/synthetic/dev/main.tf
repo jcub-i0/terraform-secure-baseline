@@ -35,6 +35,11 @@ locals {
     for name in keys(local.jobs) :
     name => "arn:${data.aws_partition.current.partition}:logs:${local.shared.primary_region}:${local.shared.account_id}:log-group:/aws/ecs/${local.shared.name_prefix}/jobs/${name}"
   }
+
+  # Match ecs_service log-group naming without depending on its resources.
+  service_log_group_arn = (
+    "arn:${data.aws_partition.current.partition}:logs:${local.shared.primary_region}:${local.shared.account_id}:log-group:/aws/ecs/${local.shared.name_prefix}/${local.service_name}"
+  )
 }
 
 module "ecs_workload_iam" {
@@ -54,6 +59,24 @@ module "ecs_workload_iam" {
 
       execution_secret_arns       = name == local.database_job_name ? [var.database_secret_arn] : []
       task_execution_kms_key_arns = name == local.database_job_name ? [f.database.secrets_manager_cmk_arn] : []
+    }
+  }
+}
+
+module "ecs_service_iam" {
+  source = "../../../modules/ecs_workload_iam"
+
+  name_prefix    = local.shared.name_prefix
+  environment    = local.shared.environment
+  account_id     = local.shared.account_id
+  primary_region = local.shared.primary_region
+
+  workloads = var.service == null ? {} : {
+    (local.service_name) = {
+      ecr_repository_arns                 = [local.shared.repository.arn]
+      guardduty_agent_ecr_repository_arns = local.shared.agent_repository_arn[*]
+      log_group_arns                      = [local.service_log_group_arn]
+      log_cmk_arn                         = local.shared.logging.kms_key_arn
     }
   }
 }
