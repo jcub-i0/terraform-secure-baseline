@@ -118,6 +118,8 @@ jobs:
 
       - name: Export workload baseline evidence
         shell: bash
+        env:
+          EXPECTED_APPLICATION_ECS_SERVICE_ARNS_JSON: ${{ vars.EXPECTED_APPLICATION_ECS_SERVICE_ARNS_JSON || '[]' }}
         run: |
           set -euo pipefail
           ./scripts/validation/export-baseline.sh "${{ inputs.environment }}"

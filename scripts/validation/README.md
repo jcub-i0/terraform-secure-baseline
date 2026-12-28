@@ -550,18 +550,19 @@ When Inspector is enabled, the expected scan-type set is the effective Terraform
 
 ### ECS runtime and IAM validation
 
-`validate-ecs-runtime.sh` is the single ECS runtime entry point. Its sourced modules
-under `lib/ecs-runtime/` separate shared helpers (`common.sh`), Terraform outputs
-and membership checks (`contract.sh`), cluster and Container Insights checks
-(`cluster.sh`), service/task/network checks (`services.sh`), injected-agent/coverage checks (`guardduty.sh`), Application Auto Scaling
-(`autoscaling.sh`), conditional ALB checks (`ingress.sh`), operational alarms
-(`alarms.sh`), and final counts/output (`summary.sh`). These modules are internal;
-the baseline runner still invokes one ECS runtime validator. Operational alarms
-run independently of the conditional ALB stage for configured services.
+`validate-ecs-runtime.sh` is the single ECS runtime entry point. Its sourced modules under `lib/ecs-runtime/` separate shared helpers (`common.sh`), Terraform outputs and membership checks (`contract.sh`), cluster and Container Insights checks (`cluster.sh`), service/task/network checks (`services.sh`), injected-agent/coverage checks (`guardduty.sh`), Application Auto Scaling (`autoscaling.sh`), conditional ALB checks (`ingress.sh`), operational alarms (`alarms.sh`), and final counts/output (`summary.sh`). These modules are internal; the baseline runner still invokes one ECS runtime validator. Operational alarms run independently of the conditional ALB stage for configured services.
 
-`validate-ecs-runtime.sh` uses the workload-root ECS output maps as the authoritative service inventory. It always validates the environment ECS cluster. When `ecs_services = {}`, it confirms that the live service inventory is empty, requires the ALB output to be `null`, and skips per-service checks.
+`validate-ecs-runtime.sh` always validates the environment ECS cluster. The expected live service inventory is the union of foundation-managed service ARNs from `ecs_services` and independently approved application service ARNs from `EXPECTED_APPLICATION_ECS_SERVICE_ARNS_JSON`.
 
-For configured services it validates Fargate service placement, the resource-backed platform version, deployment circuit breaker and rollback, desired/running/pending steady state, and a completed primary rollout. It also validates the task-definition platform and separate roles; exactly one essential service container; a digest-pinned image from an output-backed ECR repository; port and `awslogs` settings; exact log-group identity, retention, and `logs_cmk_arn`; task-SG endpoint, resource-backed S3 prefix-list, database-access, and egress-mode relationships; and conditional ALB service attachments and ALB/task SG relationships.
+The optional environment variable accepts a JSON array of unique, non-empty service ARNs and defaults to `[]` when unset. Application service ARNs must not overlap foundation-managed service ARNs. Missing and unexpected live services both fail validation.
+
+Obtain application service ARNs from reviewed application deployment outputs. Never derive the expected inventory from live service discovery. For GitHub baseline evidence, configure the variable in the appropriate workload Plan environment. Retain each ARN while its service exists, including at zero desired capacity. Remove it after the service has been retired.
+
+Foundation-specific service configuration, IAM, task health, and GuardDuty instrumentation checks remain scoped to foundation-managed services. Application owners verify their own service configuration and runtime health separately.
+
+When `ecs_services = {}`, the foundation ALB output must be `null` and foundation-specific per-service checks are skipped. Exact cluster inventory validation still runs.
+
+For foundation-managed services it validates Fargate service placement, the resource-backed platform version, deployment circuit breaker and rollback, desired/running/pending steady state, and a completed primary rollout. It also validates the task-definition platform and separate roles; exactly one essential service container; a digest-pinned image from an output-backed ECR repository; port and `awslogs` settings; exact log-group identity, retention, and `logs_cmk_arn`; task-SG endpoint, resource-backed S3 prefix-list, database-access, and egress-mode relationships; and conditional ALB service attachments and ALB/task SG relationships.
 
 Desired-count ownership is conditional on the canonical scaling contract. A fixed service (`scaling = null`) must have a live ECS `desiredCount` exactly equal to Terraform. An autoscaled service may differ from its configured bootstrap `desired_count`, but the live value must remain within `min_capacity` and `max_capacity`.
 

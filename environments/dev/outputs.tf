@@ -193,6 +193,11 @@ output "ecs_job_foundation" {
   value       = module.baseline.ecs_job_foundation
 }
 
+output "ecs_service_foundations" {
+  description = "Non-secret foundation references for independently managed ECS services, keyed by explicitly configured ECR repository name."
+  value       = module.baseline.ecs_service_foundations
+}
+
 output "ecs_services" {
   description = "ECS service metadata keyed by service name."
   value       = module.baseline.ecs_services

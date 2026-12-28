@@ -122,6 +122,7 @@ Optional endpoints add AWS charges and share the existing endpoint SG access pat
 - One ECS cluster per workload environment
 - Generic long-running Fargate services using digest-pinned ECR images
 - [Standalone dev Fargate jobs](applications/synthetic/dev/README.md) with application-owned Terraform state, on-demand execution and optional EventBridge schedules
+- [Application-owned dev Fargate service](applications/synthetic/dev/SERVICE.md) with independent deployment, private networking, container health checks and retirement
 - Conditional shared HTTPS Application Load Balancer
 - Separate task execution and application task IAM roles
 - Per-service task security groups and encrypted logs
@@ -228,7 +229,7 @@ health, DNS resolution, or end-to-end connectivity.
 
 ### Single canonical ECS service interface
 
-Operators maintain one `ecs_services` map. Baseline derives narrower ECR, IAM, ALB, security-policy, runtime, scaling, and monitoring inputs from it.
+Operators maintain one `ecs_services` map for foundation-managed services. Baseline derives narrower ECR, IAM, ALB, security-policy, runtime, scaling and monitoring inputs from it. An independently managed application can consume selected foundation references and own its service in separate application state. Each service has one Terraform owner.
 
 ### Explicit ECS service-count ownership
 
@@ -401,7 +402,12 @@ a job removes its logs. Shared foundation resources can continue to incur charge
 
 ### Long-running services
 
-The foundation uses a single canonical application-service model for deployment, scaling, networking, and Runtime Monitoring prerequisites.
+Choose the service owner before deployment.
+
+- **Application-owned service.** Follow the [synthetic HTTP service runbook](applications/synthetic/dev/SERVICE.md). The application consumes `ecs_service_foundations["synthetic"]` and owns its service, task definition, IAM roles, log group, security group and connectivity rules. It can deploy and retire independently of the foundation.
+- **Foundation-managed service.** Use the existing `ecs_services` model described below for integrated deployment, scaling, networking and monitoring.
+
+Both paths reuse the foundation cluster. The [shared-cluster validator](scripts/validation/README.md#ecs-runtime-and-iam-validation) requires an exact inventory of foundation-managed and approved application-owned services.
 
 The runtime remains composed from:
 
@@ -448,7 +454,7 @@ Both logging paths are Terraform-owned and use the effective workload retention 
 
 The workload `fargate_platform_version` input defaults to `LATEST` and is passed
 through baseline to the ECS service module. Leave the development sample's
-`image_digest = null` when running only standalone jobs.
+`image_digest = null` when running only the independent synthetic application.
 
 ### Scaling ownership
 
@@ -591,9 +597,7 @@ Archive entries use normalized `0644` modes to avoid permission-driven hash drif
 
 ### Application publication
 
-The application publication workflow updates long-running services. The
-[standalone jobs](applications/synthetic/dev/README.md) use one published
-image digest supplied directly to the application root.
+The application publication workflow updates foundation-managed long-running services. The [synthetic application](applications/synthetic/dev/README.md) consumes published digests directly in application state. Its standalone jobs share one digest, while the [HTTP service](applications/synthetic/dev/SERVICE.md) uses an independent digest and immutable publication tag.
 
 ```text
 application source + Dockerfile

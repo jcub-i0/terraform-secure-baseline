@@ -61,7 +61,7 @@ At a high level:
 | `bootstrap/<env>/state` | Two-phase bootstrap stack that creates its state bucket and CMK locally, then migrates its own state to S3 |
 | `bootstrap/<env>/account` | Creates GitHub OIDC roles for a workload environment |
 | `environments/<env>` | Deploys the workload-local security baseline |
-| [`applications/synthetic/dev`](../applications/synthetic/dev/README.md) | Owns one or both standalone Fargate jobs and their optional EventBridge schedules in application state separate from the foundation |
+| [`applications/synthetic/dev`](../applications/synthetic/dev/README.md) | Owns standalone Fargate jobs, optional EventBridge schedules and an optional [long-running HTTP service](../applications/synthetic/dev/SERVICE.md) in application state separate from the foundation |
 
 The `state` stacks are applied locally first because they create the remote backend resources that later Terraform stacks depend on. After each initial apply, its state is migrated to S3 with `scripts/bootstrap/migrate-state-stack.sh`.
 
@@ -1057,7 +1057,8 @@ validation suite and review the recovery, log delivery and WAF settings you enab
 Choose the deployment path that matches how the application runs.
 
 - **Standalone jobs.** Follow the [synthetic application runbook](../applications/synthetic/dev/README.md). The dev inventory declares separate private job networks and one shared repository. After foundation deployment, pass the selected `ecs_job_foundations` entries as `foundations` with one image digest. Start with `synthetic-version` to check the client without credentials. Include a restricted secret ARN only if deploying `synthetic-db` for the TLS query. Review one `ecs_job_launches` entry and submit its `run_task` object to ECS. Neither job needs a service release PR.
-- **Long-running service.** Follow the steps below when ECS should maintain the desired number of tasks. EC2 remains available for host-based workloads.
+- **Application-owned long-running service.** Follow the [independent HTTP service runbook](../applications/synthetic/dev/SERVICE.md). Pass the selected `ecs_service_foundations` entry, publish a separate HTTP image and deploy through application Terraform. Include the reviewed service ARN in the expected application inventory for baseline validation.
+- **Foundation-managed long-running service.** Follow the canonical configuration and release instructions below when the foundation owns the service lifecycle. EC2 remains available for host-based workloads.
 
 The foundation reads the shared workload configuration from the tracked inventory. For scheduled runs, [set `job_schedules` in the application](../applications/synthetic/dev/README.md#choose-schedules-for-deployed-jobs). It defaults to `{}`. Provision each schedule disabled, verify the manual run, then [activate and observe the schedule](../applications/synthetic/dev/README.md#activate-and-verify-one-schedule). Keep every desired schedule key on subsequent plans, even while disabled.
 
@@ -1065,7 +1066,7 @@ The foundation reads the shared workload configuration from the tracked inventor
 environments/<env>/container-workloads.auto.tfvars.json
 ```
 
-Keep all long-running services in one `ecs_services` map. Baseline derives the ECR, IAM, ALB, security policy and ECS service inputs. Merge the examples below into your inventory, preserving existing repositories, services, `ecs_job_networks`, `ecs_job_handoffs` and the optional `ecs_job_handoff`.
+Keep all foundation-managed long-running services in one `ecs_services` map. Baseline derives the ECR, IAM, ALB, security policy and ECS service inputs. Merge the examples below into your inventory, preserving existing repositories, services, `ecs_job_networks`, `ecs_job_handoffs` and the optional `ecs_job_handoff`.
 
 A service can be **registered but unreleased** by setting its digest to `null`:
 
@@ -1173,9 +1174,9 @@ Example **development** scaling configuration. Replace the digest placeholder wi
 
 At least one target-tracking metric must be configured when `scaling` is non-null. CPU and memory targets may be used independently or together. `alb_requests_per_target` is also supported, but only for a service that configures `ingress`; its resource label is derived from Terraform-owned ALB/target-group identities. The baseline retains the target-tracking-only scaling contract.
 
-Terraform-owned operational alarms are separate from AWS-managed target-tracking alarms. When Container Insights is enabled, each deployable service receives a task-deficit alarm. Each deployable ingress service receives an ALB unhealthy-target alarm. Both notify the SecOps SNS topic on ALARM and OK transitions.
+Terraform-owned operational alarms are separate from AWS-managed target-tracking alarms. When Container Insights is enabled, each deployable foundation-managed service receives a task-deficit alarm. Each deployable foundation-managed ingress service receives an ALB unhealthy-target alarm. Both notify the SecOps SNS topic on ALARM and OK transitions.
 
-For a long-running service, release a new image in this order.
+For a foundation-managed long-running service, release a new image in this order.
 
 ```text
 registered ecs_services entry (image_digest = null or previous digest)
@@ -1418,7 +1419,7 @@ Recommended validation order:
 
 Review each validation layer separately for the control plane, centralized security operations, workload bootstrap and workload baseline. Check warnings and skipped operations against your deployed configuration.
 
-For a running service, check the deployed image, task placement and target health. For a standalone job, [inspect the application container and its log stream](../applications/synthetic/dev/README.md#check-completion-and-logs). For scheduled runs, [check delivery separately](../applications/synthetic/dev/README.md#diagnose-a-missed-or-failed-run). The service inventory can be empty while a job runs.
+For a running service, check the deployed image, task placement and any load balancer targets. For the application-owned HTTP service, [verify the revision and container health](../applications/synthetic/dev/SERVICE.md#verify-the-running-service) separately from shared-cluster inventory. For a standalone job, [inspect the application container and its log stream](../applications/synthetic/dev/README.md#check-completion-and-logs). For scheduled runs, [check delivery separately](../applications/synthetic/dev/README.md#diagnose-a-missed-or-failed-run). The service inventory can be empty while a job runs.
 
 `validate-backup.sh` can pass with warnings when a fresh environment has no restore-test jobs or no current recovery points. Check the restore schedule, completed jobs and cleanup of temporary resources separately. Verify recovered data against the application's requirements.
 
@@ -1632,7 +1633,7 @@ A state root must never destroy the S3 bucket holding its own active state. Movi
 
 ## Workload Environment Destruction
 
-First [disable schedules and drain tasks](../applications/synthetic/dev/README.md#disable-schedules-and-drain-tasks). Preserve required logs and dead-letter messages, then [remove any standalone application](../applications/synthetic/dev/README.md#remove-only-the-application) that depends on the foundation. The workload workflow cannot remove resources in a separate application state. Review externally managed database logins and secrets before withdrawing database access or scheduling key deletion.
+First [disable schedules and drain jobs](../applications/synthetic/dev/README.md#disable-schedules-and-drain-tasks) and [scale down application-owned services](../applications/synthetic/dev/SERVICE.md#retire-the-service) where applicable. Preserve required logs and dead-letter messages. [Remove dependent application resources](../applications/synthetic/dev/README.md#remove-only-the-application) and verify their retirement before destroying the foundation. The workload workflow cannot remove resources in a separate application state. Review externally managed images, database logins and secrets before withdrawing access or scheduling key deletion.
 
 For any profile using GitHub OIDC, leave the workload grants in place until the foundation Destroy succeeds. Select `reconcile_workload_account=true` on `Terraform Destroy` to request a separate IAM cleanup plan afterward. The default is `false`. This choice does not authorize durable-data deletion or change the retirement checks below.
 

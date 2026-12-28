@@ -2,7 +2,7 @@
 
 ## Choose a runtime
 
-- Use a [long-running ECS service](#canonical-service-interface) when ECS should maintain a desired count, replace stopped tasks or route traffic through an ALB.
+- Use a long-running ECS service when ECS should maintain a desired count and replace stopped tasks. Choose [application ownership](#application-owned-long-running-services) for independent deployment or the [foundation service interface](#canonical-service-interface) for integrated scaling, monitoring and optional ALB routing.
 - Use a [standalone Fargate job](#standalone-jobs-and-state-ownership) for work that runs to completion on demand or on a schedule. Each execution uses a specific task definition revision.
 - Use [EC2](../modules/compute/README.md) for a host-based workload.
 
@@ -19,13 +19,25 @@ modules/ecs_service
 
 `baseline` composes these modules with `modules/ecs_workload_iam`, `modules/networking/security_policy`, `modules/vpc_endpoints`, `modules/security`, and existing workload infrastructure. ECR repositories are N-per-environment, the ECS cluster is one-per-environment, the shared ALB is zero-or-one-per-environment, and ECS services are N-per-environment.
 
-Keep the existing `ecs_services` map and service resources in the foundation state. ECR stays in the foundation so an operator can publish the first image before deploying either kind of workload.
+Keep the existing `ecs_services` map and its service resources in the foundation state. ECR stays in the foundation so an operator can publish the first image before deploying any workload.
+
+### Application-owned long-running services
+
+The [synthetic HTTP service](../applications/synthetic/dev/SERVICE.md) reuses the [ECS service](../modules/ecs_service/README.md) and [workload IAM](../modules/ecs_workload_iam/README.md) modules in application state. Each service has one owner. Leave `synthetic-http` outside the foundation `ecs_services` map and preserve existing foundation service addresses.
+
+The foundation exports [`ecs_service_foundations`](../baseline/outputs.tf) keyed by explicitly configured ECR repository names. Each entry supplies the account, environment, Region, naming prefix, cluster, VPC, private subnets, interface endpoint security group, S3 prefix list, repository, logging settings and optional GuardDuty agent repository.
+
+The [application root](../applications/synthetic/dev/main.tf) takes one entry as `service.foundation` and an independent image digest as `service.image_digest`. It owns the ECS service and fixed desired count, task definition, both roles, execution policy, encrypted log group and task security group.
+
+The [application network module](../applications/synthetic/dev/service_network/main.tf) creates two TCP 443 egress rules to the interface endpoint group and S3 prefix list, plus matching ingress on the foundation-owned endpoint group. The service module exposes the task security group ID independently of service creation. The network module returns the three rule IDs so ECS can wait for the rules and execution policy before launch.
+
+The application exports `ecs_service_runtime` for [deployment verification](../applications/synthetic/dev/SERVICE.md#verify-the-running-service). Setting `service.desired_count = 0` retains the resources during drainage. Omitting `service` while retaining jobs removes the service resources. For the last workload, keep the drained inputs and review a [complete application destroy plan](../applications/synthetic/dev/README.md#remove-the-complete-application).
 
 ### Standalone jobs and state ownership
 
-The [synthetic dev application](../applications/synthetic/dev/README.md) has an independent deployment and removal lifecycle. Its [root module](../applications/synthetic/dev/main.tf) calls [`ecs_workload_iam`](../modules/ecs_workload_iam/README.md), [`ecs_task`](../modules/ecs_task/README.md) and optionally [`ecs_schedule`](../modules/ecs_schedule/README.md). Both deployment patterns use the same foundation cluster and shared infrastructure.
+For jobs, the [synthetic dev application](../applications/synthetic/dev/README.md) calls [`ecs_workload_iam`](../modules/ecs_workload_iam/README.md), [`ecs_task`](../modules/ecs_task/README.md) and optionally [`ecs_schedule`](../modules/ecs_schedule/README.md). The jobs share application state with the optional HTTP service. All workloads use the same foundation cluster.
 
-| Responsibility | Long-running service | Standalone synthetic job |
+| Responsibility | Foundation-managed long-running service | Standalone synthetic job |
 | --- | --- | --- |
 | Declaration | Foundation `ecs_services` entry | One key per selected job in the application root |
 | Task definition, roles, execution policy and log group | Foundation state | Application state |
@@ -49,7 +61,7 @@ Before [removing a job](../applications/synthetic/dev/README.md#remove-only-the-
 
 Fargate tasks use `awsvpc`, run in `compute_private` subnets, and receive no public IP. An optional shared internet-facing ALB uses only the Terraform-owned `ingress_public` subnet set. NAT Gateways use the separate `egress_public` subnet family, so ALB-to-task traffic remains VPC-local instead of sharing the stateful Network Firewall return-routing domain. Interface VPC Endpoints, including `ecr.api`, `ecr.dkr`, and `guardduty-data`, use `endpoint_private` subnets. ECR image layers use the S3 Gateway Endpoint. GuardDuty Runtime Monitoring telemetry uses the Terraform-owned `guardduty-data` Interface Endpoint rather than a GuardDuty-created duplicate endpoint.
 
-Long-running service HTTPS egress follows the effective workload egress mode. `development` defaults to `nat_only`, `production` defaults to `network_firewall`, and `minimal` defaults to `vpc_endpoints_only`. [Standalone job rules](../modules/networking/security_policy/README.md#ecs-task-rules) allow private endpoint and S3 access, plus optional RDS access on the configured listener port. They grant no general internet HTTPS egress in any mode.
+Foundation-managed service HTTPS egress follows the effective workload egress mode. `development` defaults to `nat_only`, `production` defaults to `network_firewall`, and `minimal` defaults to `vpc_endpoints_only`. The synthetic HTTP service permits only private endpoint and S3 access. [Standalone job rules](../modules/networking/security_policy/README.md#ecs-task-rules) allow private endpoint and S3 access, plus optional RDS access on the configured listener port. They grant no general internet HTTPS egress in any mode.
 
 Production defaults to three eligible AZs and development/minimal to two. Default `/24` families derive from the canonical `/16` `main_vpc_cidr`. Configure the service `primary_region` separately from the state backend Region. Review the [networking reference](../modules/networking/README.md) and the replacement actions in the plan before changing either.
 
@@ -71,7 +83,7 @@ group and check API permissions separately from DNS and TLS connectivity.
 
 ## Canonical service interface
 
-Operators maintain exactly one `ecs_services` map. Baseline derives the narrower ECR, IAM, ALB, security-policy, and ECS-runtime maps from it.
+Operators maintain one `ecs_services` map for foundation-managed services. Baseline derives the narrower ECR, IAM, ALB, security-policy, and ECS-runtime maps from it.
 
 The following excerpt shows the service-wide and primary-container settings. The service configuration also supports `sidecars`, `depends_on`, `task_volumes`, `mount_points`, `ephemeral_storage_gib`, and container start/stop timeouts. See the [canonical declarations](../baseline/variables.tf) for the complete type and the [module usage reference](../modules/ecs_service/README.md#multi-container-configuration) for these additions.
 
@@ -322,13 +334,13 @@ The cluster-owned Container Insights performance log group uses `/aws/ecs/contai
 
 ## IAM ownership
 
-Baseline calls [`modules/ecs_workload_iam`](../modules/ecs_workload_iam/README.md) with its derived `ecs_iam_services` map to create separate execution and application task roles for deployable services only. Application roots can call the same module directly for standalone jobs.
+Baseline calls [`modules/ecs_workload_iam`](../modules/ecs_workload_iam/README.md) with its derived `ecs_iam_services` map to create separate execution and application task roles for deployable foundation services. The synthetic application calls the same module separately for jobs and its HTTP service.
 
 The task execution role is used by ECS/Fargate for platform operations. Its custom policy scopes primary and sidecar ECR pulls, CloudWatch Logs writes, declared Secrets Manager/SSM references, and optional KMS decrypt authority required to retrieve startup configuration. Baseline unions the configured containers' repository and secret/parameter resources; Secrets Manager selectors remain in `valueFrom` but are removed from IAM resource ARNs. Explicit startup-secret KMS authorization remains service-wide. The application task role is used by primary and sidecar code for runtime AWS API calls and has no policies by default. All containers in the task share its permissions. Optional `task_role_managed_policy_arns` attaches selected AWS-managed or same-account customer-managed IAM policies only to that task role. The baseline creates **the role and attachments**, not the application-specific managed policies: application owners provision and review their policies separately, then provide plan-known ARNs. No policy ARN is needed on first bootstrap. A registered null-digest service creates no task role or attachments, and ECS service launch waits for configured attachments when the digest is selected.
 
 The optional `task_execution_kms_key_arns` field controls **ECS startup-secret decryption**. Its default empty set omits the `AllowExecutionKMSDecrypt` statement. Supply only the customer-managed KMS key ARNs needed to retrieve declared ECS-native Secrets Manager or SSM SecureString references. Resolve each key from the referenced secret or parameter metadata. Direct application SDK operations require application task-role authorization. Key policies and other KMS authorization constraints still apply.
 
-Standalone jobs can independently enable [KMS access through CloudWatch Logs](../modules/ecs_workload_iam/README.md#encrypted-cloudwatch-logs) with `log_cmk_arn`. The execution role can then use the key for the specified log groups even when the startup-key set is empty. The module rejects a logging key that also appears in that set. Baseline services omit `log_cmk_arn`.
+The synthetic jobs and HTTP service enable [KMS access through CloudWatch Logs](../modules/ecs_workload_iam/README.md#encrypted-cloudwatch-logs) with `log_cmk_arn`. The execution role can then use the key for the specified log groups even when the startup-key set is empty. The module rejects a logging key that also appears in that set. Baseline services omit `log_cmk_arn`.
 
 GuardDuty Runtime Monitoring adds one profile-aware execution-role requirement. When Runtime Monitoring is enabled (`production` or `development`), baseline resolves the regional AWS-hosted agent repository ARN:
 
@@ -360,9 +372,10 @@ Security-group ownership remains split by resource owner:
 | Standalone job SG objects | `modules/networking` |
 | RDS/data SG object | `modules/database` |
 | Interface Endpoint SG object | `modules/vpc_endpoints` |
-| Cross-component SG rules | `modules/networking/security_policy` |
+| Foundation service and job connectivity rules | `modules/networking/security_policy` |
+| Synthetic HTTP service connectivity rules | [Application network module](../applications/synthetic/dev/service_network/main.tf) |
 
-Every deployable service and each configured job receives the required Interface Endpoint and S3 relationships. Database access rules exist only when `database_access = true`. ALB/task rules exist only for deployable ingress services. General service HTTPS egress exists for `nat_only` and `network_firewall` and is absent for `vpc_endpoints_only`.
+Every deployable service and each configured job receives the required Interface Endpoint and S3 relationships. Database access rules exist only when `database_access = true`. ALB/task rules exist only for deployable ingress services. General HTTPS egress for foundation-managed services exists for `nat_only` and `network_firewall` and is absent for `vpc_endpoints_only`.
 
 Launch readiness is resource-granular: IAM execution-policy IDs and security-policy rule IDs feed `terraform_data` readiness checkpoints, and ECS service launch waits on those checkpoints. The task-security-group objects remain independently creatable so cross-component rules can reference them without creating module dependency cycles.
 
@@ -380,7 +393,7 @@ The ALB module owns optional protected S3 access logging and, when enabled, one 
 
 `modules/monitoring` owns ECS operational notification alarms separately from the AWS-managed target-tracking alarms.
 
-A task-deficit alarm is created for every deployable service when Container Insights is enabled. It evaluates the `ECS/ContainerInsights` expression `DesiredTaskCount - RunningTaskCount` once per minute and alarms when the deficit is greater than zero for three consecutive datapoints. Both ALARM and OK transitions notify the workload SecOps SNS topic, and missing data is treated as not breaching.
+A task-deficit alarm is created for every deployable foundation-managed service when Container Insights is enabled. It evaluates the `ECS/ContainerInsights` expression `DesiredTaskCount - RunningTaskCount` once per minute and alarms when the deficit is greater than zero for three consecutive datapoints. Both ALARM and OK transitions notify the workload SecOps SNS topic, and missing data is treated as not breaching.
 
 An ingress unhealthy-target alarm is created for every deployable ingress service. It evaluates `AWS/ApplicationELB` `UnHealthyHostCount` with `Maximum`, using the resource-backed load-balancer and target-group ARN suffixes, and alarms when the count is greater than zero for three consecutive one-minute datapoints. Both ALARM and OK transitions notify SecOps.
 
@@ -410,7 +423,7 @@ For `synthetic-db`, `ecs_job_foundations["synthetic-db"].database` supplies the 
 
 ## Application publication and release lifecycle
 
-The following release workflow applies to long-running services. Both standalone jobs use one separately published digest through the [application runbook](../applications/synthetic/dev/README.md). Service artifact delivery uses `scripts/deployment/` and `.github/workflows/deploy-application.yml`.
+The following release workflow applies to foundation-managed services. The [synthetic application](../applications/synthetic/dev/README.md) supplies its job and HTTP digests directly to application Terraform. Use [distinct immutable tags](../applications/synthetic/dev/SERVICE.md#publish-the-http-image) when publishing both images from one commit to the same repository. The foundation release workflow updates only canonical `ecs_services` entries.
 
 The implemented flow is:
 
@@ -449,13 +462,15 @@ Workload Plan/Apply paths pass and validate `DEPLOYMENT_PROFILE`. Missing or inv
 
 ## Validation contract
 
-The workload validators inspect the shared foundation and its ECS services. For standalone jobs, [check the individual task and its logs](../applications/synthetic/dev/README.md#check-completion-and-logs). The service inventory cannot tell you whether a job completed.
+The [shared-cluster inventory](../scripts/validation/README.md#ecs-runtime-and-iam-validation) combines the foundation `ecs_services` output with independently approved application ARNs supplied through `EXPECTED_APPLICATION_ECS_SERVICE_ARNS_JSON`. Missing, unexpected and overlapping service identities fail validation.
+
+Per-service configuration, IAM, health and instrumentation checks cover foundation-managed services. Application owners [verify their running services](../applications/synthetic/dev/SERVICE.md#verify-the-running-service) separately. For standalone jobs, [check the individual task and its logs](../applications/synthetic/dev/README.md#check-completion-and-logs). Service inventory cannot establish job completion.
 
 `validate-ecr.sh` verifies repository identity, immutable tags, KMS encryption against the exact workload ECR CMK, the approved untagged-only lifecycle rule, and Terraform-backed profile lifecycle intent. `force_delete` is a Terraform/provider deletion behavior, not an ECR service attribute that can independently be read back as that flag.
 
 `validate-ecs-runtime.sh` remains the single workload-baseline ECS validator entry point. Its helpers under `scripts/validation/lib/ecs-runtime/` split contract, cluster, service, GuardDuty, autoscaling, ingress, alarm, and summary checks without creating another validation layer.
 
-For the cluster and its services, the runtime validator checks the following.
+For the cluster and its foundation-managed services, the runtime validator checks the following.
 
 - deployment-profile-derived Runtime Monitoring intent;
 - exact live `GuardDutyManaged` cluster tag;
@@ -550,7 +565,7 @@ top-level Issue = empty
 
 For `minimal`, healthy coverage is not required. A missing coverage record is valid, or a returned record must identify the expected cluster with Fargate `ManagementType = DISABLED`.
 
-With no deployable services, coverage lookup is not required. With protected services but no running protected tasks, `HEALTHY` coverage is not required until tasks run. The cluster/intent checks still apply. Record the number of services and protected tasks actually checked rather than treating an empty-runtime PASS as evidence of live GuardDuty instrumentation.
+The foundation validator skips coverage lookup when it has no deployable services or when protected foundation services have no running tasks. Cluster enrollment checks still apply. Record the services and protected tasks actually checked. Application owners must verify instrumentation for their own running tasks.
 
 `validate-iam.sh` independently verifies exact profile-aware GuardDuty-agent ECR authority, preserves exact execution-role ECR scope, rejects broad or unexpected execution-policy permissions, verifies task/execution trust separation and generated `iam:PassRole` absence, and compares task-role managed attachments with the exact configured ARN set while rejecting inline task policies. It does not inspect effective permissions inside attached managed policies.
 

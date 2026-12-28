@@ -314,6 +314,44 @@ output "ecs_job_foundation" {
   )
 }
 
+output "ecs_service_foundations" {
+  description = "Non-secret foundation references for independently managed ECS services, keyed by explicitly configured ECR repository name."
+
+  value = {
+    for repository_key in keys(var.repositories) :
+    repository_key => {
+      account_id     = var.account_id
+      environment    = var.environment
+      primary_region = data.aws_region.current.region
+      name_prefix    = local.name_prefix
+
+      cluster = {
+        arn  = module.ecs_cluster.cluster_arn
+        name = module.ecs_cluster.cluster_name
+      }
+
+      network = {
+        vpc_id                     = module.networking.vpc_id
+        compute_private_subnet_ids = values(module.networking.compute_private_subnet_ids_map)
+        interface_endpoints_sg_id  = module.vpc_endpoints.interface_endpoints_sg_id
+        s3_prefix_list_id          = module.vpc_endpoints.s3_prefix_list_id
+      }
+
+      repository = {
+        arn            = module.ecr.repositories[repository_key].arn
+        repository_url = module.ecr.repositories[repository_key].repository_url
+      }
+
+      logging = {
+        kms_key_arn    = module.security.logs_cmk_arn
+        retention_days = local.effective_cloudwatch_retention_days
+      }
+
+      guardduty_agent_ecr_repository_arn = local.guardduty_fargate_agent_ecr_repository_arn
+    }
+  }
+}
+
 output "ecs_services" {
   description = "ECS service metadata keyed by service name"
   value       = module.ecs_service.services

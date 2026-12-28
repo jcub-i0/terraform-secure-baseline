@@ -1,6 +1,18 @@
-# Run the synthetic Fargate jobs in dev
+# Deploy the synthetic Fargate application in dev
 
-Use one digest-pinned image to check the PostgreSQL client or verify private database connectivity. The [application root](main.tf) registers either job or both. Each job runs on demand and can have its own Amazon EventBridge Scheduler schedule. No ECS service is required.
+The [application root](main.tf) supports standalone jobs, a long-running HTTP service or both. All selected workloads share one application state and the existing dev foundation.
+
+| Workload | Deployment instructions |
+| --- | --- |
+| Standalone jobs | Continue below for on-demand execution and optional EventBridge schedules |
+| Long-running service | Follow the [application-owned HTTP service runbook](SERVICE.md) |
+| Jobs and service together | Prepare both sets of inputs before reviewing one application plan |
+
+**Restore the complete desired deployment before every plan.** Omitting a previously deployed job, schedule or service can remove its resources. Preserve the inputs of every workload you intend to keep.
+
+## Standalone jobs
+
+Use one digest-pinned image to check the PostgreSQL client or verify private database connectivity. Register either job or both. Each job runs on demand and can have its own Amazon EventBridge Scheduler schedule. No ECS service is required.
 
 | Job | What runs | Database access | Expected log from the named container |
 | --- | --- | --- | --- |
@@ -21,7 +33,8 @@ Use one digest-pinned image to check the PostgreSQL client or verify private dat
 | [Dev foundation](../../../environments/dev/main.tf) | ECS cluster, private subnets, dedicated job security groups and rules, ECR repository, RDS, shared keys and logging settings |
 | [Application](main.tf) | Per job, an execution role, inline execution policy, application task role, encrypted log group and task definition |
 | [Application scheduling](../../../modules/ecs_schedule/README.md) | Per scheduled job, a schedule, dedicated group, Scheduler role, inline invocation policy and encrypted SQS dead-letter queue (DLQ) |
-| Application and database operators | Published image, individual executions and, for the database job, the restricted login, grants and credential secret |
+| [Application service](SERVICE.md) | ECS service, task definition, execution and task roles, execution policy, encrypted log group, dedicated task security group and three connectivity rules |
+| Application and database operators | Published images, individual job executions and, for the database job, the restricted login, grants and credential secret |
 
 ## Local validation
 
@@ -102,7 +115,7 @@ If a previous dev foundation was destroyed, [review and reconcile its workload k
 
 ### Pass only the selected foundation references
 
-Choose the desired deployment before reading the [foundation outputs](../../../environments/dev/outputs.tf). The shipped inventory supports all four choices below. For a first run without database credentials, choose `synthetic-version`.
+Choose the jobs to deploy before reading the [foundation outputs](../../../environments/dev/outputs.tf). The shipped inventory supports all four job selections below. For a first job without database credentials, choose `synthetic-version`. For a service-only deployment, go directly to the [service handoff](SERVICE.md#obtain-the-foundation-references).
 
 | `selection` | Application input | Database secret ARN | Resources before adding schedules |
 | --- | --- | --- | --- |
@@ -142,7 +155,7 @@ If operators differ, transfer only the selected `foundations` JSON and the choic
 
 Check the names, account, cluster, subnets, security groups, repository and keys against the approved deployment. Both jobs must share the Region, prefix, cluster ARN, ordered private subnets, repository, logging settings and optional GuardDuty agent repository. Each needs its own security group.
 
-The [application inputs](variables.tf) accept either a single database `foundation` or a nonempty `foundations` map. Set exactly one. Remove conflicting values from variable files and command-line arguments too.
+For jobs, the [application inputs](variables.tf) accept either a single database `foundation` or a nonempty `foundations` map. Set exactly one. Remove conflicting values from variable files and command-line arguments too.
 
 ```bash
 jq -e --arg account "$DEV_ACCOUNT_ID" --arg choice "$selection" '
@@ -248,20 +261,26 @@ printf 'Review image %s@%s\n' "$repository" "$TF_VAR_image_digest"
 
 Review the repository and digest. Keep a tag on the chosen digest. If a tag already exists, verify the original publication before reusing it. Both jobs use `repository_url@sha256:…`, 256 CPU units and 512 MiB of memory. Switch to the authorized application deployment identity before initializing the backend.
 
-## Initialize the application backend
-
-Use the default workspace and the existing dev state bucket in `us-east-1`, even if the jobs run in another Region. Set `TF_STATE_BUCKET_NAME` and `TF_VAR_tf_state_bucket_cmk_arn` from the verified [dev state outputs](../../../bootstrap/dev/state/outputs.tf) `tf_state_bucket_name` and `tf_state_bucket_cmk_arn`. Pass the full key ARN explicitly to the [partial backend](backend.tf). The GitHub Environment variable for the same key is `TF_STATE_BUCKET_CMK_ARN`.
+Before deploying jobs, confirm the job image digest and applicable credential reference. Skip this block for a service-only deployment.
 
 ```bash
-state_cmk=${TF_VAR_tf_state_bucket_cmk_arn:?Set the dev state CMK ARN}
-: "${TF_VAR_image_digest:?Set the published image digest}"
+: "${TF_VAR_image_digest:?Set the published job image digest}"
 export TF_VAR_image_digest
+
 if [[ "$db" != null ]]; then
   : "${TF_VAR_database_secret_arn:?Set the full application secret ARN}"
   export TF_VAR_database_secret_arn
 else
   unset TF_VAR_database_secret_arn
 fi
+```
+
+## Initialize the application backend
+
+Use the default workspace and the existing dev state bucket in `us-east-1`, even if the application runs in another Region. Set `TF_STATE_BUCKET_NAME` and `TF_VAR_tf_state_bucket_cmk_arn` from the verified [dev state outputs](../../../bootstrap/dev/state/outputs.tf) `tf_state_bucket_name` and `tf_state_bucket_cmk_arn`. Pass the full key ARN explicitly to the [partial backend](backend.tf). The GitHub Environment variable for the same key is `TF_STATE_BUCKET_CMK_ARN`.
+
+```bash
+state_cmk=${TF_VAR_tf_state_bucket_cmk_arn:?Set the dev state CMK ARN}
 account=$(aws sts get-caller-identity --region "$region" --query Account --output text)
 [[ "$account" == "$DEV_ACCOUNT_ID" ]] || exit 1
 bucket=${TF_STATE_BUCKET_NAME:?Set the dev state bucket name}
@@ -303,13 +322,25 @@ The trusted deployer needs authority to manage five resources per job, pass each
 
 For schedules, the deployer also needs to manage the schedule groups, schedules, IAM roles and inline policies, and SQS queues. Scope `iam:PassRole` for each Scheduler role to `scheduler.amazonaws.com`. Use a fresh plan for each change. [Disable and drain affected jobs](#disable-schedules-and-drain-tasks) before replacing a revision or changing its permissions or network. A shared digest change affects both jobs.
 
+For an application-owned service, review the [service permissions and resource inventory](SERVICE.md#review-the-service-plan). Preserve the complete `TF_VAR_service` object during unrelated job or schedule changes. A service-only deployment requires no job selections, job image digest, database credential or schedule.
+
 ```bash
 plans=$(mktemp -d)
 terraform -chdir="$app" plan -input=false -out="$plans/deploy.tfplan"
 terraform -chdir="$app" show "$plans/deploy.tfplan"
 ```
 
-From empty state expect **five additions per job plus five per schedule**, with no changes or deletions. Two jobs with zero, one or two schedules produce 10, 15 or 20 additions. To expand the original database deployment, switch from `foundation` to `foundations` with both keys. Keep the existing `synthetic-db` references, digest, secret ARN and any schedule unchanged. Expect five additions for `synthetic-version` before scheduling it and stable addresses for `synthetic-db`. Investigate any unexpected replacement, deletion or foundation change before proceeding.
+From empty state, add the following counts for the selected workloads. Expect no changes or deletions.
+
+| Selection | Managed resources added |
+| --- | ---: |
+| Each standalone job | 5 |
+| Each schedule and its supporting resources | 5 |
+| Application-owned HTTP service | 12 |
+
+Two jobs with zero, one or two schedules contribute 10, 15 or 20 additions. To expand the original database deployment, switch from `foundation` to `foundations` with both keys. Keep the existing `synthetic-db` references, digest, secret ARN and any schedule unchanged. Expect five additions for `synthetic-version` before scheduling it and stable addresses for `synthetic-db`. Investigate any unexpected replacement, deletion or foundation change before proceeding.
+
+For jobs and schedules, review the applicable items below.
 
 - Check the shared image digest, separate role pairs, per-job log groups, logging key and retention. Verify each execution policy scopes log delivery to its own group and any GuardDuty agent pull grant to the supplied repository.
 - For `synthetic-version`, expect `entryPoint = ["psql"]` and `command = ["--version"]`. Check that it has no database environment, injected credentials, secret read permission or database secret key grant. Logging still needs its own KMS access.
@@ -317,7 +348,7 @@ From empty state expect **five additions per job plus five per schedule**, with 
 - For each `module.ecs_schedule["<job>"]`, check the expression, initial `DISABLED` state and dedicated group. The [Scheduler role](../../../modules/ecs_schedule/main.tf) trusts `scheduler.amazonaws.com` only for the workload account and that group's ARN. Keep other schedules out of the group.
 - Check `ecs:RunTask` on the job's exact revision with `ecs:cluster` restricted to the selected cluster, `iam:PassRole` on just its execution and task roles to `ecs-tasks.amazonaws.com`, and `sqs:SendMessage` on only its own DLQ. The Scheduler role needs no credential reads. When a revision changes, verify both the target and the policy follow it before reactivation.
 
-After approval, apply that exact plan and verify the state object's encryption.
+After approval, apply that exact plan and verify the state object's encryption. For a service deployment, continue with [running service verification](SERVICE.md#verify-the-running-service).
 
 ```bash
 terraform -chdir="$app" apply "$plans/deploy.tfplan"
@@ -524,7 +555,7 @@ Counts can lag. Have an authorized operator investigate and preserve required ev
 
 ## Disable schedules and drain tasks
 
-Pause manual launches for affected jobs. Use the original application backend and default workspace. In a new shell, restore the [selected handoff](#pass-only-the-selected-foundation-references), digest, applicable secret ARN, [backend settings](#initialize-the-application-backend) and complete deployed `job_schedules` map. Check the current launch and schedule outputs before changing inputs.
+Pause manual launches for affected jobs. Use the original application backend and default workspace. In a new shell, restore the [selected handoff](#pass-only-the-selected-foundation-references), digest, applicable secret ARN, [backend settings](#initialize-the-application-backend), complete deployed `job_schedules` map and any deployed `service` object. Check the current launch and schedule outputs before changing inputs.
 
 To pause one schedule, set `JOB_NAME` to the affected key. Keep its expression and all other entries.
 
@@ -565,7 +596,12 @@ For an upgrade, keep affected schedules disabled during the change. Verify the n
 
 ## Remove only the application
 
-[Disable and drain affected jobs](#disable-schedules-and-drain-tasks) first. Preserve required logs and [review each affected DLQ](#diagnose-a-missed-or-failed-run). **Removing a schedule deletes its queue and remaining messages. Removing a job deletes its log group and streams.** Keep the foundation available throughout.
+Choose the resources to retire. Preserve all inputs for retained workloads and keep the foundation available throughout.
+
+- For affected jobs, [disable schedules and drain tasks](#disable-schedules-and-drain-tasks). Preserve required logs and [review each affected DLQ](#diagnose-a-missed-or-failed-run).
+- For the HTTP service, [scale down and verify drainage](SERVICE.md#retire-the-service) before removal.
+
+**Removing a schedule deletes its queue and remaining messages. Removing a job or service deletes its application log group and streams.**
 
 ### Retire a schedule and keep the job
 
@@ -577,29 +613,47 @@ Remove only that disabled key from `TF_VAR_job_schedules`. Keep all job inputs a
 
 Follow the [normal application plan and approval process](#deploy-the-application). Expect five deletions for the job plus five if retiring its schedule with it. Require no changes to retained resources. After applying, check both output maps for the intended keys. Keep the shared image and foundation available.
 
-### Retire all deployed jobs
+### Retire all jobs and retain the service
 
-Keep the inputs for the complete deployment, including the disabled schedule entries. Create a fresh private plans directory with `plans=$(mktemp -d)` if needed.
+First disable and drain every affected job. Confirm that `TF_VAR_service` contains the complete reviewed service configuration. Clear any competing job assignments in variable files or command-line arguments.
+
+```bash
+: "${TF_VAR_service:?Restore the service configuration to retain}"
+export TF_VAR_service
+unset TF_VAR_foundation TF_VAR_foundations
+unset TF_VAR_image_digest TF_VAR_database_secret_arn
+export TF_VAR_job_schedules='{}'
+```
+
+Review a [normal application plan](#deploy-the-application). Expect five deletions per job plus five per remaining schedule. Require all service resources to remain unchanged. After the approved apply, check that `ecs_job_launches` and `ecs_job_schedules` are empty. [Verify the retained service](SERVICE.md#verify-the-running-service) at its approved capacity.
+
+### Remove the complete application
+
+**A destroy plan removes every workload in this application state.** To keep any jobs, follow [service-only removal](SERVICE.md#remove-the-service-and-retain-jobs). To keep the service, use [job-only removal](#retire-all-jobs-and-retain-the-service).
+
+For complete removal, disable and drain all jobs and [drain the service](SERVICE.md#retire-the-service) where applicable. Retain the deployed inputs, including disabled schedule entries and the service configuration at zero desired capacity. The input contract requires at least one workload selection. Keep the service metadata for verification. Create a fresh private plans directory with `plans=$(mktemp -d)` if needed.
 
 ```bash
 terraform -chdir="$app" plan -destroy -input=false -out="$plans/remove.tfplan"
 terraform -chdir="$app" show "$plans/remove.tfplan"
 ```
 
-Expect five deletions per deployed job plus five per remaining schedule. Check the task definitions, log groups, role pairs, execution policies and each schedule's group, schedule, role, invocation policy and DLQ. Stop if any other resources appear. After separate removal approval, apply the reviewed plan.
+Expect five deletions per deployed job, five per remaining schedule and twelve for the HTTP service if configured. Review every affected task definition, log group, role, policy, schedule, group, queue, service, security group, connectivity rule and readiness resource. Stop if the plan includes anything outside the application inventory. After separate removal approval, apply the reviewed plan.
 
 ```bash
 terraform -chdir="$app" apply "$plans/remove.tfplan"
 terraform -chdir="$app" state list
 ```
 
-Expect an empty application resource list. The foundation still owns the cluster, repository, job networks, keys and database. These resources can continue to incur charges. Leave the bootstrap backend intact. Dispose of saved plans securely and close the dedicated shell.
+Expect an empty application resource list. The foundation still owns the cluster, repository, job networks, keys and database. These resources can continue to incur charges. Leave the bootstrap backend intact.
 
-If you plan to redeploy, keep the image and any required login and secret available. Refresh the selected foundation references before planning again.
+If the service was present, complete [post-removal verification](SERVICE.md#verify-service-removal) with the retained metadata before closing the shell. Remove its ARN from the approved application inventory only after confirming retirement.
+
+Dispose of saved plans securely and close the dedicated shell. If you plan to redeploy, keep the images and any required login and secret available. Refresh the selected foundation references before planning again.
 
 ## Retire the dev foundation separately
 
-Confirm all dependent workloads have been removed. Have the image, login and secret owners review other consumers before removing the shared image, revoking the login or scheduling secret deletion. Application Terraform manages none of these.
+Confirm all dependent workloads have been removed. Have the image, login and secret owners review other consumers before removing any published image, revoking the login or scheduling secret deletion. Application Terraform manages none of these.
 
 Before approving a [dev foundation destroy](../../../docs/quickstart.md#development-and-minimal-profiles), move any secret you need to retain to a key that will remain available and verify access. For a disposable secret, schedule deletion with a recovery window and confirm `DeletedDate` using `describe-secret`. A [KMS key pending deletion](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html) cannot decrypt the secret, even during the secret's recovery window. Preserve required database data and images before approving the foundation plan.
 
