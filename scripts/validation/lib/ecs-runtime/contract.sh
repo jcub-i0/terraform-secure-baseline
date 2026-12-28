@@ -149,6 +149,24 @@ ecs_runtime_load_contract() {
   validate_service_outputs
   validate_scaling_output_membership
 
+  # Application-owned services participate in cluster inventory only.
+  # Their deployment and runtime configuration remain application-owned.
+  if ! APPLICATION_SERVICE_ARNS_JSON="$(
+    jq -cen \
+      --argjson services "$ECS_SERVICES_JSON" \
+      --argjson apps "${EXPECTED_APPLICATION_ECS_SERVICE_ARNS_JSON-[]}" '
+        ($services | map(.arn)) as $foundation
+        | $apps
+        | select(type == "array")
+        | select(all(.[]; type == "string" and length > 0))
+        | select(length == (unique | length))
+        | select((. - $foundation) == .)
+        | sort
+      '
+  )"; then
+    fail "EXPECTED_APPLICATION_ECS_SERVICE_ARNS_JSON must be a JSON array of unique, non-empty service ARNs that do not overlap foundation services."
+  fi
+
   if [[ -z "$LOGS_CMK_ARN" ]]; then
     fail "logs_cmk_arn is empty"
   fi
@@ -165,7 +183,8 @@ ecs_runtime_load_contract() {
   info "Deployment profile: ${DEPLOYMENT_PROFILE}"
   info "GuardDuty Fargate Runtime Monitoring expected: ${EXPECTED_GUARDDUTY_RUNTIME_ENABLED}"
   info "GuardDutyManaged expected tag value: ${EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE}"
-  info "Configured ECS services: ${ECS_SERVICE_COUNT}"
+  info "Foundation-managed ECS services: ${ECS_SERVICE_COUNT}"
+  info "Application-owned ECS service ARNs (inventory only): ${APPLICATION_SERVICE_ARNS_JSON}"
 }
 
 ecs_runtime_resolve_guardduty_profile_contract() {

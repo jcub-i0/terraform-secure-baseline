@@ -41,14 +41,13 @@ ecs_runtime_validate_cluster() {
   validate_container_insights "$cluster_response_json"
   validate_service_inventory
 
-  # Do not exit the top-level validator when no services are configured. R5
-  # still requires cluster/runtime prerequisite validation to continue.
+  # Cluster validation continues even without foundation-managed services.
   if [[ "$ECS_SERVICE_COUNT" -eq 0 ]]; then
     if [[ "$APPLICATION_LOAD_BALANCER_JSON" != "null" ]]; then
       fail "ecs_services is empty, but application_load_balancer output is not null"
     fi
 
-    success "No ECS services are configured; cluster Runtime Monitoring validation remains active"
+    success "No foundation-managed ECS services are configured. Cluster validation remains active."
   fi
 }
 
@@ -240,29 +239,49 @@ validate_service_inventory() {
   local expected_service_arns_json
   local service_inventory_difference_json
 
-  live_service_arns_json="$(
+  if ! live_service_arns_json="$(
     aws ecs list-services \
       "${AWS_ARGS[@]}" \
       --cluster "$EXPECTED_CLUSTER_ARN" \
       --output json |
-      jq -c '[.serviceArns[]?] | sort | unique'
-  )"
+      jq -ce '
+        .serviceArns
+        | select(type == "array")
+        | select(all(.[]; type == "string" and length > 0))
+        | unique
+      '
+  )"; then
+    fail "Unable to retrieve a valid ECS service inventory for the expected cluster."
+  fi
 
-  expected_service_arns_json="$(echo "$ECS_SERVICES_JSON" | jq -c '[.[].arn] | sort | unique')"
+  expected_service_arns_json="$(
+    jq -cn \
+      --argjson services "$ECS_SERVICES_JSON" \
+      --argjson applications "$APPLICATION_SERVICE_ARNS_JSON" '
+        ([$services[].arn] + $applications)
+        | unique
+      '
+  )"
 
   service_inventory_difference_json="$(
     jq -n \
       --argjson expected "$expected_service_arns_json" \
       --argjson actual "$live_service_arns_json" '
-        {missing_service_arns: ($expected - $actual), unexpected_service_arns: ($actual - $expected)}
+        {
+          missing_service_arns: ($expected - $actual),
+          unexpected_service_arns: ($actual - $expected)
+        }
       '
   )"
 
   if ! echo "$service_inventory_difference_json" |
-    jq -e '(.missing_service_arns | length) == 0 and (.unexpected_service_arns | length) == 0' >/dev/null; then
+    jq -e '
+      (.missing_service_arns | length) == 0
+      and (.unexpected_service_arns | length) == 0
+    ' >/dev/null; then
     echo "$service_inventory_difference_json" | jq .
-    fail "Live ECS service inventory does not exactly match ecs_services output"
+    fail "Live ECS service inventory does not exactly match the expected foundation and application services."
   fi
 
-  success "Live ECS service inventory exactly matches Terraform output"
+  success "Live ECS service inventory exactly matches the expected foundation and application services."
 }

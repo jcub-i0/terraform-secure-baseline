@@ -73,7 +73,8 @@ AWS region:                         ${AWS_REGION}
 Deployment profile:                 ${DEPLOYMENT_PROFILE}
 ECS cluster:                        ${EXPECTED_CLUSTER_NAME}
 
-Configured ECS services:              ${ECS_SERVICE_COUNT}
+Foundation-managed ECS services:      ${ECS_SERVICE_COUNT}
+Application service ARNs (inventory): ${APPLICATION_SERVICE_ARNS_JSON}
 Native health-check services:         ${ECS_NATIVE_HEALTH_SERVICES_CONFIGURED}
 Healthy application tasks validated:  ${ECS_NATIVE_HEALTH_RUNNING_TASKS_VALIDATED}
 Zero-capacity health checks skipped:  ${ECS_NATIVE_HEALTH_ZERO_CAPACITY_SKIPPED}

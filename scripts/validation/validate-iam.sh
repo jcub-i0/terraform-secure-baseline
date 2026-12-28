@@ -686,7 +686,7 @@ ECS_IAM_SERVICE_COUNT="$(echo "$ECS_SERVICES_JSON" | jq 'length')"
 GUARDDUTY_ECR_SCOPE_SERVICE_COUNT=0
 
 if [[ "$ECS_IAM_SERVICE_COUNT" -eq 0 ]]; then
-  success "No ECS services are configured; per-service ECS IAM validation skipped"
+  success "No foundation-managed ECS services are configured. Per-service ECS IAM validation is skipped."
 
 else
   while IFS= read -r service_name; do
@@ -1138,12 +1138,12 @@ Baseline roles validated:       ${VALIDATED_ROLE_COUNT}
 GitHub plan role present:       ${GITHUB_PLAN_PRESENT}
 GitHub apply role present:      ${GITHUB_APPLY_PRESENT}
 
-Logs S3 policy output:          ${LOGS_S3_READONLY_POLICY_NAME:-<missing>}
-Logs CMK policy output:         ${LOGS_CMK_DECRYPT_POLICY_NAME:-<missing>}
-ECS services validated:         ${ECS_IAM_SERVICE_COUNT}
-Deployment profile:             ${DEPLOYMENT_PROFILE}
-GuardDuty Runtime IAM:          ${GUARDDUTY_RUNTIME_IAM_EXPECTED}
-GuardDuty ECR-scoped services:  ${GUARDDUTY_ECR_SCOPE_SERVICE_COUNT}
+Logs S3 policy output:              ${LOGS_S3_READONLY_POLICY_NAME:-<missing>}
+Logs CMK policy output:             ${LOGS_CMK_DECRYPT_POLICY_NAME:-<missing>}
+Foundation ECS services validated:  ${ECS_IAM_SERVICE_COUNT}
+Deployment profile:                 ${DEPLOYMENT_PROFILE}
+GuardDuty Runtime IAM:              ${GUARDDUTY_RUNTIME_IAM_EXPECTED}
+GuardDuty ECR-scoped services:      ${GUARDDUTY_ECR_SCOPE_SERVICE_COUNT}
 SUMMARY
 
 section "Validation Result"

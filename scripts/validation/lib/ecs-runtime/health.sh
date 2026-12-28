@@ -157,7 +157,7 @@ ecs_runtime_validate_application_health() {
     jq -r 'to_entries[] | select(.value | has("health_check")) | .key')
 
   if ((ECS_NATIVE_HEALTH_SERVICES_CONFIGURED == 0)); then
-    info "No ECS-native health checks configured; no additional AWS task queries."
+    info "No ECS-native health checks are configured for foundation-managed services."
   else
     success "Native health: $ECS_NATIVE_HEALTH_RUNNING_TASKS_VALIDATED healthy tasks; $ECS_NATIVE_HEALTH_ZERO_CAPACITY_SKIPPED zero-capacity skips."
   fi

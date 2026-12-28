@@ -239,7 +239,7 @@ ecs_runtime_validate_guardduty_tasks() {
   fi
 
   if [[ "$ECS_SERVICE_COUNT" -eq 0 ]]; then
-    info "No deployable ECS services are configured; GuardDuty sidecar validation is not applicable."
+    info "No foundation-managed ECS services are configured. GuardDuty sidecar validation is skipped."
     return 0
   fi
 
@@ -249,7 +249,7 @@ ecs_runtime_validate_guardduty_tasks() {
   done < <(echo "$ECS_SERVICES_JSON" | jq -r 'keys[]')
 
   if [[ "$GUARDDUTY_RUNNING_TASKS_CHECKED" -eq 0 ]]; then
-    info "No running protected ECS tasks were available for GuardDuty sidecar validation."
+    info "No running protected foundation-managed ECS tasks were available for GuardDuty sidecar validation."
     return 0
   fi
 
@@ -261,7 +261,7 @@ ecs_runtime_validate_guardduty_tasks() {
     fail "Valid application-container count does not match the number of protected running tasks."
   fi
 
-  success "Every running protected ECS/Fargate task has one RUNNING guardduty agent sidecar and a valid application container"
+  success "Every checked foundation-managed ECS/Fargate task has one RUNNING GuardDuty agent and a valid application container"
 }
 
 # validate-security-workload.sh owns workload GuardDuty detector health and
@@ -348,13 +348,13 @@ ecs_runtime_validate_guardduty_coverage() {
   GUARDDUTY_COVERAGE_UPDATED_AT="<not reported>"
 
   if [[ "$ECS_SERVICE_COUNT" -eq 0 ]]; then
-    info "No deployable ECS services are configured; GuardDuty live coverage is not required."
+    info "No foundation-managed ECS services are configured. GuardDuty live coverage validation is skipped."
     return 0
   fi
 
   if [[ "$EXPECTED_GUARDDUTY_RUNTIME_ENABLED" == "true" ]] &&
     [[ "$GUARDDUTY_RUNNING_TASKS_CHECKED" -eq 0 ]]; then
-    info "No running protected ECS tasks exist; GuardDuty HEALTHY coverage is not required until a protected task is running."
+    info "No protected foundation-managed ECS tasks are running. GuardDuty HEALTHY coverage validation is skipped."
     return 0
   fi
 
