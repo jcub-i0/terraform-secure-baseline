@@ -8,7 +8,9 @@ locals {
   database_job_name = var.foundation == null ? "synthetic-db" : var.foundation.job_name
   has_database_job  = contains(keys(local.jobs), local.database_job_name)
 
-  service_name = "synthetic-http"
+  service_name       = "synthetic-http"
+  service_port       = 8080
+  service_configured = var.service != null
 
   # Jobs and the optional service share one dev foundation and ECR repository.
   shared = one(distinct([
@@ -78,6 +80,76 @@ module "ecs_service_iam" {
       log_group_arns                      = [local.service_log_group_arn]
       log_cmk_arn                         = local.shared.logging.kms_key_arn
     }
+  }
+}
+
+module "service_network" {
+  source = "./service_network"
+  count  = local.service_configured ? 1 : 0
+
+  task_security_group_id = (
+    module.ecs_service[0].task_security_group_ids[local.service_name]
+  )
+
+  interface_endpoints_sg_id = var.service.foundation.network.interface_endpoints_sg_id
+  s3_prefix_list_id         = var.service.foundation.network.s3_prefix_list_id
+}
+
+module "ecs_service" {
+  source = "../../../modules/ecs_service"
+  count  = local.service_configured ? 1 : 0
+
+  name_prefix    = local.shared.name_prefix
+  environment    = local.shared.environment
+  primary_region = local.shared.primary_region
+
+  vpc_id           = var.service.foundation.network.vpc_id
+  cluster_arn      = local.shared.cluster_arn
+  cluster_name     = local.shared.cluster_name
+  platform_version = local.fargate_platform_version
+
+  compute_private_subnet_ids = toset(local.shared.subnets)
+
+  cloudwatch_retention_days = local.shared.logging.retention_days
+  logs_cmk_arn              = local.shared.logging.kms_key_arn
+
+  services = {
+    (local.service_name) = {
+      image          = "${local.shared.repository.repository_url}@${var.service.image_digest}"
+      container_port = local.service_port
+      cpu            = 256
+      memory         = 512
+      desired_count  = var.service.desired_count
+
+      execution_role_arn = module.ecs_service_iam.execution_roles[local.service_name].arn
+      task_role_arn      = module.ecs_service_iam.task_roles[local.service_name].arn
+
+      health_check = {
+        command = [
+          "CMD",
+          "busybox",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "http://127.0.0.1:${local.service_port}/health",
+        ]
+
+        interval     = 30
+        timeout      = 3
+        retries      = 3
+        start_period = 5
+      }
+    }
+  }
+
+  force_delete = false
+
+  execution_policy_ids            = module.ecs_service_iam.execution_policy_ids
+  task_role_policy_attachment_ids = module.ecs_service_iam.task_role_policy_attachment_ids
+
+  security_policy_rule_ids = {
+    (local.service_name) = module.service_network[0].rule_ids
   }
 }
 
