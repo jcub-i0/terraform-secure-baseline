@@ -95,8 +95,8 @@ variable "foundations" {
   nullable = false
 
   validation {
-    condition     = var.foundation == null ? length(var.foundations) > 0 : length(var.foundations) == 0
-    error_message = "Supply either foundation or a nonempty foundations map."
+    condition     = var.foundation == null || length(var.foundations) == 0
+    error_message = "Use either foundation or foundations for job selection, never both."
   }
 
   validation {
@@ -120,11 +120,81 @@ variable "foundations" {
   }
 }
 
-variable "image_digest" {
-  description = "Immutable SHA-256 digest of the synthetic application image."
+variable "service" {
+  description = "Optional synthetic HTTP service with a dev foundation handoff, independent image digest and desired task count."
 
-  type     = string
-  nullable = false
+  type = object({
+    foundation = object({
+      account_id     = string
+      environment    = string
+      primary_region = string
+      name_prefix    = string
+
+      cluster = object({
+        arn  = string
+        name = string
+      })
+
+      network = object({
+        vpc_id                     = string
+        compute_private_subnet_ids = list(string)
+        interface_endpoints_sg_id  = string
+        s3_prefix_list_id          = string
+      })
+
+      repository = object({
+        arn            = string
+        repository_url = string
+      })
+
+      logging = object({
+        kms_key_arn    = string
+        retention_days = number
+      })
+
+      guardduty_agent_ecr_repository_arn = string
+    })
+
+    image_digest  = string
+    desired_count = optional(number, 1)
+  })
+
+  default = null
+
+  validation {
+    condition     = var.service != null || length(local.jobs) > 0
+    error_message = "Select at least one synthetic job or supply a service."
+  }
+
+  validation {
+    condition = var.service == null ? true : (
+      try(var.service.foundation.environment == "dev", false) &&
+      var.service.image_digest != null
+    )
+
+    error_message = "The synthetic service requires a dev foundation handoff and an image digest."
+  }
+
+  validation {
+    condition = var.service == null || alltrue([
+      for name in keys(local.jobs) :
+      lower(name) != lower(local.service_name)
+    ])
+
+    error_message = "The synthetic service and selected jobs must have distinct workload names."
+  }
+}
+
+variable "image_digest" {
+  description = "Immutable SHA-256 digest shared by the selected standalone synthetic jobs."
+
+  type    = string
+  default = null
+
+  validation {
+    condition     = (var.image_digest != null) == (length(local.jobs) > 0)
+    error_message = "Supply image_digest only when deploying one or more standalone jobs."
+  }
 }
 
 variable "database_secret_arn" {

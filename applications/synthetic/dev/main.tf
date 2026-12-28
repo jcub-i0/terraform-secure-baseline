@@ -8,14 +8,17 @@ locals {
   database_job_name = var.foundation == null ? "synthetic-db" : var.foundation.job_name
   has_database_job  = contains(keys(local.jobs), local.database_job_name)
 
-  # The two jobs share one deployment, image and logging configuration.
+  service_name = "synthetic-http"
+
+  # Jobs and the optional service share one dev foundation and ECR repository.
   shared = one(distinct([
-    for f in local.jobs : {
+    for f in concat(values(local.jobs), var.service[*].foundation) : {
       account_id           = f.account_id
       primary_region       = f.primary_region
       environment          = f.environment
       name_prefix          = f.name_prefix
       cluster_arn          = f.cluster.arn
+      cluster_name         = f.cluster.name
       subnets              = f.network.compute_private_subnet_ids
       repository           = f.repository
       logging              = f.logging
@@ -25,7 +28,7 @@ locals {
 
   fargate_platform_version = "1.4.0"
 
-  image = "${local.shared.repository.repository_url}@${var.image_digest}"
+  image = var.image_digest == null ? null : "${local.shared.repository.repository_url}@${var.image_digest}"
 
   # Derive these independently of ecs_task to avoid an IAM dependency cycle.
   log_group_arns = {
