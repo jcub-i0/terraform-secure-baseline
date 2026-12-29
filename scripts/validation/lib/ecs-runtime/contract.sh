@@ -69,7 +69,6 @@ ecs_runtime_load_contract() {
   VPC_ID="$(get_terraform_output_value "$OUTPUTS_JSON" vpc_id)"
   # shellcheck disable=SC2034 # Consumed by services.sh, ingress.sh, alarms.sh, and GuardDuty runtime helpers.
   NAME_PREFIX="$(get_terraform_output_value "$OUTPUTS_JSON" name_prefix)"
-  # shellcheck disable=SC2034 # Consumed by GuardDuty runtime validation and summary helpers.
   DEPLOYMENT_PROFILE="$(get_terraform_output_value "$OUTPUTS_JSON" deployment_profile)"
   # shellcheck disable=SC2034 # Consumed by services.sh.
   S3_PREFIX_LIST_ID="$(get_terraform_output_value "$OUTPUTS_JSON" s3_prefix_list_id)"
@@ -138,7 +137,6 @@ ecs_runtime_load_contract() {
   require_value_in_list "$DEPLOYMENT_PROFILE" "production development minimal" "deployment_profile"
   require_value_in_list "$EFFECTIVE_EGRESS_MODE" "network_firewall nat_only vpc_endpoints_only" "effective_egress_mode"
 
-  ecs_runtime_resolve_guardduty_profile_contract
   ecs_runtime_validate_guardduty_integration_outputs
 
   if ! [[ "$EFFECTIVE_CLOUDWATCH_RETENTION_DAYS" =~ ^[0-9]+$ ]]; then
@@ -185,22 +183,6 @@ ecs_runtime_load_contract() {
   info "GuardDutyManaged expected tag value: ${EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE}"
   info "Foundation-managed ECS services: ${ECS_SERVICE_COUNT}"
   info "Application-owned ECS service ARNs (inventory only): ${APPLICATION_SERVICE_ARNS_JSON}"
-}
-
-ecs_runtime_resolve_guardduty_profile_contract() {
-  case "$DEPLOYMENT_PROFILE" in
-    production | development)
-      EXPECTED_GUARDDUTY_RUNTIME_ENABLED="true"
-      EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE="true"
-      ;;
-    minimal)
-      EXPECTED_GUARDDUTY_RUNTIME_ENABLED="false"
-      EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE="false"
-      ;;
-    *)
-      fail "Unsupported deployment_profile for GuardDuty Runtime Monitoring contract: ${DEPLOYMENT_PROFILE}"
-      ;;
-  esac
 }
 
 ecs_runtime_validate_guardduty_integration_outputs() {
@@ -425,25 +407,22 @@ validate_cluster_output() {
     fail "ecs_cluster output contains invalid cluster, Container Insights, or GuardDuty Runtime Monitoring metadata"
   fi
 
-  GUARDDUTY_FARGATE_RUNTIME_MONITORING_ENABLED="$(
+  EXPECTED_GUARDDUTY_RUNTIME_ENABLED="$(
     echo "$ECS_CLUSTER_JSON" |
       jq -r '.guardduty_fargate_runtime_monitoring_enabled'
   )"
+  EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE="$EXPECTED_GUARDDUTY_RUNTIME_ENABLED"
 
   GUARDDUTY_MANAGED_TAG_VALUE="$(
     echo "$ECS_CLUSTER_JSON" |
       jq -r '.guardduty_managed_tag_value'
   )"
 
-  if [[ "$GUARDDUTY_FARGATE_RUNTIME_MONITORING_ENABLED" != "$EXPECTED_GUARDDUTY_RUNTIME_ENABLED" ]]; then
-    fail "Terraform GuardDuty Fargate Runtime Monitoring state (${GUARDDUTY_FARGATE_RUNTIME_MONITORING_ENABLED}) does not match deployment_profile=${DEPLOYMENT_PROFILE} expectation (${EXPECTED_GUARDDUTY_RUNTIME_ENABLED})."
-  fi
-
   if [[ "$GUARDDUTY_MANAGED_TAG_VALUE" != "$EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE" ]]; then
-    fail "Terraform GuardDutyManaged tag value (${GUARDDUTY_MANAGED_TAG_VALUE}) does not match deployment_profile=${DEPLOYMENT_PROFILE} expectation (${EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE})."
+    fail "Terraform GuardDutyManaged tag value (${GUARDDUTY_MANAGED_TAG_VALUE}) does not match effective Fargate Runtime Monitoring intent (${EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE})."
   fi
 
-  success "Terraform ECS cluster GuardDuty Runtime Monitoring intent matches deployment_profile=${DEPLOYMENT_PROFILE}"
+  success "Terraform GuardDutyManaged tag matches effective Fargate Runtime Monitoring intent: ${EXPECTED_GUARDDUTY_RUNTIME_ENABLED}"
 }
 
 validate_service_outputs() {

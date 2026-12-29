@@ -234,7 +234,7 @@ ecs_runtime_validate_guardduty_tasks() {
   GUARDDUTY_APPLICATION_CONTAINERS_VALID=0
 
   if [[ "$EXPECTED_GUARDDUTY_RUNTIME_ENABLED" != "true" ]]; then
-    info "GuardDuty Fargate Runtime Monitoring is disabled for deployment_profile=${DEPLOYMENT_PROFILE}; injected sidecars are not required."
+    info "Fargate Runtime Monitoring is disabled for this cluster. Injected GuardDuty agents are not required."
     return 0
   fi
 
@@ -401,7 +401,7 @@ ecs_runtime_validate_guardduty_coverage() {
           and .ResourceDetails.EcsClusterDetails.FargateDetails.ManagementType == "DISABLED"
         ' >/dev/null; then
       echo "$coverage_resource_json" | jq .
-      fail "GuardDuty ECS coverage record does not reflect disabled Fargate agent management for deployment_profile=minimal."
+      fail "Expected a GuardDuty coverage record for ECS cluster ${EXPECTED_CLUSTER_NAME} with Fargate management type DISABLED."
     fi
 
     GUARDDUTY_MANAGEMENT_TYPE="$(
@@ -423,7 +423,7 @@ ecs_runtime_validate_guardduty_coverage() {
     )"
     GUARDDUTY_COVERAGE_ISSUE_COUNT="$(echo "$fargate_issues_json" | jq 'length')"
 
-    success "GuardDuty ECS coverage management type is DISABLED as expected for deployment_profile=minimal"
+    success "GuardDuty reports Fargate management type DISABLED as expected for ECS cluster ${EXPECTED_CLUSTER_NAME}."
     return 0
   fi
 

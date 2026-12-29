@@ -86,6 +86,7 @@ def fixture(optional=False, guardduty=True):
     }
     outputs = {k: {"value": v} for k, v in {
         "deployment_profile": "production" if guardduty else "minimal",
+        "ecs_cluster": {"guardduty_fargate_runtime_monitoring_enabled": guardduty},
         "ecs_services": {"test": {}},
         "ecs_service_configuration": {"test": config},
         "ecs_task_definition_arns": {"test": f"arn:aws:ecs:us-east-1:{ACCOUNT}:task-definition/test:2"},

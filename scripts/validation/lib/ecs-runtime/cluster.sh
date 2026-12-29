@@ -81,13 +81,13 @@ validate_guardduty_cluster_enrollment() {
   fi
 
   if [[ "$live_guardduty_managed_tag_value" != "$EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE" ]]; then
-    fail "Live ECS GuardDutyManaged tag (${live_guardduty_managed_tag_value:-<missing>}) does not match deployment_profile=${DEPLOYMENT_PROFILE} expectation (${EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE})."
+    fail "Live ECS GuardDutyManaged tag (${live_guardduty_managed_tag_value:-<missing>}) does not match effective Fargate Runtime Monitoring intent (${EXPECTED_GUARDDUTY_MANAGED_TAG_VALUE})."
   fi
 
   # shellcheck disable=SC2034 # Consumed by summary.sh once R5 runtime evidence is added.
   LIVE_GUARDDUTY_MANAGED_TAG_VALUE="$live_guardduty_managed_tag_value"
 
-  success "Live ECS GuardDutyManaged tag matches Terraform and deployment_profile=${DEPLOYMENT_PROFILE}: ${live_guardduty_managed_tag_value}"
+  success "Live ECS GuardDutyManaged tag (${live_guardduty_managed_tag_value}) matches Terraform output and effective Fargate Runtime Monitoring intent."
 }
 
 validate_container_insights_log_group() {
