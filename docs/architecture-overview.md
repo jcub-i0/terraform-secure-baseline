@@ -175,7 +175,7 @@ Environment stacks can include:
 - EC2 workloads
 - One shared ECS cluster for long-running Fargate services and standalone jobs
 - Dedicated job security groups with optional private database access
-- Deployment-profile-driven GuardDuty Fargate Runtime Monitoring enrollment and live coverage validation
+- Configurable GuardDuty Fargate Runtime Monitoring enrollment and live coverage validation
 - KMS-encrypted ECR repositories and a conditional shared HTTPS Application Load Balancer
 - S3 buckets
 - KMS keys
@@ -329,17 +329,16 @@ EC2_AGENT_MANAGEMENT         = ALL
 EKS_ADDON_MANAGEMENT         = NONE
 ```
 
-The workload cluster expresses exact participation intent from `deployment_profile`:
+The workload foundation resolves `enable_fargate_runtime_monitoring` once for the shared ECS cluster. An omitted or `null` value uses the [profile defaults](#deployment-profiles). An explicit boolean overrides any profile. The organization policy and EC2 agent management remain unchanged.
 
-| `deployment_profile` | Runtime Monitoring | Cluster intent |
-| --- | ---: | --- |
-| `production` | Enabled | `GuardDutyManaged=true` |
-| `development` | Enabled | `GuardDutyManaged=true` |
-| `minimal` | Disabled | `GuardDutyManaged=false` |
+| Effective setting | ECS cluster tag | Additional execution-role access |
+| --- | --- | --- |
+| Enabled | `GuardDutyManaged=true` | Pull from the exact regional GuardDuty agent ECR repository |
+| Disabled | `GuardDutyManaged=false` | No GuardDuty agent repository access |
 
-For enabled profiles, baseline adds only the regional GuardDuty agent ECR repository to the task execution role's image-pull scope. Application repository permissions remain independently resource-scoped.
+Application image permissions remain independently scoped. The foundation supplies the optional agent repository ARN to independently managed services and jobs through their [foundation outputs](../baseline/outputs.tf).
 
-GuardDuty service-manages the injected runtime agent. Terraform intentionally does not add that container to the canonical application task definition. Live validation accepts either `aws-gd-agent` or an AWS-generated `aws-guardduty-agent-<suffix>` container name, requires exactly one injected agent, and requires it to be `RUNNING`.
+GuardDuty service-manages the injected runtime agent. Terraform intentionally does not add that container to the canonical application task definition. For protected running tasks, live validation accepts either `aws-gd-agent` or an AWS-generated `aws-guardduty-agent-<suffix>` container name, requires exactly one injected agent, and requires it to be `RUNNING`.
 
 The private runtime path remains Terraform-owned:
 
@@ -366,7 +365,7 @@ Profiles are intended to provide a clear cost/security posture while still allow
 | `development` | `nat_only` | Enabled | Disabled | Enabled | Enabled | 30 days | Lower-cost development and testing with production-aligned runtime detection |
 | `minimal` | `vpc_endpoints_only` | Disabled | Disabled | Disabled | Disabled | 14 days | Lowest-cost/private AWS-only testing |
 
-Profiles combine overridable defaults with enforced policy. Egress, Config, Backup, Inspector, and retention have the overrides exposed by the relevant caller, but production RDS Multi-AZ and production lifecycle rules are not arbitrary cost toggles. GuardDuty Fargate enrollment is derived from the profile without an independent public enablement override. Inspect the selected root's inputs as well as the reusable baseline; not every baseline input is exposed by every root.
+Profiles combine overridable defaults with enforced policy. Egress, Config, Backup, Inspector, and retention have the overrides exposed by the relevant caller, but production RDS Multi-AZ and production lifecycle rules are not arbitrary cost toggles. All three workload roots forward `enable_fargate_runtime_monitoring` to the baseline. Inspect the selected root's inputs as well as the reusable baseline; not every baseline input is exposed by every root.
 
 For example:
 
@@ -897,7 +896,7 @@ These services provide visibility into:
 - Security service tampering
 - Policy violations
 
-Some detection and compliance services are profile-aware. AWS Config remains enabled by default for `production` and `development`, while `minimal` disables it by default unless explicitly overridden. Inspector is enabled by default for `production` and `development`, and disabled by default for `minimal`. GuardDuty Fargate Runtime Monitoring is enabled for `production` and `development` and explicitly excluded at the ECS cluster level for `minimal` with `GuardDutyManaged=false`.
+Some detection and compliance services are profile-aware. AWS Config remains enabled by default for `production` and `development`, while `minimal` disables it by default unless explicitly overridden. Inspector is enabled by default for `production` and `development`, and disabled by default for `minimal`. GuardDuty Fargate Runtime Monitoring has the same profile defaults as Inspector and a separate cluster-wide override.
 
 ---
 

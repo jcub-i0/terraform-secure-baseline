@@ -353,20 +353,20 @@ When the runtime is empty, mark task/ALB instrumentation assertions not applicab
 
 | Runtime assertion | Result | Evidence Log | Notes |
 |---|---|---|---|
-| Deployment-profile Runtime Monitoring intent matches Terraform | `<PASS/FAIL/Not Reviewed>` | `validate-ecs-runtime.log` | `production`/`development` enabled; `minimal` disabled |
+| Terraform cluster tag matches the effective Fargate Runtime Monitoring boolean | `<PASS/FAIL/Not Reviewed>` | `validate-ecs-runtime.log` | Record the effective value, profile and any `enable_fargate_runtime_monitoring` override |
 | Normal-production capacity floor and AZ rebalancing | `<PASS/FAIL/Not Applicable>` | `validate-ecs-runtime.log` | Fixed desired or scaling minimum at least two; rebalancing enabled |
 | Normal-production deployment availability policy | `<PASS/FAIL/Not Applicable>` | `validate-ecs-runtime.log` | Minimum healthy 100; maximum at least 200 |
 | Live task placement across required AZs | `<Observed/Not Run/Not Applicable>` | `<separate CLI/run evidence>` | Do not infer one task per AZ from subnet count |
 | ALB target health | `<Observed/Not Run/Not Applicable>` | `<target-health evidence>` | Record observed targets and timestamp |
 | Actual application / database exercise | `<Observed/Not Run/Not Applicable>` | `<separate application/SQL evidence>` | A healthy ALB target is not proof of this behavior |
-| Live ECS `GuardDutyManaged` tag matches Terraform and deployment profile | `<PASS/FAIL/Not Reviewed>` | `validate-ecs-runtime.log` | `<notes>` |
+| Live ECS `GuardDutyManaged` tag matches the Terraform tag and effective monitoring boolean | `<PASS/FAIL/Not Reviewed>` | `validate-ecs-runtime.log` | `<notes>` |
 | Protected running tasks have exactly one GuardDuty agent and it is `RUNNING` | `<PASS/FAIL/Not Applicable>` | `validate-ecs-runtime.log` | Agent may be `aws-gd-agent` or `aws-guardduty-agent-<suffix>` |
 | Canonical Terraform task definition remains application-only | `<PASS/FAIL/Not Reviewed>` | `validate-ecs-runtime.log` | `<notes>` |
 | GuardDuty ECS coverage management type | `<AUTO_MANAGED/DISABLED/ABSENT/Not Applicable>` | `validate-ecs-runtime.log` | `<notes>` |
 | GuardDuty ECS coverage status | `<HEALTHY/other/not-required/Not Applicable>` | `validate-ecs-runtime.log` | `<notes>` |
 | GuardDuty unresolved coverage issue count | `<0/value/Not Applicable>` | `validate-ecs-runtime.log` | `<notes>` |
 | Exact Terraform-owned `guardduty-data` endpoint reused; no duplicate endpoint | `<PASS/FAIL/Not Reviewed>` | `validate-vpc-endpoints.log` | `<notes>` |
-| Exact GuardDuty-agent ECR pull authority matches profile | `<PASS/FAIL/Not Reviewed>` | `validate-iam.log` | No agent scope for `minimal` |
+| GuardDuty agent ECR pull scope matches effective monitoring | `<PASS/FAIL/Not Reviewed>` | `validate-iam.log` | Exact regional repository when enabled, no agent grant when disabled |
 | GuardDuty coverage EventBridge rule/target/DLQ/retry/transformer | `<PASS/FAIL/Not Reviewed>` | `validate-eventbridge.log` | `<notes>` |
 | Fixed-count services: Terraform owns exact `desiredCount` | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-ecs-runtime.log` | `<notes>` |
 | Autoscaled services: live `desiredCount` remains within Terraform min/max bounds | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-ecs-runtime.log` | `<notes>` |
@@ -632,7 +632,7 @@ Examples of environment-specific exceptions may include:
 
 - Scheduled Backup plan/selection intentionally absent when `effective_backup_enabled = false`, while the encrypted backup vault remains retained
 - `effective_backup_schedule` and `effective_delete_backups_after_days` intentionally null when scheduled backups are disabled
-- GuardDuty Fargate Runtime Monitoring intentionally disabled for `deployment_profile = minimal` with `GuardDutyManaged=false` and no GuardDuty-agent ECR scope
+- GuardDuty Fargate Runtime Monitoring disabled by profile default or `enable_fargate_runtime_monitoring = false` with `GuardDutyManaged=false` and no GuardDuty-agent ECR scope
 - Network Firewall not required when `effective_egress_mode = nat_only`
 - Network Firewall and NAT Gateway not required when `effective_egress_mode = vpc_endpoints_only`
 - AWS Config rules not required when Config is intentionally disabled by deployment profile

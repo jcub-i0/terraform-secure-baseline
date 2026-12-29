@@ -35,7 +35,7 @@ The platform is built around:
 - Private-first networking
 - Centralized logging
 - Centrally governed Security Hub CSPM, GuardDuty, and Security Hub V2 for workload accounts
-- Profile-driven GuardDuty ECS/Fargate Runtime Monitoring with workload-local enrollment, resource-scoped prerequisites, and coverage-health notification
+- Configurable GuardDuty ECS/Fargate Runtime Monitoring with workload-local enrollment, resource-scoped prerequisites, and coverage-health notification
 - Workload-local AWS Config, Inspector, remediation, and supporting security controls
 - Event-driven security automation
 - Encrypted operational telemetry with explicit retention and destruction limits
@@ -182,7 +182,7 @@ EKS_ADDON_MANAGEMENT         = NONE
 
 The control-plane Organizations stack owns trusted service access, delegated-administrator registration, the `SECURITYHUB_POLICY` organization prerequisite, and OU/account placement. Workload Terraform defers account-level ownership of centrally governed Security Hub CSPM, GuardDuty, and Security Hub V2 resources while continuing to manage AWS Config, Inspector, remediation, and other workload-local controls.
 
-For ECS/Fargate, central GuardDuty policy and workload Terraform have separate responsibilities. The central stack enables automated Fargate agent management across organization members. Workload Terraform expresses whether its shared ECS cluster participates through `GuardDutyManaged=true` for `production` and `development` or `GuardDutyManaged=false` for `minimal`, and owns the supporting task-execution IAM, networking, and validation contract.
+For ECS/Fargate, central GuardDuty policy and workload Terraform have separate responsibilities. The central stack enables automated Fargate agent management across organization members. The workload foundation sets `GuardDutyManaged=true` or `GuardDutyManaged=false` on its shared ECS cluster using the [effective monitoring setting](../ecs-runtime-design.md#deployment-profile-policy). It owns the supporting networking, foundation service execution roles, and cluster validation.
 
 ## Security Impact
 
@@ -564,15 +564,9 @@ Both operational alarm families route alarm and recovery notifications to the Se
 
 ### GuardDuty Fargate Runtime Monitoring
 
-Deployment-profile-driven GuardDuty Runtime Monitoring uses the same ECS runtime without a second application-service inventory.
+By default, `production` and `development` enroll the cluster and `minimal` excludes it. An explicit `enable_fargate_runtime_monitoring` boolean overrides the default for all services and standalone jobs on the cluster. Omission or `null` preserves the default. Use `ecs_cluster.guardduty_fargate_runtime_monitoring_enabled` to determine which controls apply.
 
-```text
-production  -> GuardDutyManaged=true
-development -> GuardDutyManaged=true
-minimal     -> GuardDutyManaged=false
-```
-
-For protected profiles, the ECS task execution role receives only the additional image-pull scope required for the regional AWS-hosted repository:
+When monitoring is enabled, the ECS task execution role receives a pull grant limited to the regional AWS-hosted agent repository.
 
 ```text
 repository/aws-guardduty-agent-fargate
@@ -590,7 +584,7 @@ CoverageStatus = HEALTHY
 Issues         = none
 ```
 
-For `minimal`, healthy coverage and an injected agent are not required; if a coverage record exists, its Fargate management type must be `DISABLED`.
+When monitoring is disabled, the execution role must have no agent repository grant. The validator requires neither an injected agent nor healthy coverage. Where coverage is checked, the record must be absent or show Fargate management type `DISABLED` for the expected cluster.
 
 The monitoring module also routes both `GuardDuty Runtime Protection Unhealthy` and `GuardDuty Runtime Protection Healthy` ECS coverage-state events to the existing SecOps SNS topic through the default EventBridge bus. The target uses the shared EventBridge security-notification DLQ, three retry attempts, and a 3600-second maximum event age.
 
@@ -677,7 +671,7 @@ The baseline combines centrally governed and workload-local services:
 
 - GuardDuty is organization-enrolled and centrally configured from `security-operations`.
 - GuardDuty Runtime Monitoring is centrally enabled with EC2 and ECS/Fargate automated agent management, while EKS add-on management remains disabled.
-- Workload ECS cluster participation follows `deployment_profile` through `GuardDutyManaged=true|false`.
+- The workload cluster's `GuardDutyManaged` tag reflects the effective Fargate Runtime Monitoring setting.
 - Security Hub CSPM uses centralized configuration policies and finding aggregation.
 - Security Hub V2 workload enablement is governed through an Organizations policy attached to `Workloads`.
 - AWS Config remains workload-local and provides configuration recording/rule evaluation where enabled.
@@ -1178,6 +1172,6 @@ has accepted those risks or that behavioral tests have been rerun.
 
 # Summary
 
-`tf-secure-baseline` implements an AWS infrastructure baseline with controls for identity, networking, logging, centralized threat detection, profile-driven ECS/Fargate Runtime Monitoring, response, encryption, backup, and operational resilience.
+`tf-secure-baseline` implements an AWS infrastructure baseline with controls for identity, networking, logging, centralized threat detection, configurable ECS/Fargate Runtime Monitoring, response, encryption, backup, and operational resilience.
 
 The control narratives in this document explain how those controls function and what security outcomes they are intended to support.

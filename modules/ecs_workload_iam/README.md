@@ -60,7 +60,7 @@ The module does not attach the AWS-managed `AmazonECSTaskExecutionRolePolicy`. I
 
 `task_execution_kms_key_arns` defaults to `[]`. It is needed only when ECS startup secret injection requires execution-role decryption with a customer-managed KMS key. It is **not** a list of all baseline-managed CMKs. Take the key identity from the referenced secret or parameter, not from the set of keys the baseline creates. A populated set grants exactly the declared keys, subject to the key policy. Application-initiated AWS SDK and KMS calls use the separate task role.
 
-In the baseline, `guardduty_agent_ecr_repository_arns` is populated only for protected `production` and `development` services, with the exact regional repository:
+The baseline sets `guardduty_agent_ecr_repository_arns` from the [effective Fargate Runtime Monitoring setting](../../docs/ecs-runtime-design.md#deployment-profile-policy). When disabled, the set is empty. When enabled, the set contains only the regional agent repository ARN shown below.
 
 ```text
 arn:<partition>:ecr:<region>:<guardduty-agent-account-id>:repository/aws-guardduty-agent-fargate

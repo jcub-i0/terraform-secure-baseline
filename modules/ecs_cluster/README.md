@@ -79,25 +79,12 @@ Instead, the cluster module expresses the workload resource's participation inte
 GuardDutyManaged = var.guardduty_fargate_runtime_monitoring_enabled ? "true" : "false"
 ```
 
-Baseline derives the input from `deployment_profile`:
+The [baseline](../../baseline/locals.tf) resolves the nullable workload input `enable_fargate_runtime_monitoring` before calling this module. Omission or `null` enables monitoring for `production` and `development` and disables it for `minimal`. Explicit `true` or `false` overrides any profile.
 
-| `deployment_profile` | Module input | Live cluster tag |
-|---|---:|---|
-| `production` | `true` | `GuardDutyManaged=true` |
-| `development` | `true` | `GuardDutyManaged=true` |
-| `minimal` | `false` | `GuardDutyManaged=false` |
-
-There is intentionally no independent public top-level Runtime Monitoring toggle in the baseline. The deployment profile owns this cost/security decision.
-
-The module exposes both the expected boolean and the resource-backed tag value so validation can compare:
-
-```text
-deployment_profile
-  -> Terraform effective intent
-  -> module input
-  -> aws_ecs_cluster tag
-  -> live ECS tag
-```
+| Required module input `guardduty_fargate_runtime_monitoring_enabled` | Cluster tag |
+| --- | --- |
+| `true` | `GuardDutyManaged=true` |
+| `false` | `GuardDutyManaged=false` |
 
 GuardDuty owns injection and lifecycle of the runtime agent on eligible protected Fargate tasks. The injected agent is not represented as a Terraform container definition in this module.
 
@@ -129,7 +116,7 @@ The module exposes:
 
 Baseline exposes these six values through the workload-root `ecs_cluster` object, using `arn` and `name` for `cluster_arn` and `cluster_name`. The participation boolean is caller-derived intent; the tag is the resource-backed enrollment value. Neither alone proves that a running task is instrumented or coverage is healthy.
 
-The runtime validator compares the live cluster setting and, when enabled, the performance log-group identity, retention, and KMS key with these resource-backed values. It also requires exactly one live `GuardDutyManaged` tag and compares that value with both the Terraform output and the deployment-profile contract.
+The runtime validator compares the live cluster setting and, when enabled, the performance log-group identity, retention, and KMS key with these resource-backed values. It also requires exactly one live `GuardDutyManaged` tag and compares that value with both the resource-backed tag value and the effective monitoring boolean.
 
 `cluster_name` is also passed to `modules/ecs_service` so autoscaled services can register the exact Application Auto Scaling resource ID:
 
@@ -178,7 +165,7 @@ Those responsibilities belong to other modules, AWS-managed Application Auto Sca
 
 ## Runtime Model
 
-The runtime architecture uses one ECS cluster per workload environment with multiple ECS services able to consume the same cluster. The shared cluster also carries the deployment-profile-derived `GuardDutyManaged` participation intent.
+The runtime architecture uses one ECS cluster per workload environment with multiple ECS services able to consume the same cluster. The `GuardDutyManaged` tag applies to all Fargate services and standalone jobs on that cluster.
 
 Conceptually:
 

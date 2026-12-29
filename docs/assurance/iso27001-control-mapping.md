@@ -254,7 +254,7 @@ The baseline provides a secure AWS cloud foundation using:
 - Control-plane and delegated security-administrator separation
 - Private networking
 - Centralized logging
-- Detection services, including profile-driven GuardDuty ECS/Fargate Runtime Monitoring
+- Detection services, including configurable GuardDuty ECS/Fargate Runtime Monitoring
 - KMS encryption
 - Backup and patch management
 - IAM Identity Center
@@ -875,7 +875,7 @@ Monitoring is supported through a combination of centrally governed and workload
 
 - centrally administered GuardDuty organization enrollment and protection plans;
 - GuardDuty Runtime Monitoring with `ECS_FARGATE_AGENT_MANAGEMENT = ALL`, `EC2_AGENT_MANAGEMENT = ALL`, and `EKS_ADDON_MANAGEMENT = NONE`;
-- deployment-profile-driven ECS cluster participation (`GuardDutyManaged=true` for production/development and `false` for minimal);
+- ECS cluster participation through the `GuardDutyManaged` tag, based on the [profile default or explicit `enable_fargate_runtime_monitoring` override](../ecs-runtime-design.md#deployment-profile-policy),
 - exact GuardDuty-agent ECR pull authority for protected ECS task execution roles;
 - live validation of injected GuardDuty agent state and ECS coverage health;
 - EventBridge/SNS notification for GuardDuty Runtime Protection unhealthy and healthy ECS coverage-state changes;
@@ -1066,7 +1066,7 @@ The baseline is designed around secure architecture principles such as:
 - Centralized identity
 - Explicit privilege review and documented exceptions
 - Immutable application release selection
-- Profile-driven Fargate Runtime Monitoring
+- Configurable Fargate Runtime Monitoring
 - Terraform-owned Runtime Monitoring IAM/network prerequisites with GuardDuty-owned live agent lifecycle
 - Event-driven response and coverage-health notification
 - Encrypted and versioned logging with explicit preservation limitations
