@@ -36,6 +36,7 @@ variable "ssl_policy" {
   description = "TLS security policy used by the HTTPS listener"
   type        = string
   default     = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+  nullable    = false
 }
 
 variable "services" {
@@ -138,12 +139,14 @@ variable "waf_enabled" {
   description = "Whether to create and associate a regional AWS WAF Web ACL."
   type        = bool
   default     = false
+  nullable    = false
 }
 
 variable "waf_mode" {
-  description = "WAF operating mode: count or enforce."
+  description = "WAF operating mode, either count or enforce."
   type        = string
   default     = "count"
+  nullable    = false
 
   validation {
     condition     = contains(["count", "enforce"], var.waf_mode)
@@ -171,4 +174,5 @@ variable "waf_sampled_requests_enabled" {
   description = "Whether AWS WAF request sampling is enabled."
   type        = bool
   default     = false
+  nullable    = false
 }

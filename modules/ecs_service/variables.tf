@@ -41,6 +41,7 @@ variable "platform_version" {
   description = "AWS Fargate platform version. Defaults to the latest available platform."
   type        = string
   default     = "LATEST"
+  nullable    = false
 }
 
 variable "services" {

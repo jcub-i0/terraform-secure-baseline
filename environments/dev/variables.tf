@@ -44,53 +44,21 @@ variable "deployment_profile" {
 }
 
 variable "egress_mode" {
-  description = "Private subnet egress mode. Valid values: network_firewall, nat_only, vpc_endpoints_only, or auto."
+  description = "Private subnet egress mode. Null uses the baseline deployment profile default."
   type        = string
-  default     = "auto"
-
-  validation {
-    condition = contains([
-      "auto",
-      "network_firewall",
-      "nat_only",
-      "vpc_endpoints_only"
-    ], var.egress_mode)
-
-    error_message = "egress_mode must be one of: auto, network_firewall, nat_only, vpc_endpoints_only."
-  }
+  default     = null
 }
 
 variable "production_retirement_mode" {
-  description = "Whether production lifecycle protections are intentionally relaxed for a staged environment retirement"
+  description = "Whether production lifecycle protections are intentionally relaxed for a staged environment retirement. Null uses the baseline default."
   type        = bool
-  default     = false
+  default     = null
 }
 
 variable "allowed_egress_domains" {
-  description = "Environment-approved application egress domains added to the platform-required Network Firewall allowlist. Use exact domains or an initial dot for AWS Network Firewall suffix matching."
+  description = "Environment-approved application egress domains added to the platform-required Network Firewall allowlist. Null uses the baseline default."
   type        = set(string)
-  default     = []
-
-  validation {
-    condition = alltrue([
-      for domain in var.allowed_egress_domains :
-      length(domain) > 0 &&
-      domain == trimspace(domain) &&
-      length(regexall("\\s", domain)) == 0 &&
-      !strcontains(domain, "://") &&
-      !strcontains(domain, "/") &&
-      !strcontains(domain, "?") &&
-      !strcontains(domain, "#") &&
-      !strcontains(domain, "@") &&
-      !strcontains(domain, ":") &&
-      !strcontains(domain, "*") &&
-      !strcontains(domain, "..") &&
-      trim(domain, ".") != "" &&
-      length(regexall("^\\.?[0-9]+(\\.[0-9]+){3}\\.?$", domain)) == 0
-    ])
-
-    error_message = "allowed_egress_domains entries must be exact domains or initial-dot suffix domains, not empty values, URLs, paths, wildcard expressions, IP addresses, or CIDRs."
-  }
+  default     = null
 }
 
 variable "primary_region" {
@@ -123,7 +91,8 @@ variable "enable_config" {
 }
 
 variable "enable_rules" {
-  description = "Rules to be enabled in the 'config_baseline' module"
+  description = "AWS Config rule groups to enable. Null uses the baseline default."
+
   type = object({
     s3_baseline         = bool
     cloudtrail_baseline = bool
@@ -135,16 +104,7 @@ variable "enable_rules" {
     kms_baseline        = bool
   })
 
-  default = {
-    s3_baseline         = true
-    cloudtrail_baseline = true
-    rds_baseline        = true
-    ebs_baseline        = true
-    sg_baseline         = true
-    iam_baseline        = false
-    ec2_baseline        = true
-    kms_baseline        = true
-  }
+  default = null
 }
 
 variable "backup_enabled" {
@@ -166,10 +126,9 @@ variable "restore_testing_schedule" {
 }
 
 variable "restore_validation_enabled" {
-  description = "Enable automated SQL validation for AWS Backup RDS Restore Testing"
+  description = "Enable automated SQL validation for AWS Backup RDS Restore Testing. Null uses the baseline default."
   type        = bool
-  default     = false
-  nullable    = false
+  default     = null
 }
 
 variable "restore_validation_secret_arn" {
@@ -191,9 +150,9 @@ variable "rds_multi_az" {
 }
 
 variable "rds_instance_class" {
-  description = "Optional RDS DB instance class override."
+  description = "Optional RDS DB instance class override. Null uses the baseline default."
   type        = string
-  default     = "db.t4g.micro"
+  default     = null
 }
 
 variable "inspector_enabled" {
@@ -203,25 +162,9 @@ variable "inspector_enabled" {
 }
 
 variable "inspector_resource_types" {
-  description = "Amazon Inspector resource types to enable. Lambda scan types are disabled by default because this baseline encrypts Lambda resources with customer-managed KMS keys, which Inspector Lambda scanning does not support."
+  description = "Amazon Inspector resource types to enable. Null uses the baseline default."
   type        = list(string)
-  default     = ["EC2"]
-
-  validation {
-    condition = alltrue([
-      for resource_type in var.inspector_resource_types :
-      contains(["EC2", "ECR", "LAMBDA", "LAMBDA_CODE", "CODE_REPOSITORY"], resource_type)
-    ])
-    error_message = "inspector_resource_types must contain only EC2, ECR, LAMBDA, LAMBDA_CODE, or CODE_REPOSITORY."
-  }
-
-  validation {
-    condition = (
-      !contains(var.inspector_resource_types, "LAMBDA_CODE") ||
-      contains(var.inspector_resource_types, "LAMBDA")
-    )
-    error_message = "inspector_resource_types cannot include LAMBDA_CODE unless LAMBDA is also included."
-  }
+  default     = null
 }
 
 variable "break_glass_trusted_principal_arns" {
@@ -249,9 +192,9 @@ variable "isolation_allowed" {
 }
 
 variable "ec2_auto_isolation_severities" {
-  description = "GuardDuty severity labels eligible for automatic EC2 isolation."
+  description = "GuardDuty severity labels eligible for automatic EC2 isolation. Null uses the baseline default."
   type        = set(string)
-  default     = ["CRITICAL"]
+  default     = null
 }
 
 variable "manage_securityhub_cspm_locally" {
@@ -288,19 +231,9 @@ variable "repositories" {
 }
 
 variable "container_insights" {
-  description = "CloudWatch Container Insights mode for the ECS cluster"
+  description = "CloudWatch Container Insights mode for the ECS cluster. Null uses the baseline default."
   type        = string
-  default     = "enhanced"
-
-  validation {
-    condition = contains([
-      "enhanced",
-      "enabled",
-      "disabled",
-    ], var.container_insights)
-
-    error_message = "container_insights must be enhanced, enabled, or disabled."
-  }
+  default     = null
 }
 
 variable "alb_certificate_arn" {
@@ -310,15 +243,15 @@ variable "alb_certificate_arn" {
 }
 
 variable "alb_ingress_cidrs" {
-  description = "IPv4 CIDR blocks allowed to reach the shared ECS Application Load Balancer over HTTPS."
+  description = "IPv4 CIDR blocks allowed to reach the shared ECS Application Load Balancer over HTTPS. Null uses the baseline default."
   type        = set(string)
-  default     = []
+  default     = null
 }
 
 variable "alb_ssl_policy" {
-  description = "TLS security policy used by the shared ECS Application Load Balancer HTTPS listener."
+  description = "TLS security policy used by the shared ECS Application Load Balancer HTTPS listener. Null uses the application_load_balancer module default."
   type        = string
-  default     = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+  default     = null
 }
 
 variable "alb_access_logs_enabled" {
@@ -334,15 +267,15 @@ variable "alb_access_logs_retention_days" {
 }
 
 variable "waf_enabled" {
-  description = "Whether to enable AWS WAF protection for the shared Application Load Balancer."
+  description = "Enable AWS WAF for the shared Application Load Balancer. Null leaves WAF disabled. Changing true to null requests removal of the managed web ACL and its association."
   type        = bool
-  default     = false
+  default     = null
 }
 
 variable "waf_mode" {
-  description = "AWS WAF operating mode: count or enforce."
+  description = "AWS WAF operating mode, either count or enforce. When WAF is enabled, null selects count mode."
   type        = string
-  default     = "count"
+  default     = null
 }
 
 variable "waf_rate_limit_requests" {
@@ -352,9 +285,9 @@ variable "waf_rate_limit_requests" {
 }
 
 variable "waf_sampled_requests_enabled" {
-  description = "Whether AWS WAF request sampling is enabled."
+  description = "Whether AWS WAF request sampling is enabled. Null uses the application_load_balancer module default."
   type        = bool
-  default     = false
+  default     = null
 }
 
 variable "ecs_services" {
@@ -483,14 +416,13 @@ variable "ecs_services" {
 }
 
 variable "ecs_job_networks" {
-  description = "Private network connectivity for standalone ECS jobs keyed by stable workload name."
+  description = "Private network connectivity for standalone ECS jobs keyed by stable workload name. Null uses the baseline default."
 
   type = map(object({
     database_access = optional(bool, false)
   }))
 
-  default  = {}
-  nullable = false
+  default = null
 }
 
 variable "ecs_job_handoff" {
@@ -505,17 +437,16 @@ variable "ecs_job_handoff" {
 }
 
 variable "ecs_job_handoffs" {
-  description = "ECR repository keys selected for standalone ECS job foundation handoffs, keyed by stable job name."
+  description = "ECR repository keys selected for standalone ECS job foundation handoffs, keyed by stable job name. Null uses the baseline default."
 
-  type     = map(string)
-  default  = {}
-  nullable = false
+  type    = map(string)
+  default = null
 }
 
 variable "fargate_platform_version" {
-  description = "AWS Fargate platform version. Defaults to the latest available platform."
+  description = "AWS Fargate platform version. Null uses the ecs_service module default."
   type        = string
-  default     = "LATEST"
+  default     = null
 }
 
 variable "additional_interface_endpoint_services" {
