@@ -240,7 +240,11 @@ A trusted operator can submit any deployed job's `ecs_job_launches` request to E
 
 ### Long-running services
 
-Use a service when ECS should maintain a desired task count. Operators maintain one `ecs_services` map. A service registered with `image_digest = null` keeps its ECR repository while omitting the per-service runtime. Selecting an immutable digest adds the service resources to the foundation state.
+Use a service when ECS should maintain a desired task count. Choose one [lifecycle owner](design-principles.md#27-application-agnostic-saas-hosting) for each service, even when the same engineer operates both layers.
+
+**Application-owned services** use selected foundation references from `ecs_service_foundations`. The [synthetic HTTP service](../applications/synthetic/dev/SERVICE.md) keeps its service, task definition, IAM roles, log group, task security group and connectivity rules in application state. The application can release and retire the service independently while the foundation retains the shared cluster and ECR repository.
+
+**Foundation-managed services** use the foundation's canonical `ecs_services` map. Registering a service with `image_digest = null` provisions its ECR repository without the runtime. Selecting an immutable digest adds the service resources to foundation state. The following diagram shows this path.
 
 ```text
 registered service (image_digest = null)
@@ -268,11 +272,11 @@ Task images are constructed only from the managed repository URL and a reviewed 
 <repository_url>@sha256:<digest>
 ```
 
-For services, the `Deploy Application` workflow uses a dedicated Image Publisher OIDC role to publish to ECR and resolve the digest. A separate GitHub-only release job updates the selected service digest and opens a release PR. After merge, apply the reviewed foundation plan and check service convergence. Terraform never builds or pushes images.
+For foundation-managed services, the `Deploy Application` workflow uses a dedicated Image Publisher OIDC role to publish to ECR and resolve the digest. A separate GitHub-only release job updates the selected service digest and opens a release PR. After merge, apply the reviewed foundation plan and check service convergence. Application-owned services select the published digest in their own application configuration. Terraform never builds or pushes images.
 
 Service launch uses resource-granular readiness instead of broad module dependencies: execution-policy IDs and cross-component security-policy rule IDs feed readiness checkpoints, and only ECS service launch waits on them.
 
-The service module owns service security groups and the networking module owns job security groups. Cross-component rules reside in `modules/networking/security_policy`. Service database and ALB rules follow the deployable service configuration. Job database rules follow each job's `database_access` setting independently.
+The service module owns service security groups and the networking module owns job security groups. For foundation-managed services and job networks, cross-component rules reside in `modules/networking/security_policy`. Service database and ALB rules follow the deployable service configuration. Job database rules follow each job's `database_access` setting independently. The [synthetic service network](../applications/synthetic/dev/service_network/main.tf) manages its own connectivity rules, including one ingress rule on the foundation-owned endpoint security group.
 
 ### ECS scaling and deployment ownership
 
@@ -282,7 +286,7 @@ The runtime retains the target-tracking-only scaling model. Services may target 
 
 Canonical deployment settings control ECS minimum healthy percentage, maximum percentage, and task-startup health-check grace period. The grace period applies to unhealthy load-balancer, VPC Lattice, and container health checks. Deployment circuit breaking with rollback remains enabled.
 
-Terraform-owned operational notification alarms are separate from AWS-managed target-tracking alarms. Deployable services receive task-deficit monitoring when Container Insights is enabled, and deployable ingress services receive ALB unhealthy-target monitoring. Both use the SecOps notification path for ALARM and OK transitions.
+Terraform-owned operational notification alarms are separate from AWS-managed target-tracking alarms. For its own deployable services, the foundation configures task-deficit monitoring when Container Insights is enabled and ALB unhealthy-target monitoring for services with ingress. Both use the SecOps notification path for ALARM and OK transitions. Application owners [verify their own services](../applications/synthetic/dev/SERVICE.md#verify-the-running-service) separately.
 
 The ECS cluster also owns its Container Insights performance log group at `/aws/ecs/containerinsights/<cluster-name>/performance` when Container Insights is enabled. Service logs and the performance log group use the effective retention policy and workload logs CMK according to their resource ownership.
 

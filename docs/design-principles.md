@@ -576,9 +576,11 @@ The repository is modular but intentionally opinionated. Modules have resource-o
 
 EC2 and ECS/Fargate are sibling workload patterns. `modules/compute` remains EC2-only; the preferred modern application runtime is split across `modules/ecr`, `modules/ecs_cluster`, `modules/application_load_balancer`, and `modules/ecs_service` according to resource lifecycle and ownership.
 
-Operators maintain one canonical `ecs_services` map. A service can be registered with `image_digest = null`; baseline still derives its repository requirement while filtering per-service runtime resources until an immutable digest is selected. This avoids a second service inventory and avoids splitting Terraform state merely to bootstrap ECR.
+Operators maintain one canonical `ecs_services` map for foundation-managed services. Registering a service with `image_digest = null` lets the foundation provision its ECR repository before an image exists. Selecting an immutable digest adds the service runtime to foundation state.
 
-The same canonical map defines ECS capacity ownership. `scaling = null` means Terraform owns `desired_count`. A non-null scaling object means the configured count is bootstrap capacity and Application Auto Scaling owns subsequent runtime count within explicit bounds. The module keeps fixed and autoscaled ECS resources separate so Terraform lifecycle behavior cannot accidentally undo a legitimate scale event. The runtime retains the target-tracking-only model: CPU, memory, and conditional ALB requests per target.
+For [application-owned services](ecs-runtime-design.md#application-owned-long-running-services), the application root consumes selected foundation references and manages the service in its own state. Keep these services out of the foundation's `ecs_services` map. Each service has one authoritative state owner, as described in [Principle 27](#27-application-agnostic-saas-hosting).
+
+For foundation-managed services, the `ecs_services` map also defines ECS capacity ownership. `scaling = null` means Terraform owns `desired_count`. A non-null scaling object means the configured count is bootstrap capacity and Application Auto Scaling owns subsequent runtime count within explicit bounds. The module keeps fixed and autoscaled ECS resources separate so Terraform lifecycle behavior cannot accidentally undo a legitimate scale event. The runtime retains the target-tracking-only model: CPU, memory, and conditional ALB requests per target.
 
 v1.12.0 extends this same interface with opt-in managed-policy attachments on the
 application task role and ECS-native container health checks. Empty policy sets
@@ -593,7 +595,7 @@ Deployment health is likewise explicit in the canonical contract through minimum
 
 Terraform owns runtime infrastructure, not application artifacts. Builds, tests, image publication, and digest selection happen outside Terraform. A deployable task uses the resource-backed ECR repository URL plus the reviewed immutable `sha256` digest.
 
-The application release pipeline also preserves authority separation: image publication uses the AWS Image Publisher role, while the release/PR job changes only the selected service digest with GitHub repository authority and no AWS credentials.
+For foundation-managed services, the release pipeline separates image publication from digest selection. The publisher uses the AWS Image Publisher role. The release PR job changes only the selected service digest using GitHub repository authority and no AWS credentials.
 
 When a validator needs to compare what Terraform actually configured, prefer resource-backed outputs over reconstructing names/policy in Bash. Examples include ECR CMK identity, ECS service platform version, Container Insights/log-group metadata, ALB listener and ARN-suffix metadata, Application Auto Scaling targets/policies, operational alarm identities, S3 prefix-list ID, and the workload logs CMK.
 
@@ -716,6 +718,58 @@ Use resource-backed outputs and exact live checks where implemented, but retain 
 Record the source commit, effective inputs, selected image digests, target account/Region, caller identity, and each run's artifacts. Keep historical behavioral qualification distinct from later configuration regressions. A tag does not retroactively move evidence to its commit. The [evidence guide](assurance/validation-evidence-guide.md) and [report template](assurance/validation-report-template.md) provide the recording boundary.
 
 The repository pins Terraform `1.17.1`, the AWS provider `6.72.0`, and per-root provider lockfiles. These improve repeatability without freezing every dependency or proving a run used the pinned configuration. Retain the actual version and lockfile evidence with the run.
+
+## 27. Application-Agnostic SaaS Hosting
+
+### Purpose
+
+Terraform Secure Baseline shall provide a secure, modular and reusable AWS foundation capable of hosting independently developed SaaS applications.
+
+Demonstrated application requirements shall inform platform capabilities without prescribing their infrastructure implementation. Hosting integration and customization should occur primarily through reusable baseline modules and customer-specific Terraform composition, preserving application business logic, data models, authorization semantics, migrations and operational requirements.
+
+### Modularity and security
+
+Optional infrastructure capabilities should be configurable through well-defined interfaces with secure defaults. Meaningful security and architectural invariants shall remain enforced independently of application preferences.
+
+New capabilities shall address demonstrated requirements, support reasonable reuse across SaaS applications and avoid unnecessary architectural abstraction.
+
+### Independent infrastructure lifecycles
+
+The primary purpose of separate foundation and application Terraform states is to establish independent infrastructure lifecycles.
+
+Foundation infrastructure shall be independently deployable without requiring application images, application state or application deployment.
+
+Applications shall be independently deployable, maintainable, recoverable and removable without unnecessarily modifying, reconstructing or destroying their shared foundation. Routine application releases should minimize infrastructure changes.
+
+Each Terraform-managed resource shall have exactly one authoritative state owner. Dependencies shall remain unidirectional wherever possible, following Bootstrap → Foundation → Application.
+
+These requirements apply regardless of the number of individuals operating the infrastructure.
+
+### Operational responsibility and authorization
+
+Engineering responsibility, state ownership, lifecycle ownership, operational responsibility and authorization are distinct architectural and organizational concerns.
+
+| Concept | Governing question |
+| --- | --- |
+| Engineering responsibility | Who designs and develops the infrastructure? |
+| State ownership | Which Terraform configuration authoritatively manages each resource? |
+| Lifecycle ownership | Which layer controls its creation, modification, recovery and retirement? |
+| Operational responsibility | Who deploys, maintains and recovers the infrastructure? |
+| Authorization | Who is permitted to perform each operation? |
+
+The architecture shall accommodate trusted individual operators, separate engineering teams, contracted infrastructure management and complete customer handoff.
+
+Separate Terraform states enable organizational separation of duties. Enforcing that separation additionally requires appropriately scoped permissions, deployment identities, state and encryption-key access controls, and approval processes.
+
+Independent deployment authorization shall be introduced when justified by demonstrated requirements. The architecture shall preserve that capability without prematurely introducing delegation infrastructure or deployment orchestration.
+
+### Customer independence
+
+Nano Nexus Consulting shall engineer infrastructure that customers can independently understand, operate, maintain and extend.
+
+Operational responsibility shall be determined by customer organizational decisions and contractual agreements. The architecture shall not require Nano Nexus Consulting to retain operational control following delivery.
+
+Application business logic, data models, authorization semantics, tenant isolation, migrations and release sequencing remain under application authority.
 
 ## Threat Model Assumptions
 
