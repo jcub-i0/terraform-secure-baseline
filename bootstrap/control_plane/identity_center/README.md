@@ -190,13 +190,13 @@ Optional cloud naming value, defaulting to `tf-secure-baseline`. Set it to the s
 
 ### `enable_account_admin`
 
-This optional boolean defaults to `false` in both the root and module. To retain or explicitly grant account-wide administration across all configured workloads, set the following in the deployment's private inputs.
+The root defaults `enable_account_admin` to `null`. The [Identity Center module](../../../modules/identity_center/variables.tf) treats an omitted or `null` value as `false`. To grant or retain account-wide administration across all configured workloads, set this flag in the deployment's private inputs.
 
 ```hcl
 enable_account_admin = true
 ```
 
-The root derives each administrator group name as `${title(each.key)}-Administrators`. It assigns the group to the account ID configured for that key. The checked-in example leaves administration disabled. **Disabling or omitting a previously enabled flag plans removal of all four administrator resources per workload.**
+The root derives each administrator group name as `${title(each.key)}-Administrators`. It assigns the group to the account ID configured for that key. The checked-in example leaves administration disabled. **If you previously enabled this flag, omitting it or setting it to `null` or `false` plans removal of all four administrator resources per workload.**
 
 ### `identity_center_workloads`
 

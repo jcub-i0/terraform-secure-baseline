@@ -223,7 +223,7 @@ All defaults below are from this root's [variables.tf](variables.tf), not from t
 | `repo_github` | `string` | `null` | When OIDC enabled | Repository name with the same conditional non-null check. |
 | `tf_state_bucket_arn` | `string` | `null` | When OIDC enabled | State-bucket ARN used in IAM permission statements. It does not configure or migrate the Terraform backend. |
 | `tf_state_bucket_cmk_arn` | `string` | `null` | When OIDC enabled | The IAM module requires the dedicated state key ARN for Plan and any enabled Apply role. |
-| `enable_apply_role_github` | `bool` | `false` | No | Creates Apply resources only when the enclosing OIDC module is also enabled. |
+| `enable_apply_role_github` | `bool` | `null` | No | Set this flag and `enable_github_oidc` to `true` for the Apply role. The [IAM module](../../../modules/platform_github_iam/variables.tf) treats omission or `null` as `false`. Clearing this flag plans removal of the role, its custom policy and its policy attachments. |
 | `branches_apply_github` | `list(string)` | `["main"]` | No | Used for Apply trust only when `environment_apply_github` is null. |
 | `environment_apply_github` | `string` | `null` | No | When non-null, becomes the sole Apply environment subject instead of branch subjects. Standard configuration here uses `staging`. |
 | `enable_image_publisher_role_github` | `bool` | `false` | No | Creates the separate publisher role only when the enclosing OIDC module is enabled. |

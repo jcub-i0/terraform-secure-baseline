@@ -193,7 +193,7 @@ Terraform never builds, pushes, tests, or chooses application images. A deployab
 
 `modules/ecs_cluster` owns one ECS cluster per workload environment, the cluster's Container Insights configuration, and the workload cluster's explicit GuardDuty Runtime Monitoring participation intent.
 
-`container_insights` accepts `enhanced`, `enabled`, or `disabled` and defaults to `enhanced`.
+Baseline accepts `enhanced`, `enabled`, or `disabled` for `container_insights`. It uses `enhanced` when the workload root omits the input or passes `null`.
 
 When Container Insights is enabled, the module also owns the performance log group:
 
@@ -383,7 +383,7 @@ Launch readiness is resource-granular: IAM execution-policy IDs and security-pol
 
 Baseline conditionally instantiates `modules/application_load_balancer`, yielding zero or one shared internet-facing HTTPS ALB in the exact Terraform-owned `ingress_public` subnet set. It includes a service only when the service is deployable **and** its `ingress` is non-null. Directly instantiating the low-level module with an empty service map still creates the shared ALB resources.
 
-The listener uses a caller-supplied ACM certificate and defaults to `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`. Its default action is a fixed 404 response. Each ingress-enabled deployable service receives an `ip` target group and one explicit listener rule with at least one host-header or path-pattern condition.
+The listener uses a caller-supplied ACM certificate. If you omit `alb_ssl_policy` or set it to `null`, the ALB module uses `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`. The listener's default action is a fixed 404 response. Each ingress-enabled deployable service receives an `ip` target group and one explicit listener rule with at least one host-header or path-pattern condition.
 
 The certificate must be in `primary_region` at the baseline interface. Target groups and their health checks use HTTP, so the implementation terminates frontend TLS rather than providing end-to-end TLS. The shared `alb_ingress_cidrs` set is not per-service authorization. Production deletion protection is enabled in normal posture and disabled through retirement intent, not by editing the module for each release.
 

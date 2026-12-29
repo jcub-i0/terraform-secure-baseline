@@ -99,7 +99,7 @@ Recommended starting values:
 | `staging` | `development` for this quickstart; review retirement limitations before choosing `production` | `auto` |
 | `prod` | `production` | `auto` |
 
-When `egress_mode = "auto"`, the effective egress mode is selected from the deployment profile.
+Omitting `egress_mode` or setting it to `null` uses the baseline default of `"auto"`. In that mode, the deployment profile determines the effective egress mode.
 
 Example:
 
@@ -278,7 +278,9 @@ fi
 
 Repeat this for each Terraform root you plan to deploy. The resulting `terraform.tfvars` files are ignored by Git and must not be committed. GitHub Actions receives its values separately through workflow matrices, GitHub variables, and GitHub secrets.
 
-For local workload deployment, set `isolation_allowed` explicitly according to the approved environment policy. Do not infer a universal value from the profile or old instructions: the reusable baseline defaults to `false`, but the production environment root defaults to `true`. Workflow planning requires an explicit `ISOLATION_ALLOWED=true` or `false`. The canonical severity input defaults to `["CRITICAL"]` and accepts only `HIGH`/`CRITICAL`; review the response-automation contract before enabling automatic containment.
+For local workload deployment, set `isolation_allowed` explicitly according to the approved environment policy. Do not infer a universal value from the profile or old instructions: the reusable baseline defaults to `false`, but the production environment root defaults to `true`. Workflow planning requires an explicit `ISOLATION_ALLOWED=true` or `false`.
+
+If you omit `ec2_auto_isolation_severities` or set it to `null`, baseline uses `["CRITICAL"]`. An override must include `HIGH`, `CRITICAL`, or both. Review the response-automation contract before enabling automatic containment.
 
 Templates contain example account IDs and names, not credentials or permission to use those accounts. Review existing backend files as well as `terraform.tfvars.example`; naming inputs do not automatically rewrite tracked backends. Preserve the one canonical `container-workloads.auto.tfvars.json` per workload and do not introduce a conflicting `ecs_services` value in another input source.
 
@@ -1021,13 +1023,20 @@ waf_rate_limit_requests        = null
 waf_sampled_requests_enabled   = false
 ```
 
-Production already defaults ALB access logging **on** for a deployable ingress
-ALB; development/minimal default it **off**. WAF remains **off** by default in
-all profiles and creates nothing without an ALB. `count` observes managed-rule
-matches without group-level blocking; switch to `enforce` only after reviewed
-traffic tests. WAF adds charges. Log delivery is best-effort, and S3 Lifecycle
-expiration is not immutable retention. See the
-[ALB/WAF module](../modules/application_load_balancer/README.md).
+For a deployable ingress ALB, access logging defaults **on** in production and
+**off** in development and minimal profiles. Log delivery is best-effort, and
+S3 Lifecycle expiration is not immutable retention.
+
+WAF adds charges and requires an ALB. If you omit `waf_enabled` or set it to
+`null`, the [ALB module](../modules/application_load_balancer/README.md) uses
+`false` in every profile. **If WAF was enabled, Terraform then plans to remove
+the managed web ACL and its association.**
+
+With WAF enabled, omitting `waf_mode` or setting it to `null` selects `"count"`,
+even if you previously used `"enforce"`. Count mode observes managed-rule matches
+without group-level blocking. Switch to `"enforce"` only after reviewed traffic
+tests. The module disables request sampling if you omit
+`waf_sampled_requests_enabled` or set it to `null`.
 
 Private RDS Restore Testing runs automatically when effective AWS Backup is
 enabled under the production profile. Non-production opt-in requires both
@@ -1329,7 +1338,7 @@ identity_center_secops
 
 The workload map contains `dev`, `staging`, and `prod`. Each workload receives `SecOps-Operator` access for the approved rollback workflow. The security-operations object enables `SecOps-Administrator`. Customers manage users and group membership.
 
-The optional `enable_account_admin` flag defaults to `false`. Set it to `true` in private inputs to grant or retain [workload administration](../bootstrap/control_plane/identity_center/README.md#enable_account_admin). Each configured workload then receives a separate administrator group with account-wide `AdministratorAccess` and one-hour sessions. Omitting or disabling a previously enabled flag plans removal of that access.
+The Identity Center root defaults `enable_account_admin` to `null`, which the module treats as `false`. Set it to `true` in private inputs to grant or retain [workload administration](../bootstrap/control_plane/identity_center/README.md#enable_account_admin). Each configured workload then receives a separate administrator group with account-wide `AdministratorAccess` and one-hour sessions. Omitting a previously enabled flag or setting it to `null` or `false` plans removal of that access.
 
 For the standalone Plan workflow, keep the `control-plane-plan` GitHub Environment variables consistent with the deployment inputs. `ENABLE_ACCOUNT_ADMIN` falls back to `false` when unset.
 
