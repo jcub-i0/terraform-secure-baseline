@@ -1,4 +1,4 @@
-cloud_name     = "tf-secure-baseline"
+cloud_name     = "anchorplane"
 environment    = "dev"
 primary_region = "us-east-1"
 
@@ -11,7 +11,7 @@ enable_github_oidc              = true
 enable_apply_role_github        = true
 branches_apply_github           = ["main"]
 environment_apply_github        = "dev"
-tf_state_bucket_arn             = "arn:aws:s3:::tf-secure-baseline-dev-state"
+tf_state_bucket_arn             = "arn:aws:s3:::anchorplane-dev-state"
 tf_state_bucket_cmk_arn         = "arn:aws:kms:us-east-1:333333333333:key/00000000-0000-0000-0000-000000000000"
 
 enable_image_publisher_role_github = true

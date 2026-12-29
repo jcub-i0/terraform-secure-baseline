@@ -5,7 +5,7 @@ variable "name_prefix" {
 variable "cloud_name" {
   description = "The name of this cloud environment"
   type        = string
-  default     = "tf-secure-baseline"
+  default     = "anchorplane"
 }
 
 variable "environment" {
