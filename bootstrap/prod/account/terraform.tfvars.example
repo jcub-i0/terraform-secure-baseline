@@ -6,7 +6,9 @@ primary_region = "us-east-1"
 # GitHub-related variables
 ################################################################
 owner_github                    = "example-org"
-repo_github                     = "terraform-secure-baseline"
+owner_id_github                 = "12345678"
+repo_github                     = "anchorplane"
+repo_id_github                  = "1234567890"
 enable_github_oidc              = true
 enable_apply_role_github        = true
 branches_apply_github           = ["main"]
