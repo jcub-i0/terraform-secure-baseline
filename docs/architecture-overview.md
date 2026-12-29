@@ -810,7 +810,9 @@ The workload/account providers use `primary_region`; the baseline/account postco
 
 Workload validators resolve the deployed `primary_region` output and reject a supplied `AWS_REGION` mismatch. Bootstrap/control-plane/security-operations entry points require explicit service `AWS_REGION`; backend-specific checks use the separately resolved state Region. Region authority is not evidence of cross-Region replication, failover, or broad regional qualification.
 
-The repository pins Terraform `1.17.1` and the AWS provider `6.72.0`; committed per-root `.terraform.lock.hcl` files retain provider selections and checksums. Use the selected root's provider declarations and lockfile rather than a generic latest-version install. These pins do not freeze every runner package, action tag, base image, or external service. See the [quickstart](quickstart.md) and [state-module reference](../modules/state/README.md).
+All deployment roots pin Terraform `1.17.3` and the AWS provider `6.75.0`. The dev, staging and prod workload roots also pin Random `3.9.1` and Time `0.14.2`. Their lockfiles select Archive `2.8.1` for the modules that package Lambda code.
+
+Reusable modules declare minimum supported versions. Use each root's provider requirements and committed `.terraform.lock.hcl` file to reproduce its provider selections and verify package checksums. These pins do not freeze every runner package, action tag, base image, or external service. See the [quickstart](quickstart.md) and [state-module reference](../modules/state/README.md).
 
 ## Centralized Logging
 

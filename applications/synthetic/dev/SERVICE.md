@@ -25,7 +25,7 @@ Use a trusted dev deployer with application backend access and permission to man
 
 The deployer must be able to create and revoke one ingress rule on the shared interface endpoint security group. That authority can affect other workloads. Review the identity and the exact rule changes before deployment and removal. The foundation retains the group and all its other rules.
 
-Obtain approval for each live operation. Use a dedicated Bash shell from the repository root, Terraform `1.17.1`, AWS CLI v2, `jq` and Git. Publication also requires Docker and `docker-credential-ecr-login`. Keep credentials, state and saved plans private. Stop on errors and confirm the intended identity whenever switching roles.
+Obtain approval for each live operation. Use a dedicated Bash shell from the repository root, Terraform `1.17.3`, AWS CLI v2, `jq` and Git. Publication also requires Docker and `docker-credential-ecr-login`. Keep credentials, state and saved plans private. Stop on errors and confirm the intended identity whenever switching roles.
 
 ## Obtain the foundation references
 

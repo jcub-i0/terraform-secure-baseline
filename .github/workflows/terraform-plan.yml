@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 env:
-  TERRAFORM_VERSION: "1.17.1"
+  TERRAFORM_VERSION: "1.17.3"
 
 jobs:
   terraform-plan:

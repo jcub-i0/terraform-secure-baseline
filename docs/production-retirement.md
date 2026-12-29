@@ -93,7 +93,7 @@ Confirm the selected `<env>-plan` and `<env>` GitHub Environment settings and re
 
 Preserve any [`RDS_ENGINE_VERSION` override](quickstart.md#postgresql-version-override) in `<env>-plan` through retirement preparation, Destroy preflight, and the final Destroy plan. For example, if the deployment requested `16`, keep `16` even when `rds_configuration.engine_version_actual` reports a specific minor release.
 
-The workflows pin Terraform `1.17.1`; use the committed provider lockfiles and root requirements. This procedure does not authorize provider upgrades or topology changes.
+The workflows pin Terraform `1.17.3`; use the committed provider lockfiles and root requirements. This procedure does not authorize provider upgrades or topology changes.
 
 ### 2. Start Terraform Apply with retirement enabled
 
