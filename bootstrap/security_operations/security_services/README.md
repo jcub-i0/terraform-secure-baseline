@@ -214,7 +214,7 @@ Member auto-enrollment is fixed at `ALL` when enabled, even if a caller selects 
 
 The validator is stricter than the variable schema: when GuardDuty organization configuration is enabled, it requires `RUNTIME_MONITORING=ALL` with exactly `EC2_AGENT_MANAGEMENT=ALL`, `ECS_FARGATE_AGENT_MANAGEMENT=ALL`, and `EKS_ADDON_MANAGEMENT=NONE`. That is a required validation contract, not merely an optional default. A custom map accepted by Terraform's input validation can fail this baseline check. Other managed features are compared against resource-backed state/output values, and unmanaged live enabled features are rejected.
 
-This stack owns the organization-wide secure default. Workload Terraform does **not** manage these organization features. Instead, each workload ECS cluster expresses its own deployment-profile-derived participation intent with `GuardDutyManaged=true` for `production`/`development` or `GuardDutyManaged=false` for `minimal`.
+This stack owns the organization policy above. Workload Terraform sets `GuardDutyManaged=true` or `GuardDutyManaged=false` on its shared ECS cluster using the [profile default or `enable_fargate_runtime_monitoring` override](../../../docs/ecs-runtime-design.md#deployment-profile-policy). Excluding a cluster leaves organization-wide Fargate and EC2 agent management unchanged.
 
 For Fargate, GuardDuty service-manages runtime-agent injection and telemetry after the central policy, workload cluster intent, IAM, and networking prerequisites are present. Workload Terraform retains ownership of the ECS cluster, task execution IAM, and the Terraform-owned `guardduty-data` endpoint.
 

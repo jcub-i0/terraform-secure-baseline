@@ -234,7 +234,7 @@ Baseline passes the concatenated **endpoint-private, compute-private, and server
 
 ## Deployment Profile and Egress Mode Behavior
 
-This module is used across all deployment profiles and egress modes. The 16 mandatory Interface Endpoints, shared endpoint SG, and S3 Gateway Endpoint remain configured even with no ECS services or with the minimal profile. Disabling Fargate Runtime Monitoring through the minimal profile does not remove `guardduty-data`.
+This module is used across all deployment profiles and egress modes. The 16 mandatory Interface Endpoints, shared endpoint SG, and S3 Gateway Endpoint remain configured even with no ECS services or with the minimal profile. The `guardduty-data` endpoint remains in place even when `enable_fargate_runtime_monitoring` is `false`.
 
 | `egress_mode` | Role of this module |
 |---|---|

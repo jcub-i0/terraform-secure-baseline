@@ -524,6 +524,12 @@ variable "inspector_enabled" {
   default     = null
 }
 
+variable "enable_fargate_runtime_monitoring" {
+  description = "Whether the shared ECS cluster participates in GuardDuty Fargate Runtime Monitoring. Set to null to use the deployment_profile default."
+  type        = bool
+  default     = null
+}
+
 variable "inspector_resource_types" {
   description = "Amazon Inspector resource types to enable. Lambda scan types are disabled by default because this baseline encrypts Lambda resources with customer-managed KMS keys, which Inspector Lambda scanning does not support."
   type        = list(string)

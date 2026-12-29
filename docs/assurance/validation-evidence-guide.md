@@ -373,8 +373,8 @@ The evidence contract includes the ECS runtime/security checks and exact topolog
 
 `validate-ecs-runtime.sh` verifies:
 
-- deployment-profile Runtime Monitoring intent (`production`/`development` enabled; `minimal` disabled);
-- exact Terraform and live `GuardDutyManaged=true|false` cluster intent;
+- a boolean `ecs_cluster.guardduty_fargate_runtime_monitoring_enabled` reflecting the effective monitoring setting,
+- agreement between that boolean, the Terraform tag value, and exactly one live `GuardDutyManaged` tag,
 - exact Container Insights setting and performance-log identity/retention/KMS encryption;
 - exact live service inventory and service steady state;
 - application-only Terraform task definitions and exact optional native-health configuration;
@@ -388,9 +388,11 @@ The evidence contract includes the ECS runtime/security checks and exact topolog
 - deployment-health configuration; and
 - Terraform-owned task-deficit and ingress unhealthy-target alarms.
 
-Live GuardDuty agent names are not assumed to be a single literal value. The validator accepts `aws-gd-agent` or an AWS-generated name beginning `aws-guardduty-agent-`, while still requiring exactly one injected agent and `lastStatus = RUNNING`.
+Compare the effective boolean with the approved `enable_fargate_runtime_monitoring` input. Use the [profile default](../ecs-runtime-design.md#deployment-profile-policy) only when the input is omitted or `null`. Record any explicit override alongside the effective value.
 
-For protected `production` and `development` clusters with running tasks, GuardDuty coverage must identify the expected ECS cluster and report:
+For each protected running task, the validator requires exactly one injected agent with `lastStatus = RUNNING`. It accepts `aws-gd-agent` or an AWS-generated name beginning `aws-guardduty-agent-`.
+
+When monitoring is enabled and protected foundation-managed tasks are running, the coverage record must identify the expected ECS cluster and show the following values.
 
 ```text
 Fargate ManagementType = AUTO_MANAGED
@@ -399,14 +401,14 @@ Fargate Issues          = []
 top-level Issue          = empty
 ```
 
-For `minimal`, healthy coverage is not required. A missing coverage record is valid; if a matching record exists, Fargate `ManagementType` must be `DISABLED`.
+When monitoring is disabled, a missing coverage record is valid. A returned record must identify the expected cluster and report Fargate `ManagementType = DISABLED`.
 
-With no deployable ECS services, live coverage is not required; with no running protected tasks, protected HEALTHY coverage is not required until tasks run. Record how many services/tasks were actually checked. The tracked sample digests are null, so baseline-only qualification can legitimately omit task/ALB instrumentation checks.
+The foundation validator skips coverage lookup when it has no deployable services or when monitoring is enabled but no protected tasks are running. Record how many services/tasks were actually checked. The tracked sample digests are null, so baseline-only qualification can legitimately omit task/ALB instrumentation checks.
 
 Supporting workload validators provide the rest of the Runtime Monitoring evidence chain:
 
 - `validate-vpc-endpoints.sh` requires the full live Interface Endpoint map to exactly match Terraform and requires exactly one Terraform-owned `guardduty-data` endpoint;
-- `validate-iam.sh` requires the exact regional GuardDuty-agent ECR image-pull scope when protected, no GuardDuty-agent scope for `minimal`, and no broad/unexpected ECR authority;
+- `validate-iam.sh` requires the exact regional GuardDuty-agent ECR image-pull scope when monitoring is enabled, no agent grant when disabled, and no broad or unexpected ECR authority in either case,
 - `validate-eventbridge.sh` requires the exact healthy/unhealthy GuardDuty ECS coverage rule, the existing SecOps SNS target, shared EventBridge DLQ, three retries, 3600-second maximum event age, and required input-transformer fields; and
 - `validate-security-workload.sh` verifies workload GuardDuty detector health and the centralized administrator relationship.
 
@@ -509,7 +511,7 @@ This layer intentionally does not prove the complete AWS Organizations topology;
 
 For publisher-enabled workloads, strict bootstrap evidence can separately prove the Image Publisher role's exact branch trust, ECR action set, repository scope, and authority boundary.
 
-After the release PR is merged, collect the separate `Terraform Apply` run showing the internal saved plan, checksum/metadata verification, protected approval, and exact-plan apply. Follow that with ECS convergence and the workload baseline evidence package. For autoscaled services, runtime validation evaluates the live desired count against the Terraform min/max scaling bounds rather than requiring Terraform's bootstrap count to be reasserted. Do not treat successful image publication by itself as proof that the application was deployed. For a protected `production` or `development` cluster, the post-apply workload evidence should also prove the injected GuardDuty agent and healthy `AUTO_MANAGED` ECS coverage. Terraform's canonical task definition remains application-only; GuardDuty service-manages the live agent.
+After the release PR is merged, collect the separate `Terraform Apply` run showing the internal saved plan, checksum/metadata verification, protected approval, and exact-plan apply. Follow that with ECS convergence and the workload baseline evidence package. For autoscaled services, runtime validation evaluates the live desired count against the Terraform min/max scaling bounds rather than requiring Terraform's bootstrap count to be reasserted. Do not treat successful image publication by itself as proof that the application was deployed. When monitoring is enabled and protected tasks are running, the post-apply workload evidence should also prove the injected GuardDuty agent and healthy `AUTO_MANAGED` ECS coverage. Terraform's canonical task definition remains application-only; GuardDuty service-manages the live agent.
 
 The publisher job and release/PR job intentionally hold different authorities: AWS OIDC/ECR publication versus GitHub repository mutation. Preserving that evidence helps demonstrate the intended separation of duties.
 
@@ -627,11 +629,11 @@ A failed validation script may indicate:
 - Image Publisher trust or ECR publication policy differing from the Terraform-defined contract when the role is enabled or required
 - ECS autoscaling target/policy inventory, deployment-health settings, or Terraform-owned operational alarms differing from Terraform outputs
 - A Terraform-owned ECS operational alarm currently in `ALARM`
-- `GuardDutyManaged` differing from the deployment-profile/Terraform contract
+- `GuardDutyManaged` differing from the effective Terraform monitoring setting
 - a protected running task missing its GuardDuty agent or reporting the agent as non-`RUNNING`
 - protected GuardDuty ECS coverage not `AUTO_MANAGED` / `HEALTHY`, or reporting unresolved issues
 - duplicate or non-Terraform `guardduty-data` endpoint identity
-- GuardDuty agent ECR authority missing, present for `minimal`, or broader than Terraform
+- GuardDuty agent ECR authority missing when enabled, present when disabled, or broader than Terraform allows
 - GuardDuty coverage EventBridge rule/target/DLQ/retry/transformer drift
 - retained backup vault missing, an unexpected backup plan while disabled, or resource `Backup` tags differing from effective enablement
 - Failed AWS CLI calls

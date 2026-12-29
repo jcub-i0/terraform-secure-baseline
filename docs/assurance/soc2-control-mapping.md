@@ -577,15 +577,9 @@ EC2_AGENT_MANAGEMENT         = ALL
 EKS_ADDON_MANAGEMENT         = NONE
 ```
 
-For ECS/Fargate, workload Terraform expresses participation by deployment profile:
+Workload Terraform sets `GuardDutyManaged=true` when the shared ECS cluster participates and `GuardDutyManaged=false` when excluded. The [profile defaults](../ecs-runtime-design.md#deployment-profile-policy) enable participation for `production` and `development` and disable it for `minimal`. An explicit `enable_fargate_runtime_monitoring` boolean overrides any profile. Assess coverage against the effective cluster setting.
 
-```text
-production  -> GuardDutyManaged=true
-development -> GuardDutyManaged=true
-minimal     -> GuardDutyManaged=false
-```
-
-Protected ECS task execution roles receive only the exact GuardDuty agent ECR image-pull scope in addition to their existing application repository permissions. Terraform does not define the GuardDuty agent in the application task definition; GuardDuty service-manages injection and telemetry.
+Protected ECS task execution roles receive only the exact GuardDuty agent ECR image-pull scope in addition to their existing application repository permissions. When monitoring is disabled, execution roles must have no agent repository grant. Terraform does not define the GuardDuty agent in the application task definition; GuardDuty service-manages injection and telemetry.
 
 Workload validation verifies one running GuardDuty agent on protected running tasks and requires GuardDuty ECS coverage to report `AUTO_MANAGED`, `HEALTHY`, and no unresolved issues. A workload EventBridge rule routes both Runtime Protection unhealthy and healthy ECS coverage-state changes to the existing SecOps notification path.
 

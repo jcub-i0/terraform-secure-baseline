@@ -736,11 +736,9 @@ locals {
   # GuardDuty Fargate Runtime Monitoring defaults
   # ---------------------------------------------------------------------------
 
-  profile_default_guardduty_fargate_runtime_monitoring_enabled = (
-    !local.is_minimal_profile
-  )
-
   effective_guardduty_fargate_runtime_monitoring_enabled = (
-    local.profile_default_guardduty_fargate_runtime_monitoring_enabled
+    var.enable_fargate_runtime_monitoring != null
+    ? var.enable_fargate_runtime_monitoring
+    : !local.is_minimal_profile
   )
 }

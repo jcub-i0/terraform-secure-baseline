@@ -35,7 +35,7 @@ The platform provides:
 - Protected ALB access logs and optional AWS WAF protection for ingress workloads
 - Optional ECS target-tracking auto scaling with explicit service-count ownership
 - ECS deployment-health configuration and Terraform-owned operational alarms
-- GuardDuty Fargate Runtime Monitoring for production/development with explicit minimal-profile opt-out
+- Configurable GuardDuty Fargate Runtime Monitoring, enabled by default for `production` and `development`
 - GuardDuty ECS coverage-health notification through the existing SecOps path
 - GitHub OIDC-based CI/CD without long-lived AWS access keys
 - Exact reviewed-plan Terraform application through protected environments
@@ -132,7 +132,7 @@ Optional endpoints add AWS charges and share the existing endpoint SG access pat
 - Explicit Terraform-vs-autoscaler ownership of ECS `desired_count`
 - Configurable ECS deployment minimum/maximum percentages and health-check grace period
 - Terraform-owned task-deficit and ingress unhealthy-target operational alarms
-- Deployment-profile-driven `GuardDutyManaged` ECS cluster enrollment
+- Cluster-wide `GuardDutyManaged` enrollment with a workload-level override
 - GuardDuty-managed Fargate runtime agent with Terraform-owned IAM/network prerequisites and live coverage validation
 
 ---
@@ -239,7 +239,7 @@ A service with `scaling = null` remains fixed-count and Terraform owns `desired_
 
 ## Deployment Profiles and Egress Modes
 
-| `deployment_profile` | Default `egress_mode` | AWS Config | Scheduled Backup | Inspector | GuardDuty Fargate Runtime Monitoring | Log retention | Intended use |
+| `deployment_profile` | Default `egress_mode` | AWS Config | Scheduled Backup | Inspector | Default GuardDuty Fargate Runtime Monitoring | Log retention | Intended use |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `production` | `network_firewall` | Enabled | Enabled | Enabled | Enabled | 90 days | Production resilience and inspected compute egress defaults |
 | `development` | `nat_only` | Enabled | Disabled | Enabled | Enabled | 30 days | Lower-cost development/testing with production-aligned runtime detection |
@@ -261,13 +261,11 @@ Config, Inspector, egress, retention, and scheduled-backup settings have their o
 input/override rules. A child-module input is configurable from a workload root or
 workflow only when that layer actually forwards it.
 
-GuardDuty Fargate Runtime Monitoring follows the deployment profile directly. There is no independent top-level Runtime Monitoring toggle:
-
-```text
-production  -> GuardDutyManaged=true
-development -> GuardDutyManaged=true
-minimal     -> GuardDutyManaged=false
-```
+The `dev`, `staging`, and `prod` roots accept `enable_fargate_runtime_monitoring`.
+Omit it or set it to `null` to use the profile default shown above. An explicit
+`true` or `false` overrides any profile, including `true` for `minimal` and
+`false` for `production`. The setting applies to every Fargate service and
+standalone job on the shared ECS cluster.
 
 The Scheduled Backup column controls plan/selection creation, not vault creation.
 The encrypted vault remains declared even when scheduling is disabled; that is not
@@ -538,18 +536,17 @@ number of healthy targets or successful transactions.
 
 ### GuardDuty Fargate Runtime Monitoring
 
-The shared ECS cluster expresses profile-derived participation through the exact `GuardDutyManaged` tag:
-
-```text
-production/development -> true
-minimal                -> false
-```
-
-For protected profiles, each deployable service's task execution role receives only the additional ECR pull scope for the regional AWS-hosted `aws-guardduty-agent-fargate` repository. Application image permissions remain independently resource-scoped.
+Terraform exposes the effective setting as
+`ecs_cluster.guardduty_fargate_runtime_monitoring_enabled`. When enabled,
+Terraform sets `GuardDutyManaged=true` and grants each foundation-managed
+service's execution role pull access to the regional `aws-guardduty-agent-fargate`
+repository. When disabled, it sets `GuardDutyManaged=false` and omits that grant.
+Application image permissions, the GuardDuty detector, organization policy,
+EC2 monitoring, and the `guardduty-data` endpoint remain unchanged.
 
 Terraform's task definition remains application-only. GuardDuty injects and manages the runtime agent on protected tasks. Live ECS may report the agent as `aws-gd-agent` or an AWS-generated `aws-guardduty-agent-<suffix>` name.
 
-For protected running tasks, `validate-ecs-runtime.sh` checks exactly one running
+For protected running tasks in foundation-managed services, `validate-ecs-runtime.sh` checks exactly one running
 GuardDuty agent, the application-container contract, and GuardDuty ECS coverage of
 `AUTO_MANAGED` / `HEALTHY` with no unresolved issues. Empty-service and not-yet-running
 branches do not establish live instrumentation. A healthy coverage report is a

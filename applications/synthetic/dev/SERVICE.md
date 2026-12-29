@@ -250,7 +250,10 @@ Compare the running `synthetic-http` container's `imageDigest` with the approved
 
 Compare the [health check](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/healthcheck.html) with [main.tf](main.tf). Expect `CMD` followed by `busybox wget -q -O /dev/null http://127.0.0.1:8080/health`, a 30-second interval, three-second timeout, three retries and a five-second start period. Require `HEALTHY` after startup. Investigate `UNKNOWN` or `UNHEALTHY` before acceptance.
 
-For protected profiles, verify exactly one running GuardDuty agent alongside the application. Its name is `aws-gd-agent` or starts with `aws-guardduty-agent-`. Check [GuardDuty coverage](https://docs.aws.amazon.com/cli/latest/reference/guardduty/list-coverage.html) for the same account, Region and cluster. Require `AUTO_MANAGED`, `HEALTHY` and no unresolved issues. For `minimal`, use the [disabled monitoring expectations](../../../docs/ecs-runtime-design.md#deployment-profile-policy).
+Use the [cluster's effective Fargate Runtime Monitoring setting](../../../docs/ecs-runtime-design.md#deployment-profile-policy). The refreshed service handoff supplies `guardduty_agent_ecr_repository_arn` when enabled and `null` when disabled.
+
+- **Enabled.** Verify exactly one running GuardDuty agent alongside the application. Its name is `aws-gd-agent` or starts with `aws-guardduty-agent-`. Check [GuardDuty coverage](https://docs.aws.amazon.com/cli/latest/reference/guardduty/list-coverage.html) for the same account, Region and cluster. Require `AUTO_MANAGED`, `HEALTHY` and no unresolved issues.
+- **Disabled.** Verify the execution role has no GuardDuty agent repository grant. No injected agent is required. The coverage record may be absent or show Fargate management type `DISABLED`.
 
 ### Check private networking and logging
 

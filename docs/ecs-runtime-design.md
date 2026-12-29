@@ -203,24 +203,13 @@ When Container Insights is enabled, the module also owns the performance log gro
 
 Terraform manages that log group's retention, workload logs-CMK encryption, tags, and resource-backed metadata. The workload `ecs_cluster` output includes cluster identity, the resource-backed Container Insights setting, and `container_insights_log_group` metadata; the log-group value is `null` when Container Insights is disabled.
 
-GuardDuty Fargate Runtime Monitoring participation is derived by baseline from `deployment_profile`:
+The baseline resolves [Fargate Runtime Monitoring enrollment](#deployment-profile-policy) and passes the resulting boolean to `modules/ecs_cluster`. The cluster module writes the `GuardDutyManaged` tag. The workload `ecs_cluster` output exposes two values for validation.
 
-| `deployment_profile` | Runtime Monitoring | ECS cluster tag |
-| --- | ---: | --- |
-| `production` | Enabled | `GuardDutyManaged=true` |
-| `development` | Enabled | `GuardDutyManaged=true` |
-| `minimal` | Disabled | `GuardDutyManaged=false` |
+- `guardduty_fargate_runtime_monitoring_enabled` is the effective boolean.
+- `guardduty_managed_tag_value` is the tag string from the Terraform-managed cluster.
 
-`modules/ecs_cluster` receives the already-resolved boolean as `guardduty_fargate_runtime_monitoring_enabled` and writes the AWS-defined `GuardDutyManaged` tag directly on the cluster. The module does not infer deployment profiles itself.
+The runtime validator checks that the tag matches the boolean, then compares both with the live cluster tag.
 
-The cluster outputs expose both:
-
-```text
-guardduty_fargate_runtime_monitoring_enabled
-guardduty_managed_tag_value
-```
-
-so validation can compare Terraform intent, live cluster tags, and deployment-profile expectations without reconstructing policy from naming conventions.
 ## ECS services and task definitions
 
 `modules/ecs_service` receives only deployable services from baseline. For each low-level service entry it owns a task security group, a Terraform-managed service log group, a task definition, and an ECS service.
@@ -342,13 +331,13 @@ The optional `task_execution_kms_key_arns` field controls **ECS startup-secret d
 
 The synthetic jobs and HTTP service enable [KMS access through CloudWatch Logs](../modules/ecs_workload_iam/README.md#encrypted-cloudwatch-logs) with `log_cmk_arn`. The execution role can then use the key for the specified log groups even when the startup-key set is empty. The module rejects a logging key that also appears in that set. Baseline services omit `log_cmk_arn`.
 
-GuardDuty Runtime Monitoring adds one profile-aware execution-role requirement. When Runtime Monitoring is enabled (`production` or `development`), baseline resolves the regional AWS-hosted agent repository ARN:
+When Fargate Runtime Monitoring is enabled, the baseline resolves the regional AWS-hosted agent repository ARN shown below.
 
 ```text
 arn:<partition>:ecr:<region>:<guardduty-agent-account-id>:repository/aws-guardduty-agent-fargate
 ```
 
-and supplies exactly that ARN through `guardduty_agent_ecr_repository_arns`. The execution policy grants only:
+The baseline supplies exactly this ARN through `guardduty_agent_ecr_repository_arns`. The agent grant allows only the following pull actions on that repository.
 
 ```text
 ecr:BatchCheckLayerAvailability
@@ -356,9 +345,9 @@ ecr:GetDownloadUrlForLayer
 ecr:BatchGetImage
 ```
 
-against that repository. Registry authorization remains the existing `ecr:GetAuthorizationToken` permission on `*`.
+Registry authorization remains the existing `ecr:GetAuthorizationToken` permission on `*`.
 
-When Runtime Monitoring is disabled (`minimal`), the GuardDuty-agent repository set is empty and no GuardDuty-specific ECR statement is emitted. Application ECR repository scope remains separate and unchanged.
+When Runtime Monitoring is disabled, the GuardDuty-agent repository set is empty and no GuardDuty-specific ECR statement is emitted. Application ECR repository scope remains separate and unchanged.
 
 Baseline-generated ECS IAM grants do not include `iam:PassRole`, and the module does not attach the broad AWS-managed `AmazonECSTaskExecutionRolePolicy`. Customer-provided managed policies can grant additional actions, including broad authority. Exact attachment-inventory validation does not certify policy contents or effective permissions.
 ## Security-group ownership and launch readiness
@@ -472,12 +461,12 @@ Per-service configuration, IAM, health and instrumentation checks cover foundati
 
 For the cluster and its foundation-managed services, the runtime validator checks the following.
 
-- deployment-profile-derived Runtime Monitoring intent;
+- the effective `ecs_cluster.guardduty_fargate_runtime_monitoring_enabled` boolean and the corresponding Terraform tag value,
 - exact live `GuardDutyManaged` cluster tag;
 - exact Container Insights setting and performance log-group retention/KMS identity;
 - exact live ECS service inventory;
 - service steady state and completed primary rollout;
-- compatible Fargate platform version;
+- Fargate platform compatibility with GuardDuty when monitoring is enabled,
 - canonical task definition matching the Terraform primary and generic sidecar inventory;
 - exact optional ECS-native health-check configuration for primary and sidecars, plus running primary-container health (independent of GuardDuty and ALB checks);
 - digest-pinned application images, configured logging, exact compute-private task networking, exact ALB `ingress_public` placement, and conditional database/ALB relationships;
@@ -553,7 +542,7 @@ functions with mocked AWS responses and verifies each negative mutation's
 rejection reason. It runs in `tf-scans.yml`; baseline Terraform tests cover the
 output mapping. No live deployment is required by either test suite.
 
-GuardDuty coverage validation uses the workload detector only to call the GuardDuty coverage API. For enabled `production`/`development` clusters it requires exactly one matching ECS coverage record with:
+When monitoring is enabled and foundation-managed tasks are running, the validator queries GuardDuty through the workload detector. It requires exactly one matching ECS coverage record with the following values.
 
 ```text
 ResourceDetails.ResourceType = ECS
@@ -563,11 +552,11 @@ FargateDetails.Issues = []
 top-level Issue = empty
 ```
 
-For `minimal`, healthy coverage is not required. A missing coverage record is valid, or a returned record must identify the expected cluster with Fargate `ManagementType = DISABLED`.
+When monitoring is disabled, the validator accepts no coverage record or one record for the expected detector, account, and ECS cluster with Fargate `ManagementType = DISABLED`.
 
 The foundation validator skips coverage lookup when it has no deployable services or when protected foundation services have no running tasks. Cluster enrollment checks still apply. Record the services and protected tasks actually checked. Application owners must verify instrumentation for their own running tasks.
 
-`validate-iam.sh` independently verifies exact profile-aware GuardDuty-agent ECR authority, preserves exact execution-role ECR scope, rejects broad or unexpected execution-policy permissions, verifies task/execution trust separation and generated `iam:PassRole` absence, and compares task-role managed attachments with the exact configured ARN set while rejecting inline task policies. It does not inspect effective permissions inside attached managed policies.
+`validate-iam.sh` reads the effective cluster boolean to determine whether the execution role needs the GuardDuty agent repository grant. It verifies exact execution-role ECR scope, rejects broad or unexpected execution-policy permissions, verifies task/execution trust separation and generated `iam:PassRole` absence, and compares task-role managed attachments with the exact configured ARN set while rejecting inline task policies. It does not inspect effective permissions inside attached managed policies.
 
 `validate-vpc-endpoints.sh` requires the complete Terraform-owned Interface Endpoint inventory, exact Terraform/live endpoint IDs, exactly one `guardduty-data` endpoint, and reuse of that endpoint rather than a duplicate unmanaged GuardDuty endpoint.
 
@@ -604,7 +593,7 @@ Monitoring operates:
 
 - centralized GuardDuty organization Runtime Monitoring configuration;
 - centralized Fargate automated-agent management configuration;
-- deployment-profile defaults;
+- profile defaults and the workload override,
 - ECS cluster `GuardDutyManaged` intent;
 - task execution IAM;
 - ECR/S3/`guardduty-data` networking;
@@ -638,50 +627,34 @@ the organization default for existing and future member accounts.
 
 ### Deployment-profile policy
 
-Fargate Runtime Monitoring is a cost-sensitive security control and therefore
-follows the existing `deployment_profile` model instead of adding a new
-standalone top-level enable/disable variable.
+The `dev`, `staging`, and `prod` roots pass the nullable boolean
+`enable_fargate_runtime_monitoring` to the [baseline](../baseline/variables.tf).
+The [baseline](../baseline/locals.tf) resolves the setting once. Omitting the
+input or passing `null` selects the `deployment_profile` default. Explicit
+`true` and `false` override that default on every profile.
 
-The implemented defaults are:
+| `deployment_profile` | Omitted or `null` | `true` | `false` |
+| --- | --- | --- | --- |
+| `production` | Enabled | Enabled | Disabled |
+| `development` | Enabled | Enabled | Disabled |
+| `minimal` | Disabled | Enabled | Disabled |
 
-| `deployment_profile` | Fargate Runtime Monitoring | ECS cluster intent |
-| --- | ---: | --- |
-| `production` | Enabled | `GuardDutyManaged=true` |
-| `development` | Enabled | `GuardDutyManaged=true` |
-| `minimal` | Disabled | `GuardDutyManaged=false` |
-
-Conceptually:
-
-```hcl
-profile_default_guardduty_fargate_runtime_monitoring_enabled = (
-  !local.is_minimal_profile
-)
-```
-
-The profile controls enrollment for the entire cluster, including standalone
-jobs. There is no independent `guardduty_fargate_runtime_monitoring_enabled`
-input.
+The setting covers every Fargate service and standalone job on the shared
+cluster. Disabling it removes Fargate runtime detection for that cluster.
+The GuardDuty detector, organization policy, EC2 agent management, shared
+endpoints, and coverage notifications remain in place.
 
 ### Cluster enrollment intent
 
-The Terraform-managed workload ECS cluster expresses the effective
-deployment-profile policy explicitly with the AWS-defined `GuardDutyManaged`
-tag:
+Terraform sets `GuardDutyManaged=true` for an enrolled cluster and
+`GuardDutyManaged=false` to exclude it from centralized Fargate agent management.
+The choice applies across the cluster regardless of which state owns a task.
 
-```text
-production  -> GuardDutyManaged=true
-development -> GuardDutyManaged=true
-minimal     -> GuardDutyManaged=false
-```
-
-Even though centralized Fargate automated-agent management is `ALL`, explicitly
-setting `GuardDutyManaged=true` on protected baseline clusters preserves a
-resource-level desired state and avoids relying solely on implicit account-wide
-behavior. `GuardDutyManaged=false` is the deliberate minimal-profile exclusion.
-
-The setting applies to the single Terraform-managed ECS cluster and does not
-change the canonical `ecs_services` schema, application image ownership,
-Application Auto Scaling ownership, or deployment-health semantics.
+The foundation supplies `guardduty_agent_ecr_repository_arn` in the service and
+job handoffs. It contains the regional agent repository ARN when monitoring is
+enabled and `null` when disabled. After changing enrollment, refresh the
+handoffs for existing workloads. Application owners update their own execution
+roles and verify their tasks. The foundation retains ownership of the cluster.
 
 ### Terraform-owned GuardDuty networking
 
@@ -707,10 +680,9 @@ Fargate tasks continue to use `awsvpc`, compute-private subnets, and
 The ECS task execution role remains least privilege. Existing application image
 pulls remain scoped to the application's Terraform-owned ECR repositories.
 
-When the effective profile enables Runtime Monitoring (`production` or
-`development`), Terraform adds only the additional pull scope required for the
-AWS-hosted `aws-guardduty-agent-fargate` repository while preserving the
-existing action set:
+When monitoring is enabled, the baseline requires a supported regional agent
+repository mapping. Execution roles use the AWS-hosted `aws-guardduty-agent-fargate`
+repository for agent pulls. The existing ECR actions are unchanged.
 
 ```text
 ecr:GetAuthorizationToken
@@ -719,8 +691,7 @@ ecr:GetDownloadUrlForLayer
 ecr:BatchGetImage
 ```
 
-The additional repository-scoped GuardDuty-agent permissions must be absent for
-the `minimal` profile.
+When monitoring is disabled, execution roles must have no agent repository grant.
 
 Baseline implements a Region-to-GuardDuty-agent-account mapping and derives one exact regional repository ARN of the form:
 
@@ -742,9 +713,9 @@ New protected tasks must expose exactly one injected GuardDuty agent container a
 Terraform must not permanently set forced-deployment behavior merely to obtain
 GuardDuty agent injection.
 
-For a fresh baseline deployment with central Fargate agent management already
-enabled, the first ECS service deployment should receive GuardDuty
-instrumentation from initial task launch.
+For a new enrolled cluster with central Fargate agent management already
+enabled and prerequisites in place, the first service deployment should
+receive GuardDuty instrumentation at task launch.
 
 ### Cost-conscious design
 
@@ -764,29 +735,25 @@ EC2_AGENT_MANAGEMENT = ALL
 EKS_ADDON_MANAGEMENT = NONE
 ```
 
-Workload ECS runtime validation owns the effective profile and cluster/runtime
-contract.
+`validate-ecs-runtime.sh` and `validate-iam.sh` both read
+`ecs_cluster.guardduty_fargate_runtime_monitoring_enabled`. A missing or
+non-boolean value fails validation. In either mode, workload validators check
+application image permissions, private ECR and S3 access configuration,
+exactly one Terraform-owned `guardduty-data` endpoint, and the coverage
+notification rule. Network configuration checks do not prove reachability.
 
-For `production` and `development`, the applicable runtime, IAM, endpoint, and EventBridge validators check:
+| Check | Monitoring enabled | Monitoring disabled |
+| --- | --- | --- |
+| Terraform and live cluster tag | `GuardDutyManaged=true` | `GuardDutyManaged=false` |
+| Agent image pull permissions | Exact regional repository | No agent repository grant |
+| Fargate platform | Linux 1.4.0 or later | No GuardDuty-specific version check |
+| Running tasks | Exactly one `RUNNING` GuardDuty agent per task | Agent not required |
+| Coverage when checked | `AUTO_MANAGED`, `HEALTHY`, no unresolved issues | Absent or `DISABLED` |
 
-- effective Runtime Monitoring enabled;
-- exact `GuardDutyManaged=true`;
-- compatible Fargate platform version;
-- exact GuardDuty-agent ECR pull scope;
-- existing application ECR scope preserved;
-- configured ECR, S3, and `guardduty-data` network relationships; this is not an exhaustive active reachability test;
-- exactly one Terraform-owned `guardduty-data` endpoint;
-- `aws-gd-agent` present on newly deployed tasks;
-- `aws-gd-agent` `RUNNING`;
-- healthy GuardDuty ECS/Fargate coverage.
-
-For `minimal`, validation proves:
-
-- effective Runtime Monitoring disabled;
-- exact `GuardDutyManaged=false`;
-- no GuardDuty-agent ECR repository scope;
-- absence of injected GuardDuty sidecars is valid;
-- healthy GuardDuty ECS/Fargate coverage is not required.
+Cluster tag checks apply even with no foundation-managed services. In that
+case the validator skips live coverage. With monitoring enabled, it also skips
+coverage if no protected foundation-managed tasks are running. Application
+owners verify their own service and job instrumentation separately.
 
 ## Operational boundaries
 

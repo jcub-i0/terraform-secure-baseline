@@ -586,9 +586,16 @@ The runtime validator compares the live cluster Container Insights setting with 
 
 For deployable production services outside retirement, the canonical floor is two fixed tasks or an autoscaling minimum of two. The normal runtime validator additionally requires `minimum_healthy_percent = 100`, `maximum_percent >= 200`, and AZ rebalancing `ENABLED`. A three-AZ subnet set and the sample's three-task choice do not independently prove one live task per AZ; capture actual placement and ALB target health separately when qualifying that configuration.
 
-For protected profiles, `guardduty.sh` validates exactly one running injected agent per protected running task and checks `AUTO_MANAGED`/`HEALTHY` coverage with no unresolved issues. It accepts the documented exact/prefixed agent names. With no deployable services, live coverage is not required; with no protected running tasks, protected healthy coverage is not required yet. A PASS with an empty runtime does not exercise instrumentation. The application-container check accepts `UNKNOWN` health when no ECS-native health check exists and rejects `UNHEALTHY`; that is not proof of an application transaction or database connection.
+#### GuardDuty Fargate Runtime Monitoring
 
-For `minimal`, agents are not required and healthy coverage is not required; when the coverage branch is applicable, absence is valid or the returned expected-cluster record must use `DISABLED` management. Supporting IAM, endpoint and EventBridge validators cover the agent's authority, Terraform-owned endpoint reuse, and configured notification path. Configuration equality is not a test that a real coverage event reached a human recipient.
+`validate-ecs-runtime.sh` and `validate-iam.sh` require the boolean `ecs_cluster.guardduty_fargate_runtime_monitoring_enabled`. It reflects the [profile default or explicit override](../../docs/ecs-runtime-design.md#deployment-profile-policy). The runtime validator checks that the Terraform tag and exactly one live `GuardDutyManaged` tag agree with this value.
+
+- **Enabled.** Each foundation-managed service execution role must have the exact regional agent repository pull grant. `guardduty.sh` checks for exactly one running agent per protected running task and `AUTO_MANAGED`, `HEALTHY` coverage with no unresolved issues. It accepts the documented exact and prefixed agent names.
+- **Disabled.** The agent repository grant must be absent. No injected agent or healthy coverage is required. The validator accepts no coverage record or one matching record with Fargate management type `DISABLED`.
+
+With no foundation-managed services the validator skips live coverage. When monitoring is enabled it also skips coverage if no protected tasks are running. A pass in either case does not demonstrate instrumentation. The application-container check accepts `UNKNOWN` health when no ECS-native health check exists and rejects `UNHEALTHY`. It cannot establish that a transaction or database connection succeeded.
+
+Endpoint and EventBridge checks still apply in both modes. They verify Terraform-owned endpoint reuse and the notification configuration. Actual delivery to a human recipient requires separate evidence.
 
 ### v1.12.0 opt-in validation and offline regression
 

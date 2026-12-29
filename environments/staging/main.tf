@@ -25,6 +25,7 @@ module "baseline" {
   rds_multi_az                           = var.rds_multi_az
   rds_instance_class                     = var.rds_instance_class
   inspector_enabled                      = var.inspector_enabled
+  enable_fargate_runtime_monitoring      = var.enable_fargate_runtime_monitoring
   inspector_resource_types               = var.inspector_resource_types
   deployment_profile                     = var.deployment_profile
   production_retirement_mode             = var.production_retirement_mode

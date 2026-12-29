@@ -324,7 +324,9 @@ The baseline supports profiles such as:
 | `development` | `nat_only` | Enabled | Disabled | Enabled | 30 days | Lower-cost development and testing |
 | `minimal` | `vpc_endpoints_only` | Disabled | Disabled | Disabled | 14 days | Lowest-cost/private AWS-only testing |
 
-Profiles combine defaults with policy. Supported inputs can override egress, Config, Backup, Inspector, and retention where exposed by the caller. Production RDS Multi-AZ, minimum production availability, profile-derived force-deletion behavior, and the retirement boundary are not unrestricted cost toggles. GuardDuty Fargate enrollment follows the profile without an independent public override.
+Profiles combine defaults with policy. Supported inputs can override egress, Config, Backup, Inspector, and retention where exposed by the caller. Production RDS Multi-AZ, minimum production availability, profile-derived force-deletion behavior, and the retirement boundary are not unrestricted cost toggles.
+
+GuardDuty Fargate Runtime Monitoring defaults to enabled for `production` and `development` and disabled for `minimal`. The foundation can override either default for the shared cluster with `enable_fargate_runtime_monitoring`. The security-operations stack retains control of organization policy.
 
 For example, a development environment can still use Network Firewall by setting:
 

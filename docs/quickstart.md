@@ -79,7 +79,7 @@ Deployment profiles provide cost/security defaults and production resilience pol
 | `development` | `nat_only` | Enabled | Disabled | Enabled | Enabled | 30 days | Lower-cost development and testing with production-aligned runtime detection |
 | `minimal` | `vpc_endpoints_only` | Disabled | Disabled | Disabled | Disabled | 14 days | Lowest-cost/private AWS-only testing |
 
-GuardDuty Fargate Runtime Monitoring is derived directly from `deployment_profile`; there is no independent top-level Runtime Monitoring enable/disable input. `production` and `development` set the workload ECS cluster to `GuardDutyManaged=true`, while `minimal` sets `GuardDutyManaged=false`.
+In `dev`, `staging`, or `prod`, omit `enable_fargate_runtime_monitoring` or set it to `null` to keep the defaults above. Set it to `true` to enable monitoring even on `minimal`, or `false` to disable it even on `production`. The override applies to the entire shared ECS cluster.
 
 The Backup column refers to scheduled AWS Backup behavior. The encrypted environment backup vault and backup CMK are retained even when scheduling is disabled. When backups are disabled, the effective schedule and retention outputs are `null`, the backup plan/selection are absent, and workload EC2/RDS resources use `Backup=false`. Production defaults to `cron(0 5 * * ? *)` with 30-day retention. If backups are explicitly enabled for a non-production profile, the same default schedule is used with 7-day retention unless overridden.
 
@@ -1119,17 +1119,18 @@ The shipped `test` entries are registered-but-unreleased with `image_digest=null
 
 ### GuardDuty Fargate Runtime Monitoring
 
-Runtime Monitoring is a cluster/runtime security capability; it does not add fields to the canonical `ecs_services` map.
+Set `enable_fargate_runtime_monitoring` at the workload root. For example, to monitor Fargate services and standalone jobs while keeping the other `minimal` defaults, use these Terraform inputs.
 
-Baseline derives the effective intent from `deployment_profile`:
-
-```text
-production  -> GuardDutyManaged=true
-development -> GuardDutyManaged=true
-minimal     -> GuardDutyManaged=false
+```hcl
+deployment_profile                = "minimal"
+enable_fargate_runtime_monitoring = true
 ```
 
-For `production` and `development`, each deployable service's task execution role receives only the additional ECR image-pull scope required for the regional AWS-hosted `aws-guardduty-agent-fargate` repository. Existing application ECR scope remains separate and resource-scoped. `minimal` receives no GuardDuty-agent repository authority.
+The supplied GitHub Plan and Apply workflows pass `deployment_profile` but do not forward a dedicated GitHub variable for this override.
+
+Check `ecs_cluster.guardduty_fargate_runtime_monitoring_enabled` for the effective value. With `true`, expect `GuardDutyManaged=true` and a pull grant for the regional `aws-guardduty-agent-fargate` repository on each foundation-managed service execution role. With `false`, expect `GuardDutyManaged=false` and no agent grant. Application image grants and centralized GuardDuty settings remain unchanged.
+
+After changing enrollment, refresh the [foundation handoffs](ecs-runtime-design.md#cluster-enrollment-intent) for independently managed jobs and services so application owners can update their execution roles.
 
 The private prerequisites remain Terraform-owned:
 
@@ -1144,7 +1145,7 @@ The Terraform task definition remains application-only. GuardDuty service-manage
 
 A new protected service deployment should receive Runtime Monitoring instrumentation once the centralized GuardDuty policy, task execution IAM, networking, and cluster tag are in place. Existing tasks are not silently retrofitted, so adopting Runtime Monitoring for an already-running service requires one deliberate new deployment. Terraform does not permanently force a deployment on every apply.
 
-After deployment, `validate-ecs-runtime.sh` verifies the live cluster tag, injected agent, application container, and GuardDuty ECS coverage. Protected tasks must have valid running instrumentation, and the cluster’s GuardDuty coverage must report `AUTO_MANAGED`, `HEALTHY`, and no unresolved issues. For `minimal`, injected agents and healthy coverage are not required.
+After deployment, `validate-ecs-runtime.sh` checks the live cluster tag. For protected running tasks in foundation-managed services, it verifies the injected agent, application container, and `AUTO_MANAGED`, `HEALTHY` coverage with no unresolved issues. When monitoring is disabled, the validator accepts an absent coverage record or a matching record with Fargate management type `DISABLED`.
 
 ### Optional ECS scaling and deployment health
 
@@ -1402,7 +1403,7 @@ Recommended validation order:
 3. Run the **Export Security Operations Evidence** workflow and confirm Security Hub CSPM, Security Hub V2, and the centralized GuardDuty contract are green, including `RUNTIME_MONITORING = ALL`, `ECS_FARGATE_AGENT_MANAGEMENT = ALL`, `EC2_AGENT_MANAGEMENT = ALL`, and `EKS_ADDON_MANAGEMENT = NONE`.
 4. Run **Export Bootstrap Evidence** and **Export Baseline Evidence** for each workload environment.
 5. Confirm GitHub OIDC roles can be assumed by the applicable workflows.
-6. Confirm deployment profile outputs resolved correctly, including nullable Backup schedule/retention and the ECS cluster Runtime Monitoring intent.
+6. Confirm the effective outputs reflect the profile and any explicit overrides, including nullable Backup schedule/retention and `ecs_cluster.guardduty_fargate_runtime_monitoring_enabled`.
 7. Confirm egress mode behavior:
    - `network_firewall`: Network Firewall and NAT Gateway are deployed, compute private default route points to firewall endpoints.
    - `nat_only`: Network Firewall is not deployed, NAT Gateway is deployed, compute private default route points to NAT.
@@ -1414,7 +1415,7 @@ Recommended validation order:
 12. Confirm workload-local AWS Config and Inspector are active where expected by profile, and confirm the exact enabled/disabled AWS Backup contract with `validate-backup.sh`.
 13. Confirm centralized Security Hub CSPM policy associations and effective Security Hub V2 workload policies are healthy after workload deployment.
 14. Run the full 16-validator workload baseline suite, including `validate-ecr.sh`, `validate-ecs-runtime.sh`, `validate-eventbridge.sh`, and the ECS-aware `validate-iam.sh`; empty repository/service maps are valid and the environment cluster is still checked.
-15. For protected `production`/`development` ECS services, confirm `GuardDutyManaged=true`, exactly one injected GuardDuty agent is `RUNNING`, the application remains valid, GuardDuty coverage is `AUTO_MANAGED` and `HEALTHY` with no unresolved issues, exact agent ECR authority is present, and the coverage-state EventBridge notification path matches Terraform. For `minimal`, confirm `GuardDutyManaged=false`, no agent ECR authority, and valid disabled-state coverage semantics.
+15. Check the [Fargate Runtime Monitoring](#guardduty-fargate-runtime-monitoring) tag and execution-role permissions against the effective setting. When enabled, confirm one `RUNNING` agent per protected running task, a valid application container, and healthy coverage. When disabled, confirm absent or `DISABLED` coverage where checked. Verify the EventBridge notification path in either case.
 16. When ECS services are configured, also confirm steady state with digest-pinned images, private task networking, exact logging encryption, declared database/ALB relationships, fixed-versus-autoscaled desired-count ownership, exact scaling/deployment settings, and expected ECS operational alarms.
 17. Confirm SNS subscriptions are confirmed.
 18. Run separately approved Lambda behavioral tests in an appropriate test context; they are not the read-only validation suite:
@@ -1628,7 +1629,7 @@ This quickstart deploys `tf-secure-baseline` in the intended order:
 - Deploy centralized Identity Center access
 - Validate each architecture layer through its evidence workflow
 
-After completion, the platform provides a multi-account AWS security baseline with centralized identity, delegated security administration, secure CI/CD, logging, profile-driven GuardDuty ECS/Fargate Runtime Monitoring, configurable egress behavior, private VPC endpoint access, and event-driven response automation.
+After completion, the platform provides a multi-account AWS security baseline with centralized identity, delegated security administration, secure CI/CD, logging, configurable GuardDuty ECS/Fargate Runtime Monitoring, configurable egress behavior, private VPC endpoint access, and event-driven response automation.
 
 # Destruction / Cleanup Procedure
 

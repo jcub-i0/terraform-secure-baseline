@@ -13,7 +13,7 @@
 # - Optional GitHub OIDC roles are detected if present
 # - Shared IAM policies from Terraform outputs exist if available
 # - Per-service ECS task/execution-role trust and least-privilege policy scope
-# - GuardDuty Fargate agent ECR pull authority matches deployment_profile exactly
+# - GuardDuty agent ECR pull authority matches the cluster's effective Fargate Runtime Monitoring setting
 # - No broad or unexpected ECR authority is present on ECS execution roles
 # - Exact configured application task-role managed policy ARN inventory
 #
@@ -600,8 +600,7 @@ fi
 
 section "Validating per-service ECS IAM roles and policies"
 
-for output_name in deployment_profile ecs_services ecs_service_configuration ecs_task_definition_arns ecs_log_groups ecs_task_execution_roles ecs_task_roles ecr_repositories; do
- 
+for output_name in deployment_profile ecs_cluster ecs_services ecs_service_configuration ecs_task_definition_arns ecs_log_groups ecs_task_execution_roles ecs_task_roles ecr_repositories; do
   if ! terraform_output_exists "$OUTPUTS_JSON" "$output_name"; then
     fail "Missing required Terraform output for ECS IAM validation: ${output_name}"
   fi
@@ -610,16 +609,17 @@ done
 DEPLOYMENT_PROFILE="$(get_terraform_output_value "$OUTPUTS_JSON" deployment_profile)"
 require_value_in_list "$DEPLOYMENT_PROFILE" "production development minimal" "deployment_profile"
 
-case "$DEPLOYMENT_PROFILE" in
-  production|development)
-    GUARDDUTY_RUNTIME_IAM_EXPECTED="enabled"
-    ;;
-  minimal)
-    GUARDDUTY_RUNTIME_IAM_EXPECTED="disabled"
-    ;;
-esac
+if ! GUARDDUTY_RUNTIME_IAM_EXPECTED="$(
+  jq -er '
+    .ecs_cluster.value.guardduty_fargate_runtime_monitoring_enabled
+    | select(type == "boolean")
+    | if . then "enabled" else "disabled" end
+  ' <<< "$OUTPUTS_JSON"
+)"; then
+  fail "ecs_cluster.guardduty_fargate_runtime_monitoring_enabled must be a boolean."
+fi
 
-success "GuardDuty Fargate Runtime Monitoring IAM expectation derived from deployment_profile=${DEPLOYMENT_PROFILE}: ${GUARDDUTY_RUNTIME_IAM_EXPECTED}"
+success "GuardDuty agent IAM expectation from the ECS cluster's effective Fargate Runtime Monitoring setting: ${GUARDDUTY_RUNTIME_IAM_EXPECTED}"
 
 ECS_SERVICES_JSON="$(echo "$OUTPUTS_JSON" | jq -c '.ecs_services.value')"
 
@@ -842,14 +842,14 @@ else
     if [[ "$GUARDDUTY_RUNTIME_IAM_EXPECTED" == "enabled" ]]; then
       if [[ "$(echo "$expected_guardduty_ecr_arns_json" | jq 'length')" -ne 1 ]]; then
         echo "$expected_guardduty_ecr_arns_json" | jq .
-        fail "${DEPLOYMENT_PROFILE} requires exactly one GuardDuty agent ECR repository ARN: ${service_name}"
+        fail "Fargate Runtime Monitoring is enabled. Expected exactly one GuardDuty agent ECR repository ARN for ${service_name}."
       fi
 
       GUARDDUTY_ECR_SCOPE_SERVICE_COUNT=$((GUARDDUTY_ECR_SCOPE_SERVICE_COUNT + 1))
 
     elif [[ "$(echo "$expected_guardduty_ecr_arns_json" | jq 'length')" -ne 0 ]]; then
       echo "$expected_guardduty_ecr_arns_json" | jq .
-      fail "minimal deployment_profile must not expose GuardDuty agent ECR repository authority: ${service_name}"
+      fail "Fargate Runtime Monitoring is disabled. Expected no GuardDuty agent ECR repository authority for ${service_name}."
     fi
 
     expected_log_group_arn="$(echo "$ECS_LOG_GROUPS_JSON" | jq -r --arg service "$service_name" '.[$service].arn | rtrimstr(":*")')"
