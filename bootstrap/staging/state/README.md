@@ -126,6 +126,9 @@ The workload state stack is parameterized by the environment-specific values dec
 | `environment` | `string` | Required | Workload environment name |
 | `state_region` | `string` | `"us-east-1"` | AWS Region hosting the state bucket and CMK; cannot be null |
 | `bucket_admin_principals` | `list(string)` | Required | Non-empty list of principal ARNs exempted from the protected bucket-control denies |
+| `noncurrent_version_retention_days` | `number` | `null` | Days to retain noncurrent versions of every object in this bucket. `null` disables version expiration and expired delete marker cleanup. |
+
+Review [state version retention and recovery](../../../docs/terraform-state-encryption.md#state-version-retention) before enabling this option. Older versions can qualify for permanent deletion immediately.
 
 The root derives the account ID from `data.aws_caller_identity.account_id`; `account_id` is an output, not a root input. The root passes that account ID to the reusable state module.
 

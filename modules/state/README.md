@@ -30,7 +30,7 @@ Retain external state backups. Bucket versioning can support recovery, but neith
 | `aws_s3_bucket_public_access_block.state` | Enables all four public-access-block settings |
 | `aws_s3_bucket_server_side_encryption_configuration.state` | Default SSE-KMS using the state CMK, with bucket keys enabled |
 | `aws_s3_bucket_versioning.state` | Enables bucket versioning |
-| `aws_s3_bucket_lifecycle_configuration.state` | Aborts incomplete multipart uploads after seven days; does not expire completed state objects |
+| `aws_s3_bucket_lifecycle_configuration.state` | Aborts incomplete multipart uploads after seven days. Optionally expires noncurrent versions and removes expired delete markers. |
 | `aws_s3_bucket_ownership_controls.state` | Sets `BucketOwnerEnforced` |
 | `aws_s3_bucket_policy.state` | Applies the generated state-bucket policy |
 
@@ -72,8 +72,17 @@ The bucket default cannot supply a missing request header for these checks. Upda
 | `environment` | `string` | `"dev"` | Environment tag |
 | `account_id` | `string` | Required | Account ID used by the key policy |
 | `bucket_admin_principals` | `list(string)` | Required | Principals exempted from the selected bucket-control denies |
+| `noncurrent_version_retention_days` | `number` | `null` | Days to keep noncurrent versions of every object in the state bucket |
 
 The reusable module does not accept `primary_region` or `state_region`. The five state roots accept `state_region` and configure their provider with it. They derive `account_id` from `aws_caller_identity` instead of exposing it as a root input. Those root-level behaviors are distinct from this module's inputs.
+
+### Noncurrent version retention
+
+Omit `noncurrent_version_retention_days` or set it to `null` to keep only the multipart upload rule. A positive whole number adds a second rule that applies to the entire bucket, including state and `.tflock` versions at current and former backend paths.
+
+S3 permanently deletes eligible noncurrent versions and removes a delete marker when it is the only version left for a key. Neither rule expires current state or active locks by age. The bucket and CMK destruction guards do not prevent version expiration.
+
+Choose a window that meets the recovery needs of every root sharing the bucket. Review [retention and recovery](../../docs/terraform-state-encryption.md#state-version-retention) before enabling or shortening the window.
 
 ## Outputs
 
@@ -99,11 +108,12 @@ data "aws_caller_identity" "current" {}
 module "state" {
   source = "../../../modules/state"
 
-  name_prefix             = local.name_prefix
-  cloud_name              = var.cloud_name
-  environment             = var.environment
-  account_id              = data.aws_caller_identity.current.account_id
-  bucket_admin_principals = var.bucket_admin_principals
+  name_prefix                       = local.name_prefix
+  cloud_name                        = var.cloud_name
+  environment                       = var.environment
+  account_id                        = data.aws_caller_identity.current.account_id
+  bucket_admin_principals           = var.bucket_admin_principals
+  noncurrent_version_retention_days = var.noncurrent_version_retention_days
 }
 ```
 

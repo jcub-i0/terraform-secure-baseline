@@ -48,6 +48,9 @@ The initial apply uses local state. After the bucket and key exist, `migrate-sta
 | `environment` | `string` | Required | Naming identity; the normal value for this account is `security-operations` |
 | `state_region` | `string` | `"us-east-1"` | Region hosting the state bucket and CMK; cannot be null |
 | `bucket_admin_principals` | `list(string)` | Required | Non-empty principal list exempted from selected bucket-control denies |
+| `noncurrent_version_retention_days` | `number` | `null` | Days to retain noncurrent versions of every object in this bucket. `null` disables version expiration and expired delete marker cleanup. |
+
+Review [state version retention and recovery](../../../docs/terraform-state-encryption.md#state-version-retention) before enabling this option. Older versions can qualify for permanent deletion immediately.
 
 The root derives the account ID from `data.aws_caller_identity.account_id` and passes it to `modules/state`. There is no root `account_id` input and no root `primary_region` input.
 
@@ -75,7 +78,7 @@ Changing `state_region` or `primary_region` does not migrate existing state. A b
 | File | Purpose |
 |---|---|
 | `main.tf` | Resolves the account identity and calls `modules/state` |
-| `variables.tf` | Defines this root's four inputs |
+| `variables.tf` | Defines this root's inputs |
 | `terraform.tf` | Pins the Terraform and AWS provider versions |
 | `providers.tf` | Sets the AWS provider Region to `var.state_region` |
 | `.terraform.lock.hcl` | Committed provider selections and checksums |

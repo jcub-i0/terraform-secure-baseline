@@ -24,3 +24,9 @@ variable "bucket_admin_principals" {
     error_message = "bucket_admin_principals must contain at least one IAM principal ARN."
   }
 }
+
+variable "noncurrent_version_retention_days" {
+  description = "Number of days to retain noncurrent state and lock object versions. Leave null to disable noncurrent version expiration and expired delete marker cleanup."
+  type        = number
+  default     = null
+}
