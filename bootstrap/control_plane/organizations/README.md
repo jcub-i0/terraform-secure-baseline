@@ -236,7 +236,7 @@ variables; they must be configured separately before this Plan job can proceed.
 
 ## Provider, Backend, and Administrative Lifecycle
 
-[terraform.tf](terraform.tf) pins Terraform `1.17.1` and the AWS provider at `6.72.0`. This root uses the implicit default AWS provider configuration. Set the management-account credentials and service Region in your execution environment. This root has no `primary_region`, `state_region`, `account_id`, or `cloud_name` input, so `TF_VAR_primary_region` has no effect here.
+[terraform.tf](terraform.tf) pins Terraform `1.17.3` and the AWS provider at `6.75.0`. This root uses the implicit default AWS provider configuration. Set the management-account credentials and service Region in your execution environment. This root has no `primary_region`, `state_region`, `account_id`, or `cloud_name` input, so `TF_VAR_primary_region` has no effect here.
 
 The checked-in backend coordinates are:
 

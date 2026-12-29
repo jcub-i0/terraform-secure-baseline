@@ -38,7 +38,7 @@ Use one digest-pinned image to check the PostgreSQL client or verify private dat
 
 ## Local validation
 
-Run from the repository root with Terraform `1.17.1`. These commands use the [locked AWS provider](.terraform.lock.hcl) and skip backend initialization. Provider installation may require network access.
+Run from the repository root with Terraform `1.17.3`. These commands use the [locked AWS provider](.terraform.lock.hcl) and skip backend initialization. Provider installation may require network access.
 
 ```bash
 app=applications/synthetic/dev

@@ -106,7 +106,7 @@ The security-operations account is configured separately through `identity_cente
 
 ## Provider, Region, and Backend
 
-[terraform.tf](terraform.tf) pins Terraform `1.17.1` and the AWS provider at `6.72.0`. This root uses the implicit default AWS provider configuration. Set the control-plane administrative credentials and the Region of the existing Identity Center organization instance in your execution environment. The module discovers the instance automatically. This root cannot create an instance or select one by ARN.
+[terraform.tf](terraform.tf) pins Terraform `1.17.3` and the AWS provider at `6.75.0`. This root uses the implicit default AWS provider configuration. Set the control-plane administrative credentials and the Region of the existing Identity Center organization instance in your execution environment. The module discovers the instance automatically. This root cannot create an instance or select one by ARN.
 
 The root has two required input objects: `identity_center_workloads` and `identity_center_secops`. `cloud_name` is optional and defaults to `tf-secure-baseline`. There is no top-level `primary_region`, `state_region`, or `account_id`. Each workload entry's `primary_region` is an input to its Operator policy ARN, not a per-workload provider Region. Match `cloud_name` to the values used by the workload roots.
 

@@ -200,8 +200,8 @@ Initial bootstrap needs an authorized AWS credential chain with sufficient admin
 
 Install and configure:
 
-- Terraform **1.17.1**, matching root constraints and workflow tooling
-- The committed root-specific provider lockfiles; AWS is pinned to **6.72.0** in the inspected roots
+- Terraform **1.17.3**, matching root constraints and workflow tooling
+- The committed provider lockfile for each root. All roots pin AWS **6.75.0**. The dev, staging and prod workload roots also pin Random **3.9.1** and Time **0.14.2**.
 - Git CLI
 - `jq`
 - A GitHub account with the following environments, if using `GitHub OIDC`:
