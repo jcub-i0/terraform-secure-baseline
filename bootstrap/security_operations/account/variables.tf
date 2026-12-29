@@ -63,9 +63,9 @@ variable "tf_state_bucket_cmk_arn" {
 
 # GitHub-Apply Role-related variables
 variable "enable_apply_role_github" {
-  description = "Enable the GitHub-Apply role"
+  description = "Enable the GitHub-Apply role. Null uses the platform_github_iam module default of false. Clearing a previously enabled flag requests removal of the role, its custom policy and its policy attachments."
   type        = bool
-  default     = false
+  default     = null
 }
 
 variable "branches_apply_github" {

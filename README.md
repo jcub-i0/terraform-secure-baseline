@@ -253,8 +253,9 @@ Explicit egress behavior:
 | `nat_only` | No | Yes | NAT Gateway |
 | `vpc_endpoints_only` | No | No | No default route |
 
-When `egress_mode = "auto"`, the effective mode is selected from `deployment_profile`.
-The table describes resolved defaults, not a guarantee that every value is fixed.
+The workload roots default `egress_mode` to `null`. If you omit it or pass `null`,
+[baseline](baseline/variables.tf) uses `"auto"` and selects the effective egress
+mode from `deployment_profile` as shown in the profile table.
 Production RDS Multi-AZ and normal-operation ECS capacity have enforced constraints;
 Config, Inspector, egress, retention, and scheduled-backup settings have their own
 input/override rules. A child-module input is configurable from a workload root or
@@ -452,9 +453,12 @@ Container Insights performance logs use:
 
 Both logging paths are Terraform-owned and use the effective workload retention policy and logs CMK.
 
-The workload `fargate_platform_version` input defaults to `LATEST` and is passed
-through baseline to the ECS service module. Leave the development sample's
-`image_digest = null` when running only the independent synthetic application.
+For foundation-managed services, the workload roots and baseline pass
+`fargate_platform_version` through to the [ECS service module](modules/ecs_service/variables.tf).
+If you omit the input or set it to `null`, the module uses `"LATEST"`.
+
+Leave the development sample's `image_digest = null` when running only the
+independent synthetic application.
 
 ### Scaling ownership
 

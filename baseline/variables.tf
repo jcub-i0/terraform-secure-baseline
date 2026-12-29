@@ -30,6 +30,7 @@ variable "egress_mode" {
   description = "Private subnet egress mode. Valid values: network_firewall, nat_only, vpc_endpoints_only, or auto."
   type        = string
   default     = "auto"
+  nullable    = false
 
   validation {
     condition = contains([
@@ -47,6 +48,7 @@ variable "production_retirement_mode" {
   description = "Whether production lifecycle protections are intentionally relaxed for a staged environment retirement"
   type        = bool
   default     = false
+  nullable    = false
 
   validation {
     condition = (
@@ -62,6 +64,7 @@ variable "allowed_egress_domains" {
   description = "Environment-approved application egress domains added to the platform-required Network Firewall allowlist. Use exact domains or an initial dot for AWS Network Firewall suffix matching."
   type        = set(string)
   default     = []
+  nullable    = false
 
   validation {
     condition = alltrue([
@@ -324,6 +327,7 @@ variable "enable_rules" {
     ec2_baseline        = true
     kms_baseline        = true
   }
+  nullable = false
 }
 
 variable "enable_config" {
@@ -511,6 +515,7 @@ variable "rds_instance_class" {
   description = "RDS DB instance class."
   type        = string
   default     = "db.t4g.micro"
+  nullable    = false
 }
 
 variable "inspector_enabled" {
@@ -523,6 +528,7 @@ variable "inspector_resource_types" {
   description = "Amazon Inspector resource types to enable. Lambda scan types are disabled by default because this baseline encrypts Lambda resources with customer-managed KMS keys, which Inspector Lambda scanning does not support."
   type        = list(string)
   default     = ["EC2"]
+  nullable    = false
 
   validation {
     condition = alltrue([
@@ -593,6 +599,7 @@ variable "ec2_auto_isolation_severities" {
   description = "GuardDuty severity labels eligible for automatic EC2 isolation."
   type        = set(string)
   default     = ["CRITICAL"]
+  nullable    = false
 
   validation {
     condition = (
@@ -644,6 +651,7 @@ variable "container_insights" {
   description = "CloudWatch Container Insights mode for the ECS cluster"
   type        = string
   default     = "enhanced"
+  nullable    = false
 
   validation {
     condition = contains([
@@ -700,6 +708,7 @@ variable "alb_ingress_cidrs" {
   description = "IPv4 CIDR blocks allowed to reach the shared ECS Application Load Balancer over HTTPS."
   type        = set(string)
   default     = []
+  nullable    = false
 
   validation {
     condition = (
@@ -714,9 +723,9 @@ variable "alb_ingress_cidrs" {
 }
 
 variable "alb_ssl_policy" {
-  description = "TLS security policy used by the shared ECS Application Load Balancer HTTPS listener."
+  description = "TLS security policy used by the shared ECS Application Load Balancer HTTPS listener. Null uses the application_load_balancer module default."
   type        = string
-  default     = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+  default     = null
 }
 
 variable "alb_access_logs_enabled" {
@@ -741,19 +750,23 @@ variable "alb_access_logs_retention_days" {
 }
 
 variable "waf_enabled" {
-  description = "Whether to enable AWS WAF protection for the shared Application Load Balancer"
+  description = "Enable AWS WAF for the shared Application Load Balancer. Null leaves WAF disabled. Changing true to null requests removal of the managed web ACL and its association."
   type        = bool
-  default     = false
+  default     = null
 }
 
 variable "waf_mode" {
-  description = "AWS WAF operating mode: count or enforce"
+  description = "AWS WAF operating mode, either count or enforce. When WAF is enabled, null selects count mode."
   type        = string
-  default     = "count"
+  default     = null
 
   validation {
-    condition     = contains(["count", "enforce"], var.waf_mode)
-    error_message = "waf_mode must be set to count or enforce"
+    condition = var.waf_mode == null ? true : contains(
+      ["count", "enforce"],
+      var.waf_mode
+    )
+
+    error_message = "waf_mode must be null, count, or enforce."
   }
 }
 
@@ -774,9 +787,9 @@ variable "waf_rate_limit_requests" {
 }
 
 variable "waf_sampled_requests_enabled" {
-  description = "Whether AWS WAF sampled request inspection is enabled"
+  description = "Whether AWS WAF request sampling is enabled. Null uses the application_load_balancer module default."
   type        = bool
-  default     = false
+  default     = null
 }
 
 variable "ecs_services" {
@@ -1051,9 +1064,9 @@ variable "ecs_job_handoffs" {
 }
 
 variable "fargate_platform_version" {
-  description = "AWS Fargate platform version. Defaults to the latest available platform."
+  description = "AWS Fargate platform version. Null uses the ecs_service module default."
   type        = string
-  default     = "LATEST"
+  default     = null
 }
 
 variable "additional_interface_endpoint_services" {

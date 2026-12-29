@@ -27,6 +27,7 @@ variable "enable_account_admin" {
   description = "Determines whether AccountAdministrator resources are deployed"
   type        = bool
   default     = false
+  nullable    = false
 }
 
 variable "account_admin_group_name" {

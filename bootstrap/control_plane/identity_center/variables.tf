@@ -54,7 +54,7 @@ variable "identity_center_secops" {
 }
 
 variable "enable_account_admin" {
-  description = "Determines whether account administrator access is deployed to the configured workload accounts"
+  description = "Enable administrator access across all configured workload accounts. Null uses the identity_center module default of false. Clearing a previously enabled flag requests removal of each workload's administrator group, permission set, policy attachment and account assignment."
   type        = bool
-  default     = false
+  default     = null
 }

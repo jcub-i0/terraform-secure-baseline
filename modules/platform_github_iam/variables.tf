@@ -48,6 +48,7 @@ variable "enable_apply_role_github" {
   description = "Enable the GitHub-Apply role"
   type        = bool
   default     = false
+  nullable    = false
 }
 
 variable "branches_apply_github" {
