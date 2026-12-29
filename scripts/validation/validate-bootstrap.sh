@@ -7,6 +7,8 @@
 #   AWS_REGION=us-east-1 \
 #   EXPECTED_ACCOUNT_ID=<dev-account-id> \
 #   EXPECTED_GITHUB_REPOSITORY=<owner>/<repo> \
+#   EXPECTED_GITHUB_REPOSITORY_OWNER_ID=<owner-id> \
+#   EXPECTED_GITHUB_REPOSITORY_ID=<repo-id> \
 #   ./scripts/validation/validate-bootstrap.sh dev
 #
 # Optional:
@@ -71,7 +73,6 @@ export AWS_DEFAULT_REGION="$AWS_REGION"
 CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
-EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:-}"
 
 REQUIRE_BOOTSTRAP_GITHUB_OIDC="${REQUIRE_BOOTSTRAP_GITHUB_OIDC:-true}"
 REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE="${REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE:-true}"
@@ -81,8 +82,8 @@ STRICT_WORKLOAD_CMK_POLICY_CHECKS="${STRICT_WORKLOAD_CMK_POLICY_CHECKS:-true}"
 REQUIRE_STATE_STACK_REMOTE="${REQUIRE_STATE_STACK_REMOTE:-false}"
 STRICT_GITHUB_SUBJECT_CHECKS="${STRICT_GITHUB_SUBJECT_CHECKS:-true}"
 
-EXPECTED_GITHUB_PLAN_SUBJECT="${EXPECTED_GITHUB_PLAN_SUBJECT:-}"
-EXPECTED_GITHUB_APPLY_SUBJECT="${EXPECTED_GITHUB_APPLY_SUBJECT:-}"
+resolve_github_oidc_expectations "$ENV_NAME" "$REQUIRE_BOOTSTRAP_GITHUB_OIDC" \
+  "${EXPECTED_GITHUB_PLAN_SUBJECT:-}" "${EXPECTED_GITHUB_APPLY_SUBJECT:-}"
 EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES="${EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES:-}"
 if [[ -z "$EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES" ]]; then
   EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES="${BRANCHES_IMAGE_PUBLISHER_GITHUB:-[\"main\"]}"
@@ -732,34 +733,6 @@ check_oidc_provider() {
   fi
 }
 
-check_trust_policy_subject() {
-  local trust_json="$1"
-  local role_description="$2"
-  local expected_subject="$3"
-
-  if [[ -z "$expected_subject" ]]; then
-    return 0
-  fi
-
-  local subject_count
-  subject_count="$(
-    echo "$trust_json" |
-      jq --arg subject "$expected_subject" '[.. | strings | select(. == $subject or contains($subject))] | length'
-  )"
-
-  if [[ "$subject_count" -gt 0 ]]; then
-    success "${role_description} trust policy references expected GitHub subject: ${expected_subject}"
-  else
-    local message="${role_description} trust policy does not reference expected GitHub subject: ${expected_subject}"
-    if [[ "$STRICT_GITHUB_SUBJECT_CHECKS" == "true" ]]; then
-      echo "$trust_json" | jq .
-      fail "$message"
-    else
-      warn "$message"
-    fi
-  fi
-}
-
 check_github_role() {
   local role_arn="$1"
   local role_description="$2"
@@ -791,43 +764,10 @@ check_github_role() {
   local trust_json
   trust_json="$(echo "$role_json" | jq '.Role.AssumeRolePolicyDocument')"
 
-  local has_github_federated_principal
-  has_github_federated_principal="$(
-    echo "$trust_json" |
-      jq '[.. | strings | select(contains("token.actions.githubusercontent.com"))] | length'
-  )"
-
-  local has_web_identity_action
-  has_web_identity_action="$(
-    echo "$trust_json" |
-      jq '[.. | strings | select(. == "sts:AssumeRoleWithWebIdentity")] | length'
-  )"
-
-  if [[ "$has_github_federated_principal" -gt 0 && "$has_web_identity_action" -gt 0 ]]; then
-    success "${role_description} trust policy allows GitHub OIDC web identity"
-  else
-    echo "$trust_json" | jq .
-    fail "${role_description} trust policy does not appear to allow GitHub OIDC web identity"
-  fi
-
-  if [[ -n "$EXPECTED_GITHUB_REPOSITORY" ]]; then
-    local repo_condition_count
-    repo_condition_count="$(
-      echo "$trust_json" |
-        jq --arg repo "$EXPECTED_GITHUB_REPOSITORY" '[.. | strings | select(contains("repo:" + $repo + ":"))] | length'
-    )"
-
-    if [[ "$repo_condition_count" -gt 0 ]]; then
-      success "${role_description} trust policy references expected GitHub repository: ${EXPECTED_GITHUB_REPOSITORY}"
-    else
-      echo "$trust_json" | jq .
-      fail "${role_description} trust policy does not reference expected GitHub repository: ${EXPECTED_GITHUB_REPOSITORY}"
-    fi
-
-    check_trust_policy_subject "$trust_json" "$role_description" "$expected_subject"
-  else
-    warn "EXPECTED_GITHUB_REPOSITORY not set. Skipping GitHub repository and subject checks for ${role_description}."
-  fi
+  local expected_subjects_json
+  expected_subjects_json="$(jq -cn --arg subject "$expected_subject" '[$subject]')"
+  check_github_trust_subjects "$trust_json" "$role_arn" "$role_description" \
+    "$expected_subjects_json" "$STRICT_GITHUB_SUBJECT_CHECKS"
 }
 
 validate_image_publisher_branches_json() {
@@ -847,30 +787,9 @@ get_expected_image_publisher_subjects_json() {
   local branches_json="$1"
 
   jq -cn \
-    --arg repo "$EXPECTED_GITHUB_REPOSITORY" \
+    --arg prefix "$GITHUB_OIDC_REPO_PREFIX" \
     --argjson branches "$branches_json" \
-    '$branches | map("repo:" + $repo + ":ref:refs/heads/" + .) | unique | sort'
-}
-
-get_github_subjects_from_trust_json() {
-  local trust_json="$1"
-
-  echo "$trust_json" |
-    jq -c '
-      [
-        .Statement[]?
-        | select(.Effect == "Allow")
-        | .Condition? as $condition
-        | (
-            $condition.StringLike?["token.actions.githubusercontent.com:sub"]?,
-            $condition.StringEquals?["token.actions.githubusercontent.com:sub"]?
-          )
-        | select(. != null)
-        | if type == "array" then .[] else . end
-      ]
-      | unique
-      | sort
-    '
+    '$branches | map($prefix + ":ref:refs/heads/" + .) | unique'
 }
 
 check_image_publisher_trust() {
@@ -1031,44 +950,10 @@ check_image_publisher_trust() {
     fail "${role_description} trust audience is not exactly sts.amazonaws.com: ${actual_audiences_json}"
   fi
 
-  if [[ -z "$EXPECTED_GITHUB_REPOSITORY" ]]; then
-    local message="EXPECTED_GITHUB_REPOSITORY is not set. Exact Image Publisher repository/branch trust cannot be validated."
-    if [[ "$REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE" == "true" ||
-          "$STRICT_GITHUB_SUBJECT_CHECKS" == "true" ]]; then
-      fail "$message"
-    fi
-
-    warn "$message"
-    return 0
-  fi
-
   local expected_subjects_json
-  local actual_subjects_json
   expected_subjects_json="$(get_expected_image_publisher_subjects_json "$branches_json")"
-  actual_subjects_json="$(
-    echo "$trust_statement" |
-      jq -c '
-        .Condition.StringEquals["token.actions.githubusercontent.com:sub"]
-        | if type == "array" then . else [.] end
-        | unique
-        | sort
-      '
-  )"
-
-  if [[ "$actual_subjects_json" == "$expected_subjects_json" ]]; then
-    success "${role_description} trust subjects exactly match the configured publisher branches"
-  else
-    echo "$trust_json" | jq .
-    info "Expected Image Publisher subjects: ${expected_subjects_json}"
-    info "Actual Image Publisher subjects:   ${actual_subjects_json}"
-
-    local message="${role_description} trust subjects do not exactly match the configured branch subjects"
-    if [[ "$STRICT_GITHUB_SUBJECT_CHECKS" == "true" ]]; then
-      fail "$message"
-    else
-      warn "$message"
-    fi
-  fi
+  check_github_trust_subjects "$trust_json" "$role_arn" "$role_description" \
+    "$expected_subjects_json" "$STRICT_GITHUB_SUBJECT_CHECKS"
 }
 
 check_image_publisher_policy() {
@@ -1502,20 +1387,12 @@ if [[ "$REQUIRE_BOOTSTRAP_GITHUB_OIDC" == "true" ]]; then
   check_oidc_provider
   resolve_workload_keys
 
-  if [[ -n "$EXPECTED_GITHUB_REPOSITORY" && -z "$EXPECTED_GITHUB_PLAN_SUBJECT" ]]; then
-    EXPECTED_GITHUB_PLAN_SUBJECT="repo:${EXPECTED_GITHUB_REPOSITORY}:environment:${ENV_NAME}-plan"
-  fi
-
   section "Checking bootstrap GitHub Plan role"
   check_github_role "$PLAN_ROLE_ARN" "Bootstrap GitHub Plan" "$EXPECTED_GITHUB_PLAN_SUBJECT"
   check_github_role_policies "$PLAN_ROLE_ARN" plan
 
   if [[ "$REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE" == "true" ]]; then
     require_non_empty "$APPLY_ROLE_ARN" "bootstrap GitHub apply role ARN"
-
-    if [[ -n "$EXPECTED_GITHUB_REPOSITORY" && -z "$EXPECTED_GITHUB_APPLY_SUBJECT" ]]; then
-      EXPECTED_GITHUB_APPLY_SUBJECT="repo:${EXPECTED_GITHUB_REPOSITORY}:environment:${ENV_NAME}"
-    fi
 
     section "Checking bootstrap GitHub Apply role"
     check_github_role "$APPLY_ROLE_ARN" "Bootstrap GitHub Apply" "$EXPECTED_GITHUB_APPLY_SUBJECT"
@@ -1563,6 +1440,8 @@ GitHub plan role ARN:              ${PLAN_ROLE_ARN:-<not validated>}
 GitHub apply role ARN:             ${APPLY_ROLE_ARN:-<not validated>}
 GitHub image publisher role ARN:   ${IMAGE_PUBLISHER_ROLE_ARN:-<not enabled>}
 Expected GitHub repository:        ${EXPECTED_GITHUB_REPOSITORY:-<not checked>}
+Expected GitHub owner ID:          ${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:-<not checked>}
+Expected GitHub repository ID:     ${EXPECTED_GITHUB_REPOSITORY_ID:-<not checked>}
 Expected GitHub plan subject:      ${EXPECTED_GITHUB_PLAN_SUBJECT:-<not checked>}
 Expected GitHub apply subject:     ${EXPECTED_GITHUB_APPLY_SUBJECT:-<not checked>}
 Expected publisher branches:       ${EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES}

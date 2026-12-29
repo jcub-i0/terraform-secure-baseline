@@ -128,7 +128,9 @@ jobs:
       TF_VAR_primary_region: ${{ vars.PRIMARY_REGION }}
       TF_VAR_enable_github_oidc: "true"
       TF_VAR_owner_github: ${{ github.repository_owner }}
+      TF_VAR_owner_id_github: ${{ github.repository_owner_id }}
       TF_VAR_repo_github: ${{ github.event.repository.name }}
+      TF_VAR_repo_id_github: ${{ github.repository_id }}
       TF_VAR_tf_state_bucket_arn: ${{ vars.TF_STATE_BUCKET_ARN }}
       TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
       TF_VAR_enable_apply_role_github: "true"
@@ -387,7 +389,9 @@ jobs:
       TF_VAR_primary_region: ${{ vars.PRIMARY_REGION }}
       TF_VAR_enable_github_oidc: "true"
       TF_VAR_owner_github: ${{ github.repository_owner }}
+      TF_VAR_owner_id_github: ${{ github.repository_owner_id }}
       TF_VAR_repo_github: ${{ github.event.repository.name }}
+      TF_VAR_repo_id_github: ${{ github.repository_id }}
       TF_VAR_tf_state_bucket_arn: ${{ vars.TF_STATE_BUCKET_ARN }}
       TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
       TF_VAR_enable_apply_role_github: "true"

@@ -44,7 +44,9 @@ Terraform input requirements:
     primary_region
     enable_github_oidc = true
     owner_github
+    owner_id_github
     repo_github
+    repo_id_github
     tf_state_bucket_arn
     tf_state_bucket_cmk_arn
     enable_apply_role_github = true
@@ -54,6 +56,10 @@ Terraform input requirements:
   the target passed to this script. AWS_REGION must be set to the workload
   service region; Terraform backend region is resolved independently from
   the workload/account backend files.
+
+  In Actions, the resolved owner/repo and both IDs must match the runner.
+  Locally, set EXPECTED_GITHUB_REPOSITORY, EXPECTED_GITHUB_REPOSITORY_OWNER_ID
+  and EXPECTED_GITHUB_REPOSITORY_ID for independent checks against the plan.
 
   See bootstrap/<env>/account/terraform.tfvars.example for the complete
   account-stack configuration.
@@ -156,6 +162,18 @@ get_plan_variable() {
     "resolved Terraform variable '${variable_name}'"
 
   printf '%s\n' "$variable_value"
+}
+
+check_github_plan_value() {
+  local field="$1" planned="$2" runner="$3" expected="${4:-$3}"
+
+  # Explicit expectations cannot replace the runner's identity in Actions.
+  if [[ "${GITHUB_ACTIONS:-false}" == true && "$planned" != "$runner" ]]; then
+    fail "Planned GitHub ${field} does not match the Actions runner identity"
+  fi
+  if [[ -n "$expected" && "$planned" != "$expected" ]]; then
+    fail "Planned GitHub ${field} does not match the expected value"
+  fi
 }
 
 validate_kms_arn() {
@@ -611,10 +629,6 @@ export AWS_DEFAULT_REGION="$AWS_REGION"
 
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
-EXPECTED_GITHUB_REPOSITORY_INPUT="$(
-  printf '%s' \
-    "${EXPECTED_GITHUB_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
-)"
 
 AWS_ARGS=(--region "$AWS_REGION")
 
@@ -833,11 +847,15 @@ RESOLVED_OWNER_GITHUB="$(
     owner_github
 )"
 
+RESOLVED_OWNER_ID_GITHUB="$(get_plan_variable "$PLAN_JSON" owner_id_github)"
+
 RESOLVED_REPO_GITHUB="$(
   get_plan_variable \
     "$PLAN_JSON" \
     repo_github
 )"
+
+RESOLVED_REPO_ID_GITHUB="$(get_plan_variable "$PLAN_JSON" repo_id_github)"
 
 RESOLVED_TF_STATE_BUCKET_ARN="$(
   get_plan_variable \
@@ -940,13 +958,17 @@ fi
 
 RESOLVED_GITHUB_REPOSITORY="${RESOLVED_OWNER_GITHUB}/${RESOLVED_REPO_GITHUB}"
 
-if [[ -n "$EXPECTED_GITHUB_REPOSITORY_INPUT" &&
-      "$EXPECTED_GITHUB_REPOSITORY_INPUT" != "$RESOLVED_GITHUB_REPOSITORY" ]]; then
-  fail \
-    "Expected GitHub repository (${EXPECTED_GITHUB_REPOSITORY_INPUT}) does not match resolved Terraform repository (${RESOLVED_GITHUB_REPOSITORY})"
-fi
+[[ "$RESOLVED_GITHUB_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] ||
+  fail "Planned GitHub repository must be owner/repo"
+[[ "$RESOLVED_OWNER_ID_GITHUB" =~ ^[1-9][0-9]*$ && "$RESOLVED_REPO_ID_GITHUB" =~ ^[1-9][0-9]*$ ]] ||
+  fail "Planned GitHub owner and repository IDs must be positive decimal strings"
 
-EXPECTED_GITHUB_REPOSITORY="$RESOLVED_GITHUB_REPOSITORY"
+check_github_plan_value "repository" "$RESOLVED_GITHUB_REPOSITORY" \
+  "${GITHUB_REPOSITORY:-}" "${EXPECTED_GITHUB_REPOSITORY:-}"
+check_github_plan_value "owner ID" "$RESOLVED_OWNER_ID_GITHUB" \
+  "${GITHUB_REPOSITORY_OWNER_ID:-}" "${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:-}"
+check_github_plan_value "repository ID" "$RESOLVED_REPO_ID_GITHUB" \
+  "${GITHUB_REPOSITORY_ID:-}" "${EXPECTED_GITHUB_REPOSITORY_ID:-}"
 
 if [[ "$WORKLOAD_STATE" == destroyed && -z "$APPLY_PLAN_PATH" ]]; then
   printf '%s\n' "$CLEANUP_CONTEXT" > "$PLAN_FILE.workload.json"
@@ -1071,7 +1093,9 @@ else
   VALIDATION_ENV=(
     "AWS_REGION=${AWS_REGION}"
     "EXPECTED_ACCOUNT_ID=${EXPECTED_ACCOUNT_ID}"
-    "EXPECTED_GITHUB_REPOSITORY=${EXPECTED_GITHUB_REPOSITORY}"
+    "EXPECTED_GITHUB_REPOSITORY=${RESOLVED_GITHUB_REPOSITORY}"
+    "EXPECTED_GITHUB_REPOSITORY_OWNER_ID=${RESOLVED_OWNER_ID_GITHUB}"
+    "EXPECTED_GITHUB_REPOSITORY_ID=${RESOLVED_REPO_ID_GITHUB}"
     "REQUIRE_STATE_STACK_REMOTE=true"
     "STRICT_WORKLOAD_CMK_POLICY_CHECKS=true"
     "EXPECTED_WORKLOAD_STATE=${WORKLOAD_STATE}"
