@@ -1770,7 +1770,7 @@ Keep shared identity and governance available while dependent operations require
 ## Source and Further Reading
 
 - [Baseline defaults](../baseline/locals.tf) and [canonical validation](../baseline/variables.tf)
-- [Workload example inputs](../environments/prod/variables.tf) and [toolchain constraints](../environments/prod/providers.tf)
+- [Workload inputs](../environments/prod/variables.tf), [Terraform and provider requirements](../environments/prod/terraform.tf), and [AWS provider configuration](../environments/prod/providers.tf)
 - [GitHub OIDC trust](../modules/platform_github_iam/main.tf)
 - [Terraform Apply](../.github/workflows/terraform-apply.yml) and [Terraform Destroy](../.github/workflows/terraform-destroy.yml)
 - [Bootstrap scripts](../scripts/bootstrap/README.md) and [deployment scripts](../scripts/deployment/README.md)

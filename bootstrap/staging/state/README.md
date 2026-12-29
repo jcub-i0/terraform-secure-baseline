@@ -101,6 +101,7 @@ bootstrap/<env>/state/
 ├── outputs.tf
 ├── providers.tf
 ├── README.md
+├── terraform.tf
 ├── terraform.tfvars.example
 └── variables.tf
 ```
@@ -227,7 +228,7 @@ bootstrap/${ENV_NAME}/state/terraform.tfvars
 bootstrap/${ENV_NAME}/state/backend.tf.migrated.example
 ```
 
-Use a correctly scoped `bucket_admin_principals` value. Confirm that `state_region` in the effective Terraform inputs matches `STATE_REGION` and the intended backend Region. Retain the committed `.terraform.lock.hcl`; use the tool/provider versions required by `providers.tf`, without an incidental `init -upgrade`.
+Use a correctly scoped `bucket_admin_principals` value. Confirm that `state_region` in the effective Terraform inputs matches `STATE_REGION` and the intended backend Region. Retain the committed `.terraform.lock.hcl` and use the Terraform and AWS provider versions pinned in [terraform.tf](terraform.tf). Avoid an incidental `init -upgrade`.
 
 ### 2. Ensure the initial backend is local
 
@@ -524,7 +525,7 @@ The state backend is critical infrastructure. Intentional retirement requires in
 
 This page describes the checked-in implementation, not a new live qualification result.
 
-- [Root inputs](variables.tf), [provider requirements](providers.tf), [module call](main.tf), and [outputs](outputs.tf)
+- [Root inputs](variables.tf), [Terraform and provider requirements](terraform.tf), [AWS provider configuration](providers.tf), [module call](main.tf), and [outputs](outputs.tf)
 - [Tracked backend template](backend.tf.migrated.example)
 - [State module](../../../modules/state/README.md)
 - [Migration and reconciliation tooling](../../../scripts/bootstrap/README.md)

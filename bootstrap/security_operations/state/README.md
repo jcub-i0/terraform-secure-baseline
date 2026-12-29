@@ -76,7 +76,8 @@ Changing `state_region` or `primary_region` does not migrate existing state. A b
 |---|---|
 | `main.tf` | Resolves the account identity and calls `modules/state` |
 | `variables.tf` | Defines this root's four inputs |
-| `providers.tf` | Configures the state-region provider and required tool/provider versions |
+| `terraform.tf` | Pins the Terraform and AWS provider versions |
+| `providers.tf` | Sets the AWS provider Region to `var.state_region` |
 | `.terraform.lock.hcl` | Committed provider selections and checksums |
 | `outputs.tf` | Exposes account identity and backend resource values |
 | `terraform.tfvars.example` | Starting point for reviewed local inputs |
@@ -220,7 +221,7 @@ A successful workload destroy does not authorize deletion of this account's stat
 
 This page describes implementation, not a new live test.
 
-- [Root inputs](variables.tf), [provider](providers.tf), [module call](main.tf), and [outputs](outputs.tf)
+- [Root inputs](variables.tf), [Terraform and provider requirements](terraform.tf), [AWS provider configuration](providers.tf), [module call](main.tf), and [outputs](outputs.tf)
 - [State module](../../../modules/state/README.md)
 - [Migration and reconciliation tooling](../../../scripts/bootstrap/README.md)
 - [Account architecture](../README.md)
