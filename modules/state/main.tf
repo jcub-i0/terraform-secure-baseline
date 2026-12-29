@@ -96,6 +96,26 @@ resource "aws_s3_bucket_lifecycle_configuration" "state" {
       days_after_initiation = 7
     }
   }
+
+  dynamic "rule" {
+    for_each = var.noncurrent_version_retention_days == null ? [] : [var.noncurrent_version_retention_days]
+    iterator = retention
+
+    content {
+      id     = "expire-noncurrent-versions"
+      status = "Enabled"
+
+      filter {}
+
+      noncurrent_version_expiration {
+        noncurrent_days = retention.value
+      }
+
+      expiration {
+        expired_object_delete_marker = true
+      }
+    }
+  }
 }
 
 # BLOCK PUBLIC ACCESS TO THE STATE BUCKET
