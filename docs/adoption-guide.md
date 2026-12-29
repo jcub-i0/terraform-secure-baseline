@@ -548,11 +548,15 @@ or a multi-Region recovery design.
 
 Follow `docs/quickstart.md` for the full deployment sequence. At a high level: bootstrap/control-plane and security-operations foundations first, then workload state/account stacks, then workload environments, reconciliation, Identity Center, and the four validation/evidence layers.
 
-For ECS/Fargate applications, register each service in the tracked canonical `environments/<env>/container-workloads.auto.tfvars.json`. A new service may use `image_digest = null` so Terraform can create/retain its required ECR repository without creating the runtime before an image exists.
+Choose [one state owner for each ECS/Fargate service](design-principles.md#27-application-agnostic-saas-hosting). Keep existing services in their current state unless a migration is separately planned and approved.
+
+**Application-owned services.** For independent releases and retirement, declare the required ECR repository in the foundation's `repositories` map. Pass the selected `ecs_service_foundations` entry to the application root and select the published image digest there. Leave the service out of the foundation's `ecs_services` map. Follow the [application-owned service runbook](../applications/synthetic/dev/SERVICE.md) to review the application plan, verify the runtime and supply the approved service ARN for shared-cluster validation.
+
+**Foundation-managed services.** Register these services in the `ecs_services` map in `environments/<env>/container-workloads.auto.tfvars.json`. Set `image_digest = null` to provision the ECR repository before an image exists. Select a reviewed digest to deploy the service through the foundation.
 
 For services that need elastic capacity, configure the canonical `scaling` object rather than maintaining a second scaling inventory. `scaling = null` keeps Terraform ownership of `desired_count`; a non-null object makes `desired_count` bootstrap capacity and hands subsequent runtime count ownership to Application Auto Scaling within the configured bounds. CPU, memory, and conditional ALB request-count target tracking are supported.
 
-Application release then follows the implemented workflow:
+The release workflow for foundation-managed services proceeds in the following order.
 
 ```text
 registered service
@@ -580,13 +584,15 @@ Bash and `jq`, plus Docker and the ECR credential helper for image publication.
 See the [bootstrap reference](../scripts/bootstrap/README.md) and
 [deployment reference](../scripts/deployment/README.md) for exact prerequisites.
 
-Deploy from `environments/<env>`, not directly from the reusable `baseline/`
-directory. Initialize the correct reviewed backend and apply the same effective
-inputs used in planning. Changing `cloud_name` or an IAM state-bucket ARN does not
-rewrite literal backend bucket/key/Region coordinates.
+Deploy the foundation from `environments/<env>`. The reusable `baseline/` module
+is a child of that root. Deploy independently managed services from their
+application root. Initialize each root with its own reviewed backend configuration
+and apply the same effective inputs used in planning. Changing `cloud_name` or an
+IAM state-bucket ARN does not rewrite literal backend bucket/key/Region coordinates.
 
-Application log groups, execution/task roles, and networking materialize for a
-non-null digest. Application task roles have no policies by default; v1.12.0
+For foundation-managed services, a non-null digest enables creation of the
+service log group, execution and task roles, and networking. Application task
+roles have no policies by default. The v1.12.0 service interface
 can attach explicitly configured managed policies through `task_role_managed_policy_arns`.
 Execution-role secret/KMS permissions concern task startup, not automatic runtime
 application access. The optional ALB frontend is HTTPS and its target-group path
