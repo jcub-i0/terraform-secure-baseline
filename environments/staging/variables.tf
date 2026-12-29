@@ -161,6 +161,12 @@ variable "inspector_enabled" {
   default     = null
 }
 
+variable "enable_fargate_runtime_monitoring" {
+  description = "Whether the shared ECS cluster participates in GuardDuty Fargate Runtime Monitoring. Set to null to use the deployment_profile default."
+  type        = bool
+  default     = null
+}
+
 variable "inspector_resource_types" {
   description = "Amazon Inspector resource types to enable. Null uses the baseline default."
   type        = list(string)
