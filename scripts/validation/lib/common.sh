@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Common helper functions for tf-secure-baseline validation scripts.
+# Common helper functions for Anchorplane validation scripts.
 #
 # This file is intended to be sourced by validation scripts, not executed directly.
 

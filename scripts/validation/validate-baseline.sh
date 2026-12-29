@@ -2,7 +2,7 @@
 
 # validate-baseline.sh
 #
-# Runs the full tf-secure-baseline post-deployment validation suite for a single
+# Runs the full Anchorplane post-deployment validation suite for a single
 # environment.
 #
 # Usage:
@@ -12,7 +12,7 @@
 #   AWS_PROFILE=dev AWS_REGION=us-east-1 ./scripts/validation/validate-baseline.sh dev
 #
 # Optional override:
-#   NAME_PREFIX=tf-secure-baseline-dev ./scripts/validation/validate-baseline.sh dev
+#   NAME_PREFIX=anchorplane-dev ./scripts/validation/validate-baseline.sh dev
 #
 # shellcheck source-path=SCRIPTDIR
 
@@ -23,7 +23,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"

@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 # This layer has its own regional scope; do not infer it from workload state.
 [[ -n "${AWS_REGION:-}" ]] || fail "AWS_REGION must be explicitly set for bootstrap validation."

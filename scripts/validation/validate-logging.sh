@@ -2,7 +2,7 @@
 
 # validate-logging.sh
 #
-# Validates logging controls for a deployed tf-secure-baseline environment.
+# Validates logging controls for a deployed Anchorplane environment.
 #
 # Checks:
 # - Terraform outputs are readable
@@ -21,10 +21,10 @@
 #   ./scripts/validation/validate-logging.sh dev
 #
 # Optional (AWS_REGION must match Terraform primary_region):
-#   AWS_PROFILE=tf-secure-baseline-dev AWS_REGION=us-east-1 ./scripts/validation/validate-logging.sh dev
+#   AWS_PROFILE=anchorplane-dev AWS_REGION=us-east-1 ./scripts/validation/validate-logging.sh dev
 #
 # Optional override:
-#   NAME_PREFIX=tf-secure-baseline-dev ./scripts/validation/validate-logging.sh dev
+#   NAME_PREFIX=anchorplane-dev ./scripts/validation/validate-logging.sh dev
 #
 # shellcheck source-path=SCRIPTDIR
 
@@ -35,7 +35,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"

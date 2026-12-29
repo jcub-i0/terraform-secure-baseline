@@ -101,7 +101,7 @@ make_fixture() {
 
   jq -n --argjson names "$names" '
     "us-east-1" as $region |
-    "tf-secure-baseline-dev" as $prefix |
+    "anchorplane-dev" as $prefix |
     "vpc-0123456789abcdef0" as $vpc |
     "sg-0123456789abcdef0" as $sg |
     ["subnet-111111111", "subnet-222222222"] as $endpoint_subnets |

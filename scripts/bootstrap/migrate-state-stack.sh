@@ -150,7 +150,7 @@ fi
 AWS_REGION="${AWS_REGION:-$BACKEND_REGION}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
-BACKUP_DIR="${BACKUP_DIR:-${HOME}/.tf-secure-baseline/state-backups}"
+BACKUP_DIR="${BACKUP_DIR:-${HOME}/.anchorplane/state-backups}"
 
 if [[ "$AWS_REGION" != "$BACKEND_REGION" ]]; then
   fail \

@@ -2,7 +2,7 @@
 
 # validate-security-workload.sh
 #
-# Validates security services for a deployed tf-secure-baseline environment.
+# Validates security services for a deployed Anchorplane environment.
 #
 # Checks:
 # - Terraform effective security-service and ownership outputs are readable
@@ -17,10 +17,10 @@
 #   ./scripts/validation/validate-security-workload.sh dev
 #
 # Optional (AWS_REGION must match Terraform primary_region):
-#   AWS_PROFILE=tf-secure-baseline-dev AWS_REGION=us-east-1 ./scripts/validation/validate-security-workload.sh dev
+#   AWS_PROFILE=anchorplane-dev AWS_REGION=us-east-1 ./scripts/validation/validate-security-workload.sh dev
 #
 # Optional override:
-#   NAME_PREFIX=tf-secure-baseline-dev ./scripts/validation/validate-security-workload.sh dev
+#   NAME_PREFIX=anchorplane-dev ./scripts/validation/validate-security-workload.sh dev
 #
 # shellcheck source-path=SCRIPTDIR
 
@@ -31,7 +31,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 

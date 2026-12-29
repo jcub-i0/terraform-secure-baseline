@@ -3,7 +3,7 @@ set -euo pipefail
 
 # terraform-plan-artifact.sh
 #
-# Shared exact-plan artifact helper for tf-secure-baseline CI/CD.
+# Shared exact-plan artifact helper for Anchorplane CI/CD.
 #
 # The workflow owns policy, AWS identity, approvals, and Terraform apply.
 # This helper owns only the portable exact-plan artifact contract:

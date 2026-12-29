@@ -2,14 +2,14 @@
 
 # validate-env.sh
 #
-# Validates that the selected tf-secure-baseline environment is usable before
+# Validates that the selected Anchorplane environment is usable before
 # running deeper AWS service validation scripts.
 #
 # Usage:
 #   ./scripts/validation/validate-env.sh dev
 #
 # Optional (AWS_REGION must match Terraform primary_region):
-#   AWS_PROFILE=tf-secure-baseline-dev AWS_REGION=us-east-1 ./scripts/validation/validate-env.sh dev
+#   AWS_PROFILE=anchorplane-dev AWS_REGION=us-east-1 ./scripts/validation/validate-env.sh dev
 #
 # shellcheck source-path=SCRIPTDIR
 
@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"

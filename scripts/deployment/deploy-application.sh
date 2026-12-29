@@ -104,7 +104,7 @@ Optional:
   --platform <platform>          Container platform.
                                  Default: linux/amd64
   --cloud-name <name>            Baseline cloud name.
-                                 Default: $CLOUD_NAME or tf-secure-baseline
+                                 Default: $CLOUD_NAME or anchorplane
   --region <region>              AWS Region.
                                  Required unless $AWS_REGION is set.
   --profile <profile>            AWS CLI profile.
@@ -166,7 +166,7 @@ DOCKERFILE="Dockerfile"
 IMAGE_TAG=""
 PLATFORM="linux/amd64"
 
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 AWS_REGION="${AWS_REGION:-}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"

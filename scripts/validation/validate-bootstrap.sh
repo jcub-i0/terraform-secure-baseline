@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Validate workload bootstrap resources for tf-secure-baseline.
+# Validate workload bootstrap resources for Anchorplane.
 #
 # Usage (AWS_REGION is required; us-east-1 below is only an example):
 #   AWS_PROFILE=dev \
@@ -12,7 +12,7 @@
 #   ./scripts/validation/validate-bootstrap.sh dev
 #
 # Optional:
-#   NAME_PREFIX=tf-secure-baseline-dev ./scripts/validation/validate-bootstrap.sh dev
+#   NAME_PREFIX=anchorplane-dev ./scripts/validation/validate-bootstrap.sh dev
 #   REQUIRE_BOOTSTRAP_GITHUB_OIDC=false ./scripts/validation/validate-bootstrap.sh dev
 #   STRICT_GITHUB_SUBJECT_CHECKS=false ./scripts/validation/validate-bootstrap.sh dev
 #   STRICT_WORKLOAD_CMK_POLICY_CHECKS=false ./scripts/validation/validate-bootstrap.sh dev
@@ -70,7 +70,7 @@ AWS_PROFILE="${AWS_PROFILE:-}"
 [[ -n "${AWS_REGION:-}" ]] || fail "AWS_REGION must be explicitly set for bootstrap validation."
 export AWS_REGION
 export AWS_DEFAULT_REGION="$AWS_REGION"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
 

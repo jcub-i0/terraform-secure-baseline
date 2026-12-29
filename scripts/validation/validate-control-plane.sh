@@ -2,7 +2,7 @@
 
 # validate-control-plane.sh
 #
-# Validates read-only control-plane foundations for tf-secure-baseline.
+# Validates read-only control-plane foundations for Anchorplane.
 #
 # Scope:
 #   - Control-plane AWS caller identity
@@ -24,7 +24,7 @@
 #
 # Optional:
 #   REQUIRE_STATE_STACK_REMOTE=true
-#   NAME_PREFIX=tf-secure-baseline-control-plane
+#   NAME_PREFIX=anchorplane-control-plane
 #   IDENTITY_CENTER_WORKLOADS='<JSON workload configuration map>'
 #   IDENTITY_CENTER_SECOPS='<JSON security-operations configuration object>'
 #
@@ -52,7 +52,7 @@ AWS_PROFILE="${AWS_PROFILE:-}"
 export AWS_REGION
 export AWS_DEFAULT_REGION="$AWS_REGION"
 CONTROL_PLANE_ENV_NAME="${CONTROL_PLANE_ENV_NAME:-control-plane}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${CONTROL_PLANE_ENV_NAME}}"
 
 REQUIRE_CONTROL_PLANE_GITHUB_OIDC="${REQUIRE_CONTROL_PLANE_GITHUB_OIDC:-true}"

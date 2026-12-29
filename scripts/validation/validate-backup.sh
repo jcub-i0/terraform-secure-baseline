@@ -2,7 +2,7 @@
 
 # validate-backup.sh
 #
-# Validates AWS Backup resources for a deployed tf-secure-baseline workload
+# Validates AWS Backup resources for a deployed Anchorplane workload
 # environment.
 #
 # Checks:
@@ -39,7 +39,7 @@
 #   EXPECTED_ACCOUNT_ID=123456789012 AWS_PROFILE=dev ./scripts/validation/validate-backup.sh dev
 #
 # Optional override:
-#   NAME_PREFIX=tf-secure-baseline-dev ./scripts/validation/validate-backup.sh dev
+#   NAME_PREFIX=anchorplane-dev ./scripts/validation/validate-backup.sh dev
 #
 # Opt-in strict recovery acceptance (default remains configuration/reporting):
 #   REQUIRE_RESTORE_QUALIFICATION=true AWS_PROFILE=dev ./scripts/validation/validate-backup.sh dev
@@ -53,7 +53,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME:-unknown}}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"

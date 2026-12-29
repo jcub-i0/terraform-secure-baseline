@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Common helper functions for tf-secure-baseline bootstrap scripts.
+# Common helper functions for Anchorplane bootstrap scripts.
 #
 # This file is intended to be sourced by bootstrap scripts, not executed
 # directly.
