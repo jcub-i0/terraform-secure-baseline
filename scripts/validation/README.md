@@ -192,27 +192,15 @@ This script validates:
 
 ### Architecture Assumption
 
-The workload bootstrap architecture uses:
+The migrated state, account and foundation roots share a bucket and backend Region. Each uses `use_lockfile = true` and a separate S3 object.
 
-```text
-bootstrap/<env>/state
-  - creates the S3 state bucket and KMS CMK
-  - uses that bucket as an S3 backend after migration
-  - uses a state-stack-specific object key
-  - use_lockfile = true
+| Root | Default-workspace object key |
+| --- | --- |
+| `bootstrap/<env>/state` | `bootstrap/backend.tfstate` |
+| `bootstrap/<env>/account` | `bootstrap/account.tfstate` |
+| `environments/<env>` | `foundation.tfstate` |
 
-bootstrap/<env>/account
-  - S3 backend
-  - uses an account-stack-specific object key
-  - use_lockfile = true
-
-environments/<env>
-  - S3 backend
-  - uses a workload-stack-specific object key
-  - use_lockfile = true
-```
-
-The state, account, and workload Terraform roots share the environment's state bucket but must never share the same object key. `validate-bootstrap.sh` does not rely on local `terraform.tfstate`; after initialization it reads the migrated state stack from S3.
+In destroyed mode, `validate-bootstrap.sh` checks the exact keys above and the bucket name `<cloud_name>-<env>-state`. After initialization it reads the migrated state root from S3 without relying on a local `terraform.tfstate` file. The [independent dev application state](../../applications/synthetic/dev/README.md#initialize-the-application-backend) is outside this bootstrap check.
 
 For bootstrap validation, the remote backend files are the source of truth for:
 

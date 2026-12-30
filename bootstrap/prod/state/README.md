@@ -177,23 +177,21 @@ Before the initial apply, review:
 bootstrap/<env>/state/backend.tf.migrated.example
 ```
 
-The template defines the intended post-migration S3 backend.
-
-It must use:
+The tracked [prod template](backend.tf.migrated.example) defines the S3 backend to use after migration.
 
 ```hcl
 terraform {
   backend "s3" {
-    bucket       = "<environment-state-bucket>"
-    key          = "<state-stack-specific-key>"
-    region       = "<state-region>"
+    bucket       = "anchorplane-prod-state"
+    key          = "bootstrap/backend.tfstate"
+    region       = "us-east-1"
     encrypt      = true
     use_lockfile = true
   }
 }
 ```
 
-The exact bucket name, object key, and backend Region must match the intended existing backend. Review the tracked template before migration; do not copy its original account/project values into a different deployment unchanged. The active `backend.tf` must match the template byte-for-byte for the migration helper's verification.
+Before migration, confirm the bucket and Region against the state resources for this account. For an existing deployment, verify the actual state location before changing any backend file. The migration helper requires the active `backend.tf` to match the template byte-for-byte during verification.
 
 Do not add a DynamoDB lock table or `dynamodb_table` setting. The project uses native S3 lockfiles.
 
@@ -331,31 +329,13 @@ Verification should establish that the configured backend and remote state are u
 
 ## Downstream Backend Model
 
-After migration, the workload environment uses the same S3 state bucket for three Terraform roots:
+The bucket identifies the environment. These roots share the bucket and backend Region. Each uses its own object key and native S3 lock (`use_lockfile = true`).
 
-```text
-bootstrap/<env>/state
-bootstrap/<env>/account
-environments/<env>
-```
-
-Each root must use:
-
-- the same environment state bucket;
-- the same backend Region;
-- `use_lockfile = true`; and
-- a distinct state object key.
-
-The backend relationship is conceptually:
-
-```text
-Environment S3 state bucket
-├── state stack key
-├── account stack key
-└── workload baseline key
-```
-
-Never reuse one root's backend key for another Terraform root.
+| Terraform root | Default-workspace object key |
+| --- | --- |
+| `bootstrap/<env>/state` | `bootstrap/backend.tfstate` |
+| `bootstrap/<env>/account` | `bootstrap/account.tfstate` |
+| `environments/<env>` | `foundation.tfstate` |
 
 ---
 

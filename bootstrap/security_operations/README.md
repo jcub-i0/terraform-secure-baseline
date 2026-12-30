@@ -125,7 +125,7 @@ The active `state/backend.tf` is intentionally ignored by Git. The tracked `back
 
 Do not destroy the state bucket while it contains the active state used to manage itself. Migrate to an independent backend and retain an external backup before any separately approved backend decommissioning. That move does not remove the state module's literal bucket/CMK `prevent_destroy` guards; the workload retirement toggle does not apply to them.
 
-State-resource provisioning uses `state_region`. The `account` and `security_services` providers use `primary_region`; their Region data sources enforce agreement with the configured provider. Each S3 backend independently declares its Region/bucket/key. The account key is `security-operations/account.tfstate`; state and security-services use distinct objects. Do not change an IAM ARN input and assume the backend migrated.
+State-resource provisioning uses `state_region`. The `account` and `security_services` providers use `primary_region`. Their Region data sources enforce agreement with the configured provider. The three roots share `anchorplane-security-operations-state`. Each S3 backend declares its own Region, bucket and [object key](../../docs/terraform-state-encryption.md#verify-an-existing-backend). The account root uses `bootstrap/account.tfstate`. Changing an IAM ARN input does not migrate state.
 
 All three roots pin Terraform 1.17.3 and AWS provider 6.75.0. Retain their lockfiles. The [state reference](state/README.md) owns the migration/verification procedure; a tracked backend template is not evidence of completed migration.
 

@@ -811,7 +811,7 @@ Before adopting this baseline, answer the following questions:
 ### Terraform State Strategy
 
 - What bucket name will each workload, control-plane, and security-operations state stack use?
-- What distinct object key will each Terraform root use?
+- Does each root use its assigned [object key](architecture-overview.md#remote-state-layout) in the correct account bucket?
 - Who is authorized through `bucket_admin_principals`?
 - Where will migration backups be retained?
 - Who is responsible for running and approving state-stack migration?
@@ -998,7 +998,7 @@ The repository tracks `backend.tf.migrated.example`, while the active runtime `b
 
 Before adopting the baseline for a client or another organization:
 
-- Customize every state-stack backend template for the intended bucket, key, and region.
+- Match each state template and its dependent backends to the intended bucket and Region. The workload cleanup helpers require `<cloud_name>-<env>-state` with `bootstrap/backend.tfstate`, `bootstrap/account.tfstate` and `foundation.tfstate`. Keep application state separate.
 - Set `EXPECTED_ACCOUNT_ID` during migration.
 - Retain the external pre- and post-migration backups.
 - Record the full `tf_state_bucket_cmk_arn` output for each account. Export the matching value as `TF_VAR_tf_state_bucket_cmk_arn` before [local S3 backend initialization](../scripts/bootstrap/README.md#initialize-an-existing-s3-backend) and verify the migration with `--verify-only`.

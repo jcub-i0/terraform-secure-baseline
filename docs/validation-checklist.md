@@ -895,20 +895,16 @@ grep -H "use_lockfile" \
 
 ## Check State Object Separation
 
-Review the configured backend keys:
+Check the bucket and object key together for each workload account.
 
 ```bash
-grep -H -E '^[[:space:]]*key[[:space:]]*=' \
+grep -H -E '^[[:space:]]*(bucket|key)[[:space:]]*=' \
   "bootstrap/${ENVIRONMENT}/state/backend.tf" \
   "bootstrap/${ENVIRONMENT}/account/backend.tf" \
   "environments/${ENVIRONMENT}/backend.tf"
 ```
 
-Expected:
-
-- every Terraform root uses a distinct object key;
-- state, account, and workload roots do not share a state object;
-- the keys match the intended environment.
+All three roots should use the selected account's `<cloud_name>-<env>-state` bucket. Expect `bootstrap/backend.tfstate` for the migrated state root, `bootstrap/account.tfstate` for the account and `foundation.tfstate` for the foundation. The keys repeat across environments, so confirm the [bucket and account](terraform-state-encryption.md#verify-an-existing-backend) before reading state.
 
 ## Terraform Read Check
 

@@ -759,43 +759,23 @@ The active `backend.tf` remains local and ignored by Git. GitHub evidence workfl
 
 ### Remote state layout
 
-Example environment state layout:
+Each account has its own `<cloud_name>-<environment>-state` bucket. For example, the dev foundation uses `anchorplane-dev-state` and the staging foundation uses `anchorplane-staging-state`. Both use `foundation.tfstate` because the bucket already identifies the environment.
 
-```text
-bootstrap/dev/state
-    -> remote backend key: bootstrap/state/dev.tfstate
+| Terraform root | Accounts | Default-workspace object key |
+| --- | --- | --- |
+| `bootstrap/<target>/state` after migration | All five | `bootstrap/backend.tfstate` |
+| `bootstrap/<target>/account` | All five | `bootstrap/account.tfstate` |
+| `bootstrap/control_plane/organizations` | Control plane | `bootstrap/organizations.tfstate` |
+| `bootstrap/control_plane/identity_center` | Control plane | `bootstrap/identity-center.tfstate` |
+| `bootstrap/security_operations/security_services` | Security operations | `bootstrap/security-services.tfstate` |
+| `environments/<env>` | Dev, staging, prod | `foundation.tfstate` |
+| `applications/synthetic/dev` | Dev | `applications/synthetic.tfstate` |
 
-bootstrap/dev/account
-    -> remote backend key: bootstrap/account/dev.tfstate
+For `<target>`, use the directory name `control_plane`, `security_operations`, `dev`, `staging` or `prod`. The two administrative bucket names use hyphens. See the [bucket inventory and verification procedure](terraform-state-encryption.md#verify-an-existing-backend).
 
-environments/dev
-    -> remote backend key: baseline/dev.tfstate
+The dev foundation and synthetic application share the bucket and state CMK. Each root owns its resources, state object and lock independently. Scope backend access to the objects each operator needs.
 
-applications/synthetic/dev
-    -> remote backend key: applications/synthetic/dev.tfstate
-```
-
-Staging and production use the same bootstrap and baseline key structure. The synthetic application root targets dev only. It shares the dev state bucket and encryption key but has its own state object and lock. Scope backend access to the keys each operator needs.
-
-Control-plane layout:
-
-```text
-bootstrap/control_plane/state
-    -> remote backend key: control-plane/state.tfstate
-
-bootstrap/control_plane/account
-    -> remote backend key: control-plane/account.tfstate
-
-bootstrap/control_plane/identity_center
-    -> remote backend key: control-plane/identity-center.tfstate
-
-bootstrap/control_plane/organizations
-    -> remote backend key: control-plane/organizations.tfstate
-```
-
-The security-operations account has separate `state`, `account` and `security_services` objects. Preserve the singular `security-operation/` prefix for the security services root. See the [complete backend key inventory](terraform-state-encryption.md#verify-an-existing-backend).
-
-Each S3 backend receives the full ARN of its account's state key during initialization. The [bucket policy](../modules/state/README.md#bucket-policy-controls) requires explicit SSE-KMS with that key on state and lock writes. Existing object versions keep their original encryption until separately updated.
+Each S3 backend receives the full ARN of its account's state CMK during initialization. The [bucket policy](../modules/state/README.md#bucket-policy-controls) requires explicit SSE-KMS with that key on state and lock writes. Existing object versions keep their original encryption until separately updated.
 
 All remote-backed stacks use S3 native locking with:
 
@@ -803,7 +783,7 @@ All remote-backed stacks use S3 native locking with:
 use_lockfile = true
 ```
 
-Each Terraform root uses a distinct state object key. This avoids state-key collisions and reduces accidental coupling, but shared AWS resources, IAM permissions, and cross-root dependencies still need coordination. The state bucket and CMK have literal `prevent_destroy=true` guards. Moving active state away is necessary for any approved state-resource teardown, but does not remove those guards; workload retirement does not bypass them.
+Distinct keys prevent collisions within a bucket. IAM permissions and cross-root dependencies still need coordination. The state bucket and CMK have literal `prevent_destroy=true` guards. Move active state to an independent backend before any approved teardown of the state resources. The guards remain in effect after that move and during workload retirement.
 
 ### Service Region, state Region, and toolchain
 

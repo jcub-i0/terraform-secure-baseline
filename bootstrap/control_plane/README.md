@@ -107,7 +107,7 @@ All four control-plane roots pin Terraform **1.17.3** and AWS provider **6.75.0*
 
 Select the control-plane profile and intended Region explicitly for administrative execution. `AWS_REGION` and `AWS_DEFAULT_REGION` should agree. Do not assume `TF_VAR_primary_region` configures a root that does not declare that input, or that changing nested workload Regions moves Identity Center.
 
-Each S3 backend also has an independent literal `region`, bucket, and key. The account backend is `control-plane/account.tfstate`; Organizations and Identity Center use their own objects. Updating an IAM bucket ARN or an execution Region does not migrate those objects. Retain the tracked lockfiles and the initial-local-state/migration boundary.
+The control-plane roots share `anchorplane-control-plane-state`. Each S3 backend declares its own Region, bucket and [object key](../../docs/terraform-state-encryption.md#verify-an-existing-backend). The account root uses `bootstrap/account.tfstate`. Updating an IAM bucket ARN or an execution Region does not migrate state. Retain the tracked lockfiles and complete the initial local apply before migrating the state root.
 
 ## Ownership Boundary
 

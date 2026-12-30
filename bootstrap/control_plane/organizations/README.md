@@ -242,7 +242,7 @@ The checked-in backend coordinates are:
 
 ```text
 bucket: anchorplane-control-plane-state
-key:    control-plane/organizations.tfstate
+key:    bootstrap/organizations.tfstate
 region: us-east-1
 ```
 

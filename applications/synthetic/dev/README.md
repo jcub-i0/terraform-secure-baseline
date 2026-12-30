@@ -279,6 +279,10 @@ fi
 
 Use the default workspace and the existing dev state bucket in `us-east-1`, even if the application runs in another Region. Set `TF_STATE_BUCKET_NAME` and `TF_VAR_tf_state_bucket_cmk_arn` from the verified [dev state outputs](../../../bootstrap/dev/state/outputs.tf) `tf_state_bucket_name` and `tf_state_bucket_cmk_arn`. Pass the full key ARN explicitly to the [partial backend](backend.tf). The GitHub Environment variable for the same key is `TF_STATE_BUCKET_CMK_ARN`.
 
+The [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3) uses `applications/synthetic.tfstate` and its `.tflock` sibling for **all selections**. The foundation uses `foundation.tfstate` and its own lock. The two roots can change independently. Broad bucket permissions can still allow access to both states.
+
+For an existing checkout, [verify the backend](../../../docs/terraform-state-encryption.md#verify-an-existing-backend) before initialization. Use `-reconfigure` only when adding `kms_key_id` to an unchanged state location. Stop if the bucket or object key differs from the recorded location, or if Terraform proposes a migration.
+
 ```bash
 state_cmk=${TF_VAR_tf_state_bucket_cmk_arn:?Set the dev state CMK ARN}
 account=$(aws sts get-caller-identity --region "$region" --query Account --output text)
@@ -288,8 +292,6 @@ terraform -chdir="$app" init -input=false -lockfile=readonly \
   -backend-config="bucket=$bucket" \
   -backend-config="kms_key_id=$state_cmk"
 ```
-
-The [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3) uses `applications/synthetic/dev.tfstate` and its `.tflock` sibling for **all selections**. The foundation uses `baseline/dev.tfstate`. If only the key setting changed in an existing checkout, [verify the backend and reconfigure it](../../../docs/terraform-state-encryption.md) with `-reconfigure`. Stop if Terraform proposes a state migration. Separate keys let the two roots change independently. Existing broad bucket permissions can still allow access to both states.
 
 The backend identity needs bucket listing for the relevant prefix, read/write access to the state, read/write/delete access to its lock and `kms:Encrypt`, `kms:Decrypt` and `kms:GenerateDataKey` on the state CMK. The provider account restriction applies separately from backend initialization.
 
@@ -353,7 +355,7 @@ After approval, apply that exact plan and verify the state object's encryption. 
 ```bash
 terraform -chdir="$app" apply "$plans/deploy.tfplan"
 aws s3api head-object --region us-east-1 --bucket "$bucket" \
-  --key applications/synthetic/dev.tfstate --output json |
+  --key applications/synthetic.tfstate --output json |
   jq -e --arg key "$state_cmk" '
     .ServerSideEncryption == "aws:kms" and .SSEKMSKeyId == $key
   '

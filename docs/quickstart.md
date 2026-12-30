@@ -614,7 +614,7 @@ Before applying, review the tracked template for each environment:
 bootstrap/<env>/state/backend.tf.migrated.example
 ```
 
-Confirm its bucket, key, and region match the intended environment. The migration helper refuses to continue if the template bucket does not match the state stack's `tf_state_bucket_name` output.
+Check the [bucket and object keys](terraform-state-encryption.md#verify-an-existing-backend) and the backend Region before migration. Each workload account has its own bucket. The state root uses `bootstrap/backend.tfstate`, the account root uses `bootstrap/account.tfstate` and the foundation uses `foundation.tfstate`. The migration helper stops if the template bucket differs from the state root's `tf_state_bucket_name` output.
 
 It is highly recommended to add the ARNs of the administrative Terraform IAM user or role and the account root principal to `bucket_admin_principals`. Otherwise, **the ability to modify protected S3 bucket controls may be lost**.
 
@@ -762,6 +762,8 @@ At minimum, each workload `*-plan` environment must provide the values required 
 
 Each protected Apply environment provides the Apply-specific values including `APPLY_ROLE_GITHUB_ARN`. Shared values such as `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME`, `TF_STATE_BUCKET_ARN`, and `TF_STATE_BUCKET_CMK_ARN` must remain synchronized across each Plan/Apply pair.
 
+For strict post-apply validation, the [reconciliation Apply job](../.github/workflows/reconcile-workload-account.yml) reads the state root's object key and backend Region from `bootstrap/<env>/state/backend.tf.migrated.example`. It uses `TF_STATE_BUCKET_ARN` and `TF_STATE_BUCKET_CMK_ARN` from the protected Apply environment. Neither the object key nor the backend Region needs a separate GitHub variable. `PRIMARY_REGION` selects the service Region.
+
 Apply, Destroy and workload-account reconciliation compare the state CMK ARN with the saved plan's metadata. If the key changes or the comparison fails, correct the environment settings and generate a fresh plan for review. Never edit the artifact to match the new settings.
 
 For application image publication, configure these variables in the matching workload `*-plan` environment:
@@ -786,8 +788,6 @@ The release/PR job is a separate authority. It receives GitHub repository write 
 
 Workload Plan environments also require an explicit `ISOLATION_ALLOWED` value of exactly `true` or `false`. Select this value deliberately for each deployment; repository documentation is not evidence of the live GitHub Environment variable settings. The protected Apply job consumes the reviewed saved plan and does not re-resolve this input.
 
-The Apply environment also requires `STATE_STACK_BACKEND_KEY` when workload-account reconciliation materializes the state-stack backend for strict post-apply validation.
-
 For v1.12.0, workload `<env>-plan` settings also support
 `ADDITIONAL_INTERFACE_ENDPOINT_SERVICES`: JSON `[]` by default, or
 `["bedrock-runtime"]` to add the approved private service endpoint. Both Terraform
@@ -796,8 +796,6 @@ saved plan. See [opt-in configuration and upgrade](#v1120-opt-in-configuration-a
 for usage, cost and configuration precedence.
 
 Workload plan-producing jobs also read optional `MAIN_VPC_CIDR`, `RDS_INSTANCE_CLASS`, [`RDS_ENGINE_VERSION`](#postgresql-version-override), `ALB_CERTIFICATE_ARN`, and `ALB_INGRESS_CIDRS`. The workflow exports the supplied values to the corresponding Terraform inputs. Keep these consistent across normal Apply, standalone Plan, and Destroy; in particular, a custom-CIDR deployment must not be destroyed using a reconstructed default configuration. `ALB_INGRESS_CIDRS` is a JSON array, not a shell list. With no supplied CIDR override, the baseline default is `10.0.0.0/16`.
-
-`STATE_STACK_BACKEND_KEY` is the state root's own key, distinct from the workload/account keys. Reconciliation materializes that backend using the **state template's region**, not `PRIMARY_REGION`. The reconciliation workflow does not introduce a parallel GitHub `STATE_REGION` setting.
 
 Secrets may include `ABUSEIPDB_API_KEY`. Keep all account IDs, role ARNs, region values, state settings, and deployment-profile choices aligned with the target environment. Do not publish secret input values or binary plans as public documentation evidence.
 
@@ -1262,7 +1260,7 @@ Selecting `reconcile_workload_account=true` on `Terraform Apply` requests `plan-
 
 ## Local Execution
 
-Both reconciliation commands initialize the workload and account backends with the exported state key. Use the same key for plan and apply. Regenerate and review any plan created before a backend change.
+Both reconciliation commands initialize the foundation and account backends with the exported state CMK ARN. Use the same ARN for plan and apply. Regenerate and review any plan created before a backend change.
 
 The helper uses Terraform's normal variable-loading behavior for the account stack, including `terraform.tfvars`, `*.auto.tfvars`, exported `TF_VAR_*` variables, defaults, and optional `--var` or `--var-file` arguments. In deployed mode it overrides only `lambda_cmk_arn` and `secrets_manager_cmk_arn` with the current workload outputs.
 

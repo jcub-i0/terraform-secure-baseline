@@ -86,7 +86,7 @@ terraform -chdir=environments/dev init -input=false \
   -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
 ```
 
-The shell passes the key explicitly to the S3 backend. Terraform input variables and `.tfvars` files cannot configure the backend. Where the account root also takes `tf_state_bucket_cmk_arn` as an IAM input, keep that value consistent with the backend key. With `encrypt = true` alone, Terraform can request AES256 even when the bucket defaults to SSE-KMS.
+The shell passes the CMK ARN explicitly as `kms_key_id`. The backend's `key` identifies the S3 state object. Terraform input variables and `.tfvars` files cannot configure the backend. Where the account root also takes `tf_state_bucket_cmk_arn` as an IAM input, use the same CMK ARN. With `encrypt = true` alone, Terraform can request AES256 even when the bucket defaults to SSE-KMS.
 
 If Terraform reports a backend configuration change in an existing checkout, verify that the AWS account, bucket, object key, backend Region, `default` workspace and state ownership are unchanged. If the only change is adding the state CMK, reinitialize that root once with `-reconfigure`. For the dev workload, run the following command.
 
@@ -148,7 +148,7 @@ Use **one** of these paths to generate an account plan.
 
 ### Review and approve the account plan
 
-1. Confirm the repository, commit, account and target environment for the run. Both `<env>-plan` and `<env>` must agree on `ACCOUNT_ID`, `PRIMARY_REGION`, `TF_STATE_BUCKET_ARN` and `TF_STATE_BUCKET_CMK_ARN`. The protected `<env>` also needs `STATE_STACK_BACKEND_KEY` for the migrated state root.
+1. Confirm the repository, commit, account and target environment for the run. Both `<env>-plan` and `<env>` must agree on `ACCOUNT_ID`, `PRIMARY_REGION`, `TF_STATE_BUCKET_ARN` and `TF_STATE_BUCKET_CMK_ARN`. Verify the [tracked state template](#repository-behavior) against the migrated backend before approval.
 2. Review the account plan. The helper sets both workload key inputs to `null`. Accept only in-place removal of `LambdaKmsDecrypt` and `SecretsManagerKmsDecrypt` from `<name-prefix>-github-plan-policy` and `<name-prefix>-github-apply-policy`, or no changes. Reject unrelated drift, changes to state bucket, lockfile or state CMK permissions, changes to roles, trust or Image Publisher, and any resource creation, replacement or deletion.
 3. For `plan-and-apply`, approve the account plan separately in the protected `<env>` environment. Configure required reviewers before using this path. The account Apply job verifies the saved artifact, applies that exact plan and runs [strict destroyed-mode validation](../validation/README.md#verify-a-destroyed-foundation). Record the Destroy result, account approval, Apply result and validation outcome separately.
 
@@ -180,7 +180,9 @@ plan="${plans:?Missing private plan directory}/account-reconciliation.tfplan"
   --workload-state=destroyed --plan-file="$plan"
 ```
 
-For cleanup, the helper requires existing versioned state objects at `baseline/<env>.tfstate` and `bootstrap/account/<env>.tfstate` in the same account-owned bucket, encrypted with the selected state CMK. Workload state must be readable with no managed resources and neither workload key output. Data sources may remain. Keep `$plan.workload.json` beside `$plan`. It binds the plan digest to the environment, account, bucket, workload key and S3 version ID.
+Cleanup requires existing versioned objects at `foundation.tfstate` and `bootstrap/account.tfstate` in `<cloud_name>-<env>-state`, encrypted with the selected state CMK. The state template must identify `bootstrap/backend.tfstate` in the same bucket and Region. The helper checks the active state backend when present and requires it for Apply.
+
+The foundation state must be readable with no managed resources and neither workload CMK output. Data sources may remain. Keep `$plan.workload.json` beside `$plan`. It binds the plan digest to the environment, account, bucket, foundation object key and S3 version ID.
 
 **Only after separate approval**, use the same shell, mode and saved file. Confirm the displayed plan at the prompt.
 
@@ -217,9 +219,17 @@ For state roots only, the active runtime file is ignored by Git:
 backend.tf
 ```
 
-GitHub evidence workflows materialize the active state backend from the tracked template before initialization. The workload-account reconciliation workflow materializes the state-stack backend using its configured bucket/key/CMK and the state Region read from the tracked template, not `PRIMARY_REGION`. Keep these values consistent with the intended migrated backend.
+GitHub evidence workflows copy the tracked state template before initialization. The [reconciliation Apply job](../../.github/workflows/reconcile-workload-account.yml) builds the state backend on the runner for strict post-apply validation.
 
-This ignore rule does not mean every `backend.tf` in the repository is untracked: account, Organizations, Identity Center, security-services, and workload backend files are tracked.
+| Backend setting | Source during reconciliation Apply |
+| --- | --- |
+| `key` and `region` | `bootstrap/<env>/state/backend.tf.migrated.example` |
+| `bucket` | Bucket name from the protected environment's `TF_STATE_BUCKET_ARN` |
+| `kms_key_id` | Protected environment's `TF_STATE_BUCKET_CMK_ARN` |
+
+Verify that these settings match the migrated state root. The workflow enables encryption and native S3 locking. `PRIMARY_REGION` selects the service Region independently.
+
+Git tracks the backend files for the account, Organizations, Identity Center, security services, foundation and synthetic application roots.
 
 ## Safety Notes
 

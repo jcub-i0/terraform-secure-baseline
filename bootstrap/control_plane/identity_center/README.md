@@ -114,7 +114,7 @@ The backend is literal and independent:
 
 ```text
 bucket: anchorplane-control-plane-state
-key:    control-plane/identity-center.tfstate
+key:    bootstrap/identity-center.tfstate
 region: us-east-1
 ```
 

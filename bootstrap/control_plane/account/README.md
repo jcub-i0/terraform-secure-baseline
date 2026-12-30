@@ -267,7 +267,7 @@ This root has its own saved state, separate from the infrastructure it manages. 
 | Backend setting | Configured value |
 |---|---|
 | Bucket | `anchorplane-control-plane-state` |
-| Key | `control-plane/account.tfstate` |
+| Key | `bootstrap/account.tfstate` |
 | Region | `us-east-1` |
 | Encryption | `true` |
 | Native lockfile | `use_lockfile = true` |
