@@ -1,246 +1,36 @@
 # ECS Cluster Module
 
-## Overview
+Creates the shared `<name_prefix>-ecs` cluster for a workload environment. The foundation keeps the cluster even when `ecs_services = {}`. Independent applications can run [services](../ecs_service/README.md) and [standalone jobs](../ecs_task/README.md) on it from their own Terraform states.
 
-The `ecs_cluster` module creates one Amazon ECS cluster for a workload environment.
+## Configuration
 
-It provides the shared cluster-level substrate for the workload's ECS/Fargate services while keeping service-specific concerns in separate modules.
+[Baseline](../../baseline/main.tf) supplies the following [inputs](variables.tf). Only `container_insights` has a module default.
 
-The module does not select Availability Zones, set production service capacity, or enable service AZ rebalancing; those responsibilities belong to [baseline composition](../../baseline/locals.tf) and the [ECS service module](../ecs_service/README.md).
-
-## Resources Created
-
-The module creates:
-
-- One `aws_ecs_cluster`
-- CloudWatch Container Insights configuration for the cluster
-- One Terraform-managed Container Insights performance log group when `container_insights` is not `disabled`
-- An explicit `GuardDutyManaged=true|false` ECS cluster tag derived from the caller-provided Runtime Monitoring intent
-
-The ECS cluster name is constructed as:
-
-```text
-${name_prefix}-ecs
-```
-
-For example:
-
-```text
-anchorplane-dev-ecs
-```
-
-## Inputs
-
-| Input | Type | Required | Default | Description |
-|---|---|---:|---|---|
-| `name_prefix` | `string` | Yes | — | Baseline naming prefix used to construct the ECS cluster name. |
-| `environment` | `string` | Yes | — | Workload environment identity used for tagging. |
-| `container_insights` | `string` | No | `"enhanced"` | CloudWatch Container Insights mode for the ECS cluster. Supported values are `enhanced`, `enabled`, and `disabled`. |
-| `guardduty_fargate_runtime_monitoring_enabled` | `bool` | Yes | — | Whether the cluster participates in GuardDuty Fargate Runtime Monitoring; controls the exact `GuardDutyManaged` tag value. |
-| `cloudwatch_retention_days` | `number` | Yes | — | Retention for the Container Insights performance log group. |
-| `logs_cmk_arn` | `string` | Yes | — | Workload logs CMK ARN used to encrypt the performance log group. |
-
-## Container Insights
-
-The module enables CloudWatch Container Insights using:
-
-```hcl
-setting {
-  name  = "containerInsights"
-  value = var.container_insights
-}
-```
-
-The default is:
-
-```hcl
-container_insights = "enhanced"
-```
-
-The module accepts `enhanced`, `enabled`, or `disabled`. Baseline retains `enhanced` as the default and passes the effective log-retention setting and workload logs CMK separately.
-
-When Container Insights is enabled, Terraform also creates:
-
-```text
-/aws/ecs/containerinsights/${name_prefix}-ecs/performance
-```
-
-The log group uses the supplied retention period and logs CMK. It is absent when `container_insights = "disabled"`. The cluster depends on this resource so the Terraform-owned group exists before the cluster activates Container Insights.
-
-Task-deficit monitoring uses the Container Insights `DesiredTaskCount` and `RunningTaskCount` metrics. Baseline therefore supplies task-deficit alarm inputs only when `container_insights` is not `disabled`. Disabling Container Insights also disables that Terraform-owned task-deficit alarm path; it does not disable ECS services themselves.
-
-## GuardDuty Fargate Runtime Monitoring
-
-The module does not configure GuardDuty organization features. That ownership remains in the dedicated `security-operations` stack.
-
-Instead, the cluster module expresses the workload resource's participation intent through the AWS-defined tag:
-
-```hcl
-GuardDutyManaged = var.guardduty_fargate_runtime_monitoring_enabled ? "true" : "false"
-```
-
-The [baseline](../../baseline/locals.tf) resolves the nullable workload input `enable_fargate_runtime_monitoring` before calling this module. Omission or `null` enables monitoring for `production` and `development` and disables it for `minimal`. Explicit `true` or `false` overrides any profile.
-
-| Required module input `guardduty_fargate_runtime_monitoring_enabled` | Cluster tag |
+| Input | Effect |
 | --- | --- |
-| `true` | `GuardDutyManaged=true` |
-| `false` | `GuardDutyManaged=false` |
+| `name_prefix`, `environment` | Cluster name prefix and environment tag. |
+| `container_insights` | `enhanced` by default. Also accepts `enabled` and `disabled`. |
+| `cloudwatch_retention_days`, `logs_cmk_arn` | Retention and customer-managed key for the performance log group. |
+| `guardduty_fargate_runtime_monitoring_enabled` | Sets the cluster's `GuardDutyManaged` tag to the string `"true"` or `"false"`. |
 
-GuardDuty owns injection and lifecycle of the runtime agent on eligible protected Fargate tasks. The injected agent is not represented as a Terraform container definition in this module.
+With Container Insights enabled, [Terraform creates](main.tf) `/aws/ecs/containerinsights/<name_prefix>-ecs/performance` before the cluster. Disabling Insights removes this group and disables foundation task-deficit alarms. Service and job log groups have separate owners.
 
-## Tags
-
-The ECS cluster receives the standard workload tags:
-
-```text
-Name
-Environment
-Terraform
-GuardDutyManaged
-```
-
-The `Name` tag matches the rendered cluster name. `GuardDutyManaged` is always present and is exactly `"true"` or `"false"` according to `guardduty_fargate_runtime_monitoring_enabled`.
+The workload input `enable_fargate_runtime_monitoring` defaults to true for `production` and `development` and false for `minimal`. An explicit boolean overrides any profile. The setting affects **all Fargate workloads on the cluster**. Security Operations manages the organization policy. GuardDuty injects and manages the agent on eligible tasks. See [monitoring prerequisites](../../docs/ecs-runtime-design.md#guardduty-fargate-runtime-monitoring-contract).
 
 ## Outputs
 
-The module exposes:
+The workload root combines the [module outputs](outputs.tf) in [`ecs_cluster`](../../baseline/outputs.tf).
 
-| Output | Description |
-|---|---|
-| `cluster_arn` | ARN of the ECS cluster. |
-| `cluster_name` | Name of the ECS cluster. Used by ECS services, Application Auto Scaling resource IDs, and Container Insights alarm dimensions. |
-| `container_insights` | Resource-backed Container Insights setting configured on the cluster. |
-| `container_insights_log_group` | Resource-backed ARN, name, retention, and KMS metadata; `null` when Container Insights is disabled. |
-| `guardduty_fargate_runtime_monitoring_enabled` | Expected GuardDuty Fargate Runtime Monitoring participation for the cluster. |
-| `guardduty_managed_tag_value` | Resource-backed `GuardDutyManaged` cluster tag value. |
+| Module outputs | Use |
+| --- | --- |
+| `cluster_arn`, `cluster_name` | Root fields `arn` and `name`. Use the ARN for placement and the name for scaling IDs and alarm dimensions. |
+| `container_insights`, `container_insights_log_group` | Configured mode and log group ARN, name, retention and key. The group is `null` when disabled. |
+| `guardduty_fargate_runtime_monitoring_enabled`, `guardduty_managed_tag_value` | Requested participation and the tag recorded by Terraform. Verify live coverage separately. |
 
-Baseline exposes these six values through the workload-root `ecs_cluster` object, using `arn` and `name` for `cluster_arn` and `cluster_name`. The participation boolean is caller-derived intent; the tag is the resource-backed enrollment value. Neither alone proves that a running task is instrumented or coverage is healthy.
+## Verify shared workloads
 
-The runtime validator compares the live cluster setting and, when enabled, the performance log-group identity, retention, and KMS key with these resource-backed values. It also requires exactly one live `GuardDutyManaged` tag and compares that value with both the resource-backed tag value and the effective monitoring boolean.
+An empty foundation service map does **not** mean the cluster is empty.
 
-`cluster_name` is also passed to `modules/ecs_service` so autoscaled services can register the exact Application Auto Scaling resource ID:
-
-```text
-service/<cluster_name>/<ecs-service-name>
-```
-
-Baseline separately uses the same resource-backed cluster name as the `ClusterName` dimension for task-deficit monitoring.
-
-## Ownership Boundary
-
-This module owns only environment-level ECS cluster infrastructure.
-
-It owns:
-
-- ECS cluster creation
-- Cluster naming
-- Container Insights configuration
-- Container Insights performance log-group creation, retention, encryption, and tags
-- Standard cluster tags, including exact `GuardDutyManaged` intent
-- Cluster, Container Insights, and Runtime Monitoring intent metadata outputs
-
-It does **not** own:
-
-- ECS services
-- ECS task definitions
-- Container definitions
-- ECS task or execution IAM roles
-- ECS task security groups
-- Per-service CloudWatch log groups for application containers
-- ECS Service Auto Scaling targets or policies
-- Terraform-owned ECS operational CloudWatch alarms
-- AWS-managed target-tracking alarms
-- Application Load Balancers
-- Target groups or listener rules
-- ECR repositories
-- VPC networking
-- Runtime secrets
-- Deployment image selection
-- ECS Exec configuration
-- Capacity-provider strategies
-- GuardDuty organization configuration
-- GuardDuty-injected runtime agent lifecycle or telemetry
-
-Those responsibilities belong to other modules, AWS-managed Application Auto Scaling behavior, or the baseline integration layer.
-
-## Runtime Model
-
-The runtime architecture uses one ECS cluster per workload environment with multiple ECS services able to consume the same cluster. The `GuardDutyManaged` tag applies to all Fargate services and standalone jobs on that cluster.
-
-Conceptually:
-
-```text
-Workload Environment
-        |
-        +-- ECS Cluster
-              |
-              +-- Service A
-              +-- Service B
-              +-- Service N
-```
-
-The cluster is shared environment-level infrastructure rather than service-owned infrastructure.
-
-For autoscaled services, the cluster name becomes part of the Application Auto Scaling resource identity:
-
-```text
-service/<cluster_name>/<service_name>
-```
-
-For ECS operational monitoring, the same cluster name is used as the `ClusterName` dimension of Container Insights task-count metrics.
-
-One cluster still exists when `ecs_services = {}`; an empty service map creates no task definitions, ECS services, scaling targets, or service-level operational alarms.
-
-## Example
-
-```hcl
-module "ecs_cluster" {
-  source = "../modules/ecs_cluster"
-
-  name_prefix = "anchorplane-dev"
-  environment = "dev"
-
-  container_insights                          = "enhanced"
-  guardduty_fargate_runtime_monitoring_enabled = true
-  cloudwatch_retention_days                   = 30
-  logs_cmk_arn                                = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
-}
-```
-
-## Runtime Integration
-
-The baseline connects this cluster to:
-
-- ECS/Fargate services
-- Per-service task definitions
-- ECS IAM role pairs
-- Task security groups
-- CloudWatch container log groups
-- Optional Application Load Balancer integration
-- Digest-pinned ECR images
-- Application Auto Scaling resource IDs for autoscaled services
-- Container Insights task-deficit monitoring when Container Insights is enabled
-- Centralized GuardDuty Fargate Runtime Monitoring through the resource-level `GuardDutyManaged` enrollment tag
-
-The cluster module intentionally remains independent of those service-specific resources.
-
-Baseline passes both `cluster_arn` and `cluster_name` to `modules/ecs_service`:
-
-- `cluster_arn` identifies the ECS cluster hosting each service.
-- `cluster_name` is used to build Application Auto Scaling resource IDs.
-
-Baseline also passes the cluster name into `modules/monitoring` for deployable-service task-deficit alarms whenever Container Insights is enabled.
-
-One cluster exists even when `ecs_services = {}`; an empty service map creates no task definitions or ECS services.
-
-## Production Availability and Retirement
-
-The production baseline selects three standard AZs by default and supplies the resulting compute-private subnet set to ECS services. It sets service `availability_zone_rebalancing = "ENABLED"`. The cluster itself is not an AZ placement policy and does not guarantee one running task in each AZ.
-
-During production retirement, baseline derives zero service capacity while retaining the cluster until the reviewed workload destroy. An empty or registered-but-unreleased service inventory is also valid: it does not prove task instrumentation, application health, or resilience under failure. See the [production retirement runbook](../../docs/production-retirement.md).
-
-## Validation and Sources
-
-`validate-ecs-runtime.sh` remains part of the 16-script workload suite. Cluster-setting and log-group checks apply even without a deployable application; protected-task instrumentation and GuardDuty coverage checks have their own runtime conditions.
-
-Implementation references: [resources](main.tf), [inputs](variables.tf), [outputs](outputs.tf), [baseline outputs](../../baseline/outputs.tf), and [ECS runtime validator](../../scripts/validation/validate-ecs-runtime.sh). This document records configuration and ownership; it does not assert a live qualification run.
+1. Set `EXPECTED_APPLICATION_ECS_SERVICE_ARNS_JSON` to a JSON array of unique, independently approved application service ARNs. Use `[]` when there are none. Exclude foundation services and standalone jobs. The [inventory check](../../docs/validation-checklist.md#shared-cluster-inventory) requires an exact match between the combined service list and live ECS membership.
+2. Check cluster settings, the performance log group when enabled and the live tag. [GuardDuty coverage checks](../../docs/validation-checklist.md#guardduty-fargate-coverage) skip clusters with no foundation services, even if applications are running.
+3. Application owners verify their own rollout, task health, job completion and instrumentation. Before foundation retirement, [drain and remove dependent applications](../../docs/production-retirement.md#retire-dependent-applications) through their owning states.

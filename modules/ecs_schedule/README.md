@@ -1,76 +1,27 @@
 # ECS Schedule Module
 
-## Overview
+Creates one EventBridge Scheduler schedule per module call in application state. Each invocation requests one private Fargate task at an exact revision. **Schedules start disabled.** The same revision remains available for on-demand launches.
 
-The `ecs_schedule` module configures one native Amazon EventBridge
-Scheduler schedule for an existing standalone ECS Fargate task
-definition.
+## Configure a schedule
 
-Instantiate the module once per scheduled job in application-owned
-Terraform state. The calling application controls schedule selection,
-execution frequency and activation.
+Use one instance per scheduled job. The [synthetic application](../../applications/synthetic/dev/main.tf) passes a [task definition](../ecs_task/README.md) and the corresponding job network from the foundation.
 
-Existing task definitions remain available for independent on-demand
-execution. For a worked example, see the [synthetic application runbook](../../applications/synthetic/dev/README.md#choose-schedules-for-deployed-jobs)
-for selection, activation, delivery checks and retirement.
-
-## Resources
-
-| Resource | Responsibility |
+| [Input](variables.tf) | Requirement |
 | --- | --- |
-| Scheduler schedule group | Dedicated trust boundary |
-| Scheduler schedule | Native ECS RunTask invocation |
-| IAM role | Scheduler execution identity |
-| Inline IAM policy | Scoped task launch, role passing and DLQ delivery |
-| Standard SQS queue | Encrypted dead-letter delivery with 14-day retention |
+| `name`, `environment`, `account_id` | Stable name for the schedule, group and IAM role, environment tag and 12-digit workload account ID. |
+| `schedule_expression`, `enabled` | UTC expression with no flexible window. `enabled` defaults to `false`. |
+| `cluster_arn`, `platform_version` | Exact cluster ARN in the workload account and provider Region, plus a compatible Linux Fargate version. |
+| `task_definition` | One `task_definitions[job]` entry with the revision `arn`, `execution_role_arn` and `task_role_arn`. |
+| `network` | `compute_private_subnet_ids` and a dedicated `security_group_id`. Public IP assignment is disabled. |
 
-## Inputs
+The [Scheduler role](main.tf) trusts Scheduler only for the supplied account and dedicated schedule group. It can run the selected revision on the specified cluster, pass the two roles to ECS tasks and send messages to its own dead-letter queue (DLQ).
 
-| Input | Description |
-| --- | --- |
-| `name` | Unique, stable name for the schedule, group and IAM role |
-| `environment` | Environment tag |
-| `account_id` | Workload AWS account ID |
-| `schedule_expression` | EventBridge Scheduler expression evaluated in UTC |
-| `enabled` | Schedule activation, defaults to `false` |
-| `cluster_arn` | Exact ECS cluster ARN |
-| `task_definition` | Revision ARN, execution role ARN and task role ARN |
-| `network` | Private compute subnet IDs and dedicated job security group |
-| `platform_version` | Linux Fargate platform version |
-
-The `task_definition` input accepts one entry from the
-[ecs_task module](../ecs_task/README.md) task definitions output.
-
-## Output
-
-The `schedule` output exposes the schedule ARN, name, group, configured
-state, task definition revision ARN, Scheduler execution role ARN and
-dead-letter queue ARN and URL.
-
-## Security and execution
-
-Schedules default to disabled. Each invocation requests one Fargate
-task using the supplied private subnets and dedicated security group.
-Public IP assignment is disabled.
-
-The Scheduler execution role trusts EventBridge Scheduler within the
-workload account and dedicated schedule group. Its permissions cover
-the selected task definition revision, cluster, ECS roles and
-dead-letter queue.
-
-The calling application owns the task definition, workload permissions,
-schedule activation and release sequencing.
+The schedule waits for its invocation policy. The application must also ensure task policies and connectivity are ready before [activation](../../applications/synthetic/dev/README.md#activate-and-verify-one-schedule).
 
 ## Failure handling
 
-Automatic invocation retries are disabled. The maximum event age is
-300 seconds. Failed target invocations can be delivered to the
-schedule's encrypted standard SQS dead-letter queue.
+Scheduler allows a **300-second event age and zero retries**. Failed invocations can reach the dedicated, SQS-encrypted standard DLQ. Messages expire after 14 days.
 
-Scheduler delivery does not establish successful task startup or
-application completion. Inspect ECS task status, the named application
-container's exit code and its CloudWatch logs separately.
-
-Disable schedules and confirm outstanding executions have finished
-before retiring dependent application resources. Preserve required
-dead-letter messages before removing the queue.
+1. [Inspect the schedule](../../applications/synthetic/dev/README.md#inspect-a-provisioned-schedule) using the [`schedule` output](outputs.tf). It includes the ARN, name, group, state, target revision, Scheduler role ARN and DLQ ARN and URL.
+2. Check delivery and the [ECS result](../../applications/synthetic/dev/README.md#check-completion-and-logs) separately. Successful delivery can still lead to startup failure or a nonzero application exit. [Investigate missed runs](../../applications/synthetic/dev/README.md#diagnose-a-missed-or-failed-run) before retrying.
+3. [Disable schedules and drain tasks](../../applications/synthetic/dev/README.md#disable-schedules-and-drain-tasks) before removing dependencies. Preserve required DLQ messages before deleting the queue.
