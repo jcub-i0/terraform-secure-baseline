@@ -1,8 +1,8 @@
-# Design Principles - tf-secure-baseline
+# Design Principles - Anchorplane
 
 ## Purpose
 
-This document describes the design principles behind `tf-secure-baseline`.
+This document describes the design principles behind Anchorplane.
 
 It explains why the platform is structured the way it is, what tradeoffs were made, and what security outcomes the baseline is intended to support.
 
@@ -24,7 +24,7 @@ docs/architecture-overview.md
 
 ## Target Client Type
 
-`tf-secure-baseline` is designed for early- to mid-stage SaaS companies and engineering teams that:
+Anchorplane is designed for early- to mid-stage SaaS companies and engineering teams that:
 
 - Run workloads in AWS
 - Handle customer PII or other sensitive data
@@ -183,6 +183,8 @@ Image Publisher    -> ECR publication/query from approved branches
 ```
 
 The publisher job intentionally has `id-token: write` and `contents: read` only. A separate release/PR job receives repository write permissions but no AWS credentials and no `id-token`. This reduces the chance that one compromised CI job can both publish an AWS artifact and rewrite the deployment declaration that selects it.
+
+Bind OIDC trust to the intended owner and repository using their names and immutable numeric IDs. Scope each role to the required Environment or approved branches. Review trust whenever a name or ID changes.
 
 The Image Publisher role uses exact branch-based OIDC subjects. Its job must not use a GitHub Environment because that would change the subject from `ref:refs/heads/<branch>` to an environment subject.
 
@@ -517,7 +519,7 @@ Examples:
 
 This reduces the chance that one compromised credential can perform every action.
 
-Least privilege is a design goal, not a uniform property of every role. The baseline's Terraform Apply role attaches `AdministratorAccess`, and its Plan role can write state objects and use relevant KMS/secret permissions. Reviewer protection, role trust, account scope, and actual permissions must all be assessed. A read-only validation operation does not prove a read-only credential.
+Least privilege is a design goal, not a uniform property of every role. The baseline's Terraform Apply role attaches `AdministratorAccess`, and its Plan role can read state, write and delete lockfiles, and use relevant KMS/secret permissions. Reviewer protection, role trust, account scope, and actual permissions must all be assessed. A read-only validation operation does not prove a read-only credential.
 
 ---
 
@@ -725,7 +727,7 @@ The repository pins Terraform `1.17.3`, the AWS provider `6.75.0`, and per-root 
 
 ### Purpose
 
-Terraform Secure Baseline shall provide a secure, modular and reusable AWS foundation capable of hosting independently developed SaaS applications.
+Anchorplane shall provide a secure, modular and reusable AWS foundation capable of hosting independently developed SaaS applications.
 
 Demonstrated application requirements shall inform platform capabilities without prescribing their infrastructure implementation. Hosting integration and customization should occur primarily through reusable baseline modules and customer-specific Terraform composition, preserving application business logic, data models, authorization semantics, migrations and operational requirements.
 
@@ -1052,7 +1054,7 @@ The intended outcomes of this baseline are:
 
 ## Summary
 
-`tf-secure-baseline` is designed to be a secure, modular, multi-account AWS baseline for sensitive SaaS workloads.
+Anchorplane is designed to be a secure, modular, multi-account AWS baseline for sensitive SaaS workloads.
 
 Its design favors:
 

@@ -36,10 +36,10 @@ repositories = {
 }
 ```
 
-With `name_prefix = "secure-baseline-development"`, this example creates:
+With `name_prefix = "anchorplane-dev"`, this example creates:
 
-- `secure-baseline-development-application`
-- `secure-baseline-development-worker`
+- `anchorplane-dev-application`
+- `anchorplane-dev-worker`
 
 The values are currently empty objects, so each repository's identity and name come entirely from its map key. No per-repository settings are exposed. Adding, removing, or renaming a map key changes the corresponding repository instance and AWS repository name.
 

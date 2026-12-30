@@ -282,15 +282,15 @@ Validation still queries AWS to verify selected live configuration. In particula
 
 ## Backend
 
-State is stored in the dedicated security-operations S3 backend:
+The tracked [S3 backend](backend.tf) uses a dedicated object in the security-operations bucket.
 
 ```text
-bucket: tf-secure-baseline-security-operations-state
-key:    security-operation/security-services.tfstate
+bucket: anchorplane-security-operations-state
+key:    bootstrap/security-services.tfstate
 region: us-east-1
 ```
 
-Native S3 state locking is enabled with `use_lockfile = true`. The singular `security-operation/` spelling above is the actual frozen key. Do not “correct” it to `security-operations/` in an existing deployment without a deliberate state migration.
+Native S3 state locking is enabled with `use_lockfile = true`. For an existing deployment, verify the bucket and object key before initialization. Changing the tracked key does not move the state object.
 
 [terraform.tf](terraform.tf) pins Terraform `1.17.3` and the AWS provider at `6.75.0`. [providers.tf](providers.tf) sets the AWS provider Region to `var.primary_region`. Keep `AWS_REGION`, `AWS_DEFAULT_REGION`, and `primary_region` aligned. The sibling state root uses `state_region`. Neither Region input changes this backend's configured Region or key. Follow the [state procedures](../state/README.md) for bootstrap or a deliberate migration.
 

@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/lib/common.sh"
 
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 # This layer has its own regional scope; do not infer it from workload state.
 [[ -n "${AWS_REGION:-}" ]] || fail "AWS_REGION must be explicitly set for security-operations validation."

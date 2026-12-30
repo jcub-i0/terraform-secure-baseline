@@ -1,8 +1,8 @@
-# Quickstart - tf-secure-baseline
+# Quickstart - Anchorplane
 
 ## Purpose
 
-This guide describes the deployment path for `tf-secure-baseline`.
+This guide describes the deployment path for Anchorplane.
 
 Examples are for an authorized deployment with reviewed account-specific configuration. Public source visibility is not deployment permission; see [LICENSE](../LICENSE). This guide does not change the license or resolve ownership notices.
 
@@ -30,7 +30,7 @@ docs/architecture-overview.md
 
 ## Deployment Model
 
-`tf-secure-baseline` uses a multi-account deployment model.
+Anchorplane uses a multi-account deployment model.
 
 Expected AWS accounts:
 
@@ -222,9 +222,22 @@ Configure required reviewers and applicable branch restrictions on the protected
 
 ---
 
+### GitHub OIDC prerequisites
+
+Before enabling OIDC in any `bootstrap/*/account` root, verify that GitHub issues the [immutable subject format](../modules/platform_github_iam/README.md#oidc-trust-selection) for the repository. Use the same verified repository metadata in each OIDC-enabled account root. The [reconciliation workflow](../.github/workflows/reconcile-workload-account.yml) reads the corresponding GitHub context fields automatically. For local bootstrap, replace all four example values.
+
+| Terraform input | GitHub repository metadata | Actions context | Example |
+| --- | --- | --- | --- |
+| `owner_github` | Owner login (organization or user) | `github.repository_owner` | `"example-org"` |
+| `owner_id_github` | Numeric owner ID | `github.repository_owner_id` | `"12345678"` |
+| `repo_github` | Repository name | `github.event.repository.name` | `"anchorplane"` |
+| `repo_id_github` | Numeric repository ID | `github.repository_id` | `"1234567890"` |
+
+Use exact names and quote both positive decimal IDs. The owner ID belongs to the repository owner, irrespective of who runs a workflow. The AWS account ID and `cloud_name` are separate inputs. An owner or repository rename changes the required subject even if the IDs are unchanged. Retain independent administrative access and coordinate IAM trust changes before relying on Actions.
+
 ## Clone Repository
 
-For a new deployment, select the latest official stable release from this repository's [latest release page](https://github.com/jcub-i0/terraform-secure-baseline/releases/latest), review its release notes, and copy its exact tag into `RELEASE_TAG` below. Do not substitute a draft, prerelease, or the tip of `main`. If no official stable release is available, stop rather than silently choosing another revision. Use the source and documentation included in the selected release checkout.
+For a new deployment, select the latest official stable release from this repository's [latest release page](https://github.com/jcub-i0/anchorplane/releases/latest), review its release notes, and copy its exact tag into `RELEASE_TAG` below. Do not substitute a draft, prerelease, or the tip of `main`. If no official stable release is available, stop rather than silently choosing another revision. Use the source and documentation included in the selected release checkout.
 
 Run this from the parent directory where you want a new checkout. Replace `<official-stable-release-tag>` with the selected tag. `RELEASE_TAG` is a shell variable used only by this example, not a Terraform input or GitHub setting. The destination must not already exist. This procedure creates a new checkout; it does not switch or overwrite an existing working tree.
 
@@ -237,25 +250,25 @@ RELEASE_TAG="<official-stable-release-tag>"
     exit 1
   fi
 
-  if [[ -e terraform-secure-baseline || -L terraform-secure-baseline ]]; then
+  if [[ -e anchorplane || -L anchorplane ]]; then
     printf '%s\n' 'Destination already exists; use a separate directory without overwriting existing work.' >&2
     exit 1
   fi
 
   git clone --no-checkout \
-    https://github.com/jcub-i0/terraform-secure-baseline.git \
-    terraform-secure-baseline || exit 1
+    https://github.com/jcub-i0/anchorplane.git \
+    anchorplane || exit 1
 
-  git -C terraform-secure-baseline show-ref --verify --quiet \
+  git -C anchorplane show-ref --verify --quiet \
     "refs/tags/${RELEASE_TAG}" || {
       printf '%s\n' 'The selected release tag was not found in the clone; stop rather than selecting another revision.' >&2
       exit 1
     }
 
-  git -C terraform-secure-baseline checkout --detach "refs/tags/${RELEASE_TAG}" || exit 1
-  release_commit="$(git -C terraform-secure-baseline rev-parse --verify HEAD)" || exit 1
+  git -C anchorplane checkout --detach "refs/tags/${RELEASE_TAG}" || exit 1
+  release_commit="$(git -C anchorplane rev-parse --verify HEAD)" || exit 1
   printf 'Selected release tag: %s\nResolved commit: %s\n' "$RELEASE_TAG" "$release_commit"
-) && cd terraform-secure-baseline
+) && cd anchorplane
 ```
 
 Only a successful checkout changes this terminal into the new repository directory. Record the printed release tag and resolved commit with your deployment records. The commands verify that the selected tag exists locally and check out its commit; they do not inspect GitHub release status or verify publisher identity, signatures, deployment authorization, security, or completed qualification. Select the official stable release from the release page before running them. If cloning, tag lookup, or checkout fails, stop; a partial clone may remain and must be inspected separately rather than automatically deleted or reused. A missing tag is not permission to fall back to `main`, another tag, or a prerelease.
@@ -419,7 +432,7 @@ Keep the migration backups until control-plane validation and the evidence workf
 
 The control-plane `account` stack creates `GitHub OIDC` roles for managing control-plane resources.
 
-By default, the `account` stack's `enable_github_oidc` variable is set to `false` to preserve simplicity during initial deployments. If you wish to enable `GitHub OIDC`, set `enable_github_oidc` to `true`, along with other variables that `enable_github_oidc` depends on.
+The account root defaults `enable_github_oidc` to `false`. To follow the control-plane example, enable OIDC and Apply, supply the [GitHub identity inputs](#github-oidc-prerequisites) and state bucket/CMK ARNs, and use `control-plane-plan` for Plan and `control-plane` for Apply.
 
 For more information regarding the `account` stack and `GitHub OIDC` integration, refer to the `README.md` documents, located at `bootstrap/<env>/account/README.md` and `modules/platform_github_iam/README.md`.
 
@@ -527,7 +540,7 @@ tf_state_bucket_cmk_arn
 
 # Phase 5 - Deploy Security-Operations Account Stack (Skip if not using `GitHub OIDC`)
 
-This stack creates the security-operations GitHub OIDC roles. It remains separate from `security_services` so centralized security changes cannot remove the CI/CD roles used to inspect them.
+With the [GitHub identity inputs](#github-oidc-prerequisites) and `enable_github_oidc = true`, the Security Operations example creates the GitHub OIDC provider and Plan role. Leave `enable_apply_role_github = false`. This root has no Image Publisher role. Keeping the account root separate from `security_services` protects the Plan role from routine service changes.
 
 ```bash
 export AWS_PROFILE=security-operations
@@ -601,7 +614,7 @@ Before applying, review the tracked template for each environment:
 bootstrap/<env>/state/backend.tf.migrated.example
 ```
 
-Confirm its bucket, key, and region match the intended environment. The migration helper refuses to continue if the template bucket does not match the state stack's `tf_state_bucket_name` output.
+Check the [bucket and object keys](terraform-state-encryption.md#verify-an-existing-backend) and the backend Region before migration. Each workload account has its own bucket. The state root uses `bootstrap/backend.tfstate`, the account root uses `bootstrap/account.tfstate` and the foundation uses `foundation.tfstate`. The migration helper stops if the template bucket differs from the state root's `tf_state_bucket_name` output.
 
 It is highly recommended to add the ARNs of the administrative Terraform IAM user or role and the account root principal to `bucket_admin_principals`. Otherwise, **the ability to modify protected S3 bucket controls may be lost**.
 
@@ -671,13 +684,15 @@ The generated active `bootstrap/<env>/state/backend.tf` files are ignored by Git
 
 Each workload `account` stack creates the GitHub OIDC execution roles used by GitHub Actions for that environment. When image publication is enabled, the stack creates three distinct authorities: a Plan role, an Apply role, and an Image Publisher role.
 
-The roles are intentionally separated:
+Supply the [GitHub identity inputs](#github-oidc-prerequisites) in each workload account root. The standard workflows use these subjects.
 
 | Role | Primary purpose | Trust model |
 | --- | --- | --- |
-| Plan role | Terraform planning and validation/evidence operations | `repo:<owner>/<repo>:environment:<env>-plan` |
-| Apply role | Apply reviewed workload plans | Configure the matching `<env>` GitHub Environment subject for this workflow path; the module also supports branch trust when no Apply environment is supplied |
-| Image Publisher role | Publish/query application images in the environment ECR registry | Exact branch-based GitHub OIDC subjects |
+| Plan role | Terraform planning and validation/evidence operations | `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>-plan` |
+| Apply role | Apply reviewed workload plans | `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>` |
+| Image Publisher role | Publish/query application images in the environment ECR registry | `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/<branch>` |
+
+Configure `environment_apply_github` to match `<env>`. If it is null, the module uses branch subjects instead, which do not match the protected Apply job.
 
 The Image Publisher role is not an application deployment role. It does not receive broad ECS, IAM, Terraform state, or administrator permissions.
 
@@ -747,6 +762,8 @@ At minimum, each workload `*-plan` environment must provide the values required 
 
 Each protected Apply environment provides the Apply-specific values including `APPLY_ROLE_GITHUB_ARN`. Shared values such as `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME`, `TF_STATE_BUCKET_ARN`, and `TF_STATE_BUCKET_CMK_ARN` must remain synchronized across each Plan/Apply pair.
 
+For strict post-apply validation, the [reconciliation Apply job](../.github/workflows/reconcile-workload-account.yml) reads the state root's object key and backend Region from `bootstrap/<env>/state/backend.tf.migrated.example`. It uses `TF_STATE_BUCKET_ARN` and `TF_STATE_BUCKET_CMK_ARN` from the protected Apply environment. Neither the object key nor the backend Region needs a separate GitHub variable. `PRIMARY_REGION` selects the service Region.
+
 Apply, Destroy and workload-account reconciliation compare the state CMK ARN with the saved plan's metadata. If the key changes or the comparison fails, correct the environment settings and generate a fresh plan for review. Never edit the artifact to match the new settings.
 
 For application image publication, configure these variables in the matching workload `*-plan` environment:
@@ -765,13 +782,11 @@ BRANCHES_IMAGE_PUBLISHER_GITHUB
 ["main"]
 ```
 
-The `Deploy Application` publisher job deliberately does **not** declare a GitHub `environment:`. The Image Publisher IAM trust policy uses branch-based OIDC subjects such as `repo:<owner>/<repo>:ref:refs/heads/main`; attaching a GitHub Environment to that job would change the OIDC subject and break the trust contract.
+The `Deploy Application` publisher job deliberately does **not** declare a GitHub `environment:`. The Image Publisher IAM trust policy uses branch-based OIDC subjects such as `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/main`; attaching a GitHub Environment to that job would change the OIDC subject and break the trust contract.
 
 The release/PR job is a separate authority. It receives GitHub repository write permissions (`contents: write` and `pull-requests: write`) but no AWS credentials and no `id-token`. The repository must allow GitHub Actions to create pull requests if automatic release-PR creation is desired.
 
 Workload Plan environments also require an explicit `ISOLATION_ALLOWED` value of exactly `true` or `false`. Select this value deliberately for each deployment; repository documentation is not evidence of the live GitHub Environment variable settings. The protected Apply job consumes the reviewed saved plan and does not re-resolve this input.
-
-The Apply environment also requires `STATE_STACK_BACKEND_KEY` when workload-account reconciliation materializes the state-stack backend for strict post-apply validation.
 
 For v1.12.0, workload `<env>-plan` settings also support
 `ADDITIONAL_INTERFACE_ENDPOINT_SERVICES`: JSON `[]` by default, or
@@ -781,8 +796,6 @@ saved plan. See [opt-in configuration and upgrade](#v1120-opt-in-configuration-a
 for usage, cost and configuration precedence.
 
 Workload plan-producing jobs also read optional `MAIN_VPC_CIDR`, `RDS_INSTANCE_CLASS`, [`RDS_ENGINE_VERSION`](#postgresql-version-override), `ALB_CERTIFICATE_ARN`, and `ALB_INGRESS_CIDRS`. The workflow exports the supplied values to the corresponding Terraform inputs. Keep these consistent across normal Apply, standalone Plan, and Destroy; in particular, a custom-CIDR deployment must not be destroyed using a reconstructed default configuration. `ALB_INGRESS_CIDRS` is a JSON array, not a shell list. With no supplied CIDR override, the baseline default is `10.0.0.0/16`.
-
-`STATE_STACK_BACKEND_KEY` is the state root's own key, distinct from the workload/account keys. Reconciliation materializes that backend using the **state template's region**, not `PRIMARY_REGION`. The reconciliation workflow does not introduce a parallel GitHub `STATE_REGION` setting.
 
 Secrets may include `ABUSEIPDB_API_KEY`. Keep all account IDs, role ARNs, region values, state settings, and deployment-profile choices aligned with the target environment. Do not publish secret input values or binary plans as public documentation evidence.
 
@@ -1247,11 +1260,19 @@ Selecting `reconcile_workload_account=true` on `Terraform Apply` requests `plan-
 
 ## Local Execution
 
-Both reconciliation commands initialize the workload and account backends with the exported state key. Use the same key for plan and apply. Regenerate and review any plan created before a backend change.
+Both reconciliation commands initialize the foundation and account backends with the exported state CMK ARN. Use the same ARN for plan and apply. Regenerate and review any plan created before a backend change.
 
 The helper uses Terraform's normal variable-loading behavior for the account stack, including `terraform.tfvars`, `*.auto.tfvars`, exported `TF_VAR_*` variables, defaults, and optional `--var` or `--var-file` arguments. In deployed mode it overrides only `lambda_cmk_arn` and `secrets_manager_cmk_arn` with the current workload outputs.
 
 For an exact plan review across two local invocations, save the plan explicitly with `--plan-file`, then apply that same file with `--apply-plan`. `AWS_REGION` is required and must match the planned service `primary_region`; it need not match the separately resolved state backend region.
+
+For [workload account reconciliation](../scripts/bootstrap/README.md#github-identity-for-reconciliation), Actions provides the four GitHub identity inputs and checks the saved plan against the runner. Locally, keep the account Terraform inputs in place and export these independent checks before both commands for your environment.
+
+```bash
+export EXPECTED_GITHUB_REPOSITORY="<owner>/<repo>"
+export EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<owner-id>"
+export EXPECTED_GITHUB_REPOSITORY_ID="<repo-id>"
+```
 
 Preserve the account’s existing role enablement and branch inputs, especially `enable_image_publisher_role_github` and `branches_image_publisher_github`. The GitHub reconciliation workflow supplies publisher settings explicitly; a local run uses the actual local Terraform inputs. It must not accidentally disable the publisher role. The strict bootstrap validator checks publisher trust and ECR policy when the role is present; the old manual-only limitation no longer applies.
 
@@ -1349,7 +1370,7 @@ IDENTITY_CENTER_SECOPS
 ENABLE_ACCOUNT_ADMIN
 ```
 
-For local deployment, create `bootstrap/control_plane/identity_center/terraform.tfvars` from its example only when no local file already exists. Review `cloud_name` (default `tf-secure-baseline`) and set it explicitly if needed to match the workload roots; populate the workload account IDs and Regions and the security-operations account ID. Review rather than overwrite an existing configuration.
+For local deployment, create `bootstrap/control_plane/identity_center/terraform.tfvars` from its example only when no local file already exists. Review `cloud_name` (default `anchorplane`) and set it explicitly if needed to match the workload roots; populate the workload account IDs and Regions and the security-operations account ID. Review rather than overwrite an existing configuration.
 
 Then apply:
 
@@ -1619,7 +1640,7 @@ Review estimated costs before deploying all environments.
 
 ## Summary
 
-This quickstart deploys `tf-secure-baseline` in the intended order:
+This quickstart deploys Anchorplane in the intended order:
 
 - Bootstrap control-plane foundations
 - Bootstrap and configure the centralized security-operations layer

@@ -125,8 +125,8 @@ The tracked backend template currently uses:
 ```hcl
 terraform {
   backend "s3" {
-    bucket       = "tf-secure-baseline-control-plane-state"
-    key          = "control-plane/state.tfstate"
+    bucket       = "anchorplane-control-plane-state"
+    key          = "bootstrap/backend.tfstate"
     region       = "us-east-1"
     encrypt      = true
     use_lockfile = true
@@ -168,7 +168,7 @@ The helper requires the default workspace, an existing non-empty local state, an
 
 Review the migration destination before answering the Terraform prompt. Ensure the caller can determine whether the destination key already exists; an access error must not be treated as independent proof that a key is unused.
 
-After migration, the helper verifies the remote object and pulled state, checks the bucket output, compares resource addresses, and retains a post-migration state copy. The default backup directory is `${HOME}/.tf-secure-baseline/state-backups`; `BACKUP_DIR` can override it. Keep these copies outside the repository and restrict access to them.
+After migration, the helper verifies the remote object and pulled state, checks the bucket output, compares resource addresses, and retains a post-migration state copy. The default backup directory is `${HOME}/.anchorplane/state-backups`; `BACKUP_DIR` can override it. Keep these copies outside the repository and restrict access to them.
 
 ### 5. Verify an existing migration
 
@@ -201,6 +201,8 @@ AWS_PROFILE="${AWS_PROFILE}" \
 AWS_REGION="<control-plane-service-region>" \
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID}" \
 EXPECTED_GITHUB_REPOSITORY="<owner>/<repo>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<owner-id>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<repo-id>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-control-plane.sh
 ```

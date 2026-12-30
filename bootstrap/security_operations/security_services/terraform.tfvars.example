@@ -1,6 +1,6 @@
 # Required stack configuration
 
-cloud_name     = "tf-secure-baseline"
+cloud_name     = "anchorplane"
 environment    = "security-operations"
 primary_region = "us-east-1"
 account_id     = "222222222222"

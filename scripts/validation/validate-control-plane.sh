@@ -2,7 +2,7 @@
 
 # validate-control-plane.sh
 #
-# Validates read-only control-plane foundations for tf-secure-baseline.
+# Validates read-only control-plane foundations for Anchorplane.
 #
 # Scope:
 #   - Control-plane AWS caller identity
@@ -17,12 +17,14 @@
 #   AWS_PROFILE=control-plane \
 #   AWS_REGION=us-east-1 \
 #   EXPECTED_ACCOUNT_ID=<control-plane-account-id> \
+#   EXPECTED_GITHUB_REPOSITORY=<owner>/<repo> \
+#   EXPECTED_GITHUB_REPOSITORY_OWNER_ID=<owner-id> \
+#   EXPECTED_GITHUB_REPOSITORY_ID=<repo-id> \
 #   ./scripts/validation/validate-control-plane.sh
 #
 # Optional:
 #   REQUIRE_STATE_STACK_REMOTE=true
-#   NAME_PREFIX=tf-secure-baseline-control-plane
-#   EXPECTED_GITHUB_REPOSITORY=owner/repo
+#   NAME_PREFIX=anchorplane-control-plane
 #   IDENTITY_CENTER_WORKLOADS='<JSON workload configuration map>'
 #   IDENTITY_CENTER_SECOPS='<JSON security-operations configuration object>'
 #
@@ -50,11 +52,10 @@ AWS_PROFILE="${AWS_PROFILE:-}"
 export AWS_REGION
 export AWS_DEFAULT_REGION="$AWS_REGION"
 CONTROL_PLANE_ENV_NAME="${CONTROL_PLANE_ENV_NAME:-control-plane}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${CONTROL_PLANE_ENV_NAME}}"
 
 REQUIRE_CONTROL_PLANE_GITHUB_OIDC="${REQUIRE_CONTROL_PLANE_GITHUB_OIDC:-true}"
-EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
 STRICT_IDENTITY_CENTER_ASSIGNMENTS="${STRICT_IDENTITY_CENTER_ASSIGNMENTS:-true}"
 STRICT_ACCOUNT_OU_CHECKS="${STRICT_ACCOUNT_OU_CHECKS:-true}"
 REQUIRE_STATE_STACK_REMOTE="${REQUIRE_STATE_STACK_REMOTE:-false}"
@@ -75,6 +76,8 @@ for boolean_setting in   REQUIRE_CONTROL_PLANE_GITHUB_OIDC   STRICT_IDENTITY_CEN
       ;;
   esac
 done
+
+resolve_github_oidc_expectations "$CONTROL_PLANE_ENV_NAME" "$REQUIRE_CONTROL_PLANE_GITHUB_OIDC"
 
 IDENTITY_CENTER_WORKLOADS="${IDENTITY_CENTER_WORKLOADS:-${TF_VAR_identity_center_workloads:-}}"
 IDENTITY_CENTER_SECOPS="${IDENTITY_CENTER_SECOPS:-${TF_VAR_identity_center_secops:-}}"
@@ -517,6 +520,7 @@ check_oidc_provider() {
 check_github_role() {
   local role_arn="$1"
   local role_description="$2"
+  local expected_subject="$3"
 
   local role_name
   role_name="$(get_role_name_from_arn "$role_arn")"
@@ -543,42 +547,10 @@ check_github_role() {
   local trust_json
   trust_json="$(echo "$role_json" | jq '.Role.AssumeRolePolicyDocument')"
 
-  local has_github_federated_principal
-  has_github_federated_principal="$(
-    echo "$trust_json" |
-      jq '[.. | strings | select(contains("token.actions.githubusercontent.com"))] | length'
-  )"
-
-  local has_web_identity_action
-  has_web_identity_action="$(
-    echo "$trust_json" |
-      jq '[.. | strings | select(. == "sts:AssumeRoleWithWebIdentity")] | length'
-  )"
-
-  if [[ "$has_github_federated_principal" -gt 0 && "$has_web_identity_action" -gt 0 ]]; then
-    success "${role_description} trust policy allows GitHub OIDC web identity"
-  else
-    echo "$trust_json" | jq .
-    fail "${role_description} trust policy does not appear to allow GitHub OIDC web identity"
-  fi
-
-  if [[ -n "$EXPECTED_GITHUB_REPOSITORY" ]]; then
-    local repo_condition_count
-    repo_condition_count="$(
-      echo "$trust_json" |
-        jq --arg repo "$EXPECTED_GITHUB_REPOSITORY" \
-          '[.. | strings | select(contains("repo:" + $repo + ":"))] | length'
-    )"
-
-    if [[ "$repo_condition_count" -gt 0 ]]; then
-      success "${role_description} trust policy references expected GitHub repository: ${EXPECTED_GITHUB_REPOSITORY}"
-    else
-      echo "$trust_json" | jq .
-      fail "${role_description} trust policy does not reference expected GitHub repository: ${EXPECTED_GITHUB_REPOSITORY}"
-    fi
-  else
-    warn "EXPECTED_GITHUB_REPOSITORY not set. Skipping GitHub repository condition check for ${role_description}."
-  fi
+  local expected_subjects_json
+  expected_subjects_json="$(jq -cn --arg subject "$expected_subject" '[$subject]')"
+  check_github_trust_subjects "$trust_json" "$role_arn" "$role_description" \
+    "$expected_subjects_json" true
 }
 
 check_account_parent_if_requested() {
@@ -1378,20 +1350,15 @@ section "Checking account stack GitHub OIDC outputs"
 PLAN_ROLE_ARN="$(get_terraform_output_value "$ACCOUNT_OUTPUTS_JSON" plan_role_github_arn 2>/dev/null || echo "null")"
 APPLY_ROLE_ARN="$(get_terraform_output_value "$ACCOUNT_OUTPUTS_JSON" apply_role_github_arn 2>/dev/null || echo "null")"
 
-if [[ "$REQUIRE_CONTROL_PLANE_GITHUB_OIDC" == "true" ]]; then
+if [[ "$REQUIRE_CONTROL_PLANE_GITHUB_OIDC" == false &&
+      ( -z "$PLAN_ROLE_ARN" || "$PLAN_ROLE_ARN" == null || -z "$APPLY_ROLE_ARN" || "$APPLY_ROLE_ARN" == null ) ]]; then
+  warn "Control-plane GitHub OIDC outputs are not fully populated, but REQUIRE_CONTROL_PLANE_GITHUB_OIDC=false."
+else
   require_non_empty "$PLAN_ROLE_ARN" "control-plane GitHub plan role ARN"
   require_non_empty "$APPLY_ROLE_ARN" "control-plane GitHub apply role ARN"
   check_oidc_provider
-  check_github_role "$PLAN_ROLE_ARN" "Control-plane GitHub Plan"
-  check_github_role "$APPLY_ROLE_ARN" "Control-plane GitHub Apply"
-else
-  if [[ -z "$PLAN_ROLE_ARN" || "$PLAN_ROLE_ARN" == "null" || -z "$APPLY_ROLE_ARN" || "$APPLY_ROLE_ARN" == "null" ]]; then
-    warn "Control-plane GitHub OIDC outputs are not fully populated, but REQUIRE_CONTROL_PLANE_GITHUB_OIDC=false."
-  else
-    check_oidc_provider
-    check_github_role "$PLAN_ROLE_ARN" "Control-plane GitHub Plan"
-    check_github_role "$APPLY_ROLE_ARN" "Control-plane GitHub Apply"
-  fi
+  check_github_role "$PLAN_ROLE_ARN" "Control-plane GitHub Plan" "$EXPECTED_GITHUB_PLAN_SUBJECT"
+  check_github_role "$APPLY_ROLE_ARN" "Control-plane GitHub Apply" "$EXPECTED_GITHUB_APPLY_SUBJECT"
 fi
 
 check_organizations_ou_structure
@@ -1414,6 +1381,10 @@ GitHub OIDC required:              ${REQUIRE_CONTROL_PLANE_GITHUB_OIDC}
 GitHub plan role ARN:              ${PLAN_ROLE_ARN}
 GitHub apply role ARN:             ${APPLY_ROLE_ARN}
 Expected GitHub repository:        ${EXPECTED_GITHUB_REPOSITORY:-<not checked>}
+Expected GitHub owner ID:          ${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:-<not checked>}
+Expected GitHub repository ID:     ${EXPECTED_GITHUB_REPOSITORY_ID:-<not checked>}
+Expected GitHub plan subject:      ${EXPECTED_GITHUB_PLAN_SUBJECT:-<not checked>}
+Expected GitHub apply subject:     ${EXPECTED_GITHUB_APPLY_SUBJECT:-<not checked>}
 
 AWS Organizations:
   organization ID:                 ${ORGANIZATION_ID}

@@ -68,7 +68,7 @@ The bucket default cannot supply a missing request header for these checks. Upda
 | Input | Type | Default | Purpose |
 |---|---|---|---|
 | `name_prefix` | Not explicitly constrained in `variables.tf` | Required | Used directly in resource names and aliases; roots construct `<cloud_name>-<environment>` |
-| `cloud_name` | `string` | `"tf-secure-baseline"` | Declared interface input; resource naming uses the supplied `name_prefix` |
+| `cloud_name` | `string` | `"anchorplane"` | Declared interface input; resource naming uses the supplied `name_prefix` |
 | `environment` | `string` | `"dev"` | Environment tag |
 | `account_id` | `string` | Required | Account ID used by the key policy |
 | `bucket_admin_principals` | `list(string)` | Required | Principals exempted from the selected bucket-control denies |

@@ -3,14 +3,14 @@
 # validate-ssm.sh
 #
 # Validates SSM access and operational readiness for a deployed
-# tf-secure-baseline workload environment.
+# Anchorplane workload environment.
 #
 # Checks:
 # - Terraform outputs are readable
 # - AWS caller identity is valid
 # - SSM-managed instances are discovered
 # - Managed instances are online
-# - Managed instances use expected tf-secure-baseline names/tags
+# - Managed instances use expected Anchorplane names/tags
 # - SSM instance associations are reported
 # - SSM maintenance windows are reported
 # - SSM patch baselines are reported
@@ -25,7 +25,7 @@
 #   EXPECTED_ACCOUNT_ID=123456789012 AWS_PROFILE=dev ./scripts/validation/validate-ssm.sh dev
 #
 # Optional override:
-#   NAME_PREFIX=tf-secure-baseline-dev ./scripts/validation/validate-ssm.sh dev
+#   NAME_PREFIX=anchorplane-dev ./scripts/validation/validate-ssm.sh dev
 #
 # shellcheck source-path=SCRIPTDIR
 
@@ -36,7 +36,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"

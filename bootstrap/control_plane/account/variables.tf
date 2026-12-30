@@ -33,6 +33,12 @@ variable "owner_github" {
   }
 }
 
+variable "owner_id_github" {
+  description = "Immutable numeric GitHub repository owner ID"
+  type        = string
+  default     = null
+}
+
 variable "repo_github" {
   description = "GitHub repository name"
   type        = string
@@ -42,6 +48,12 @@ variable "repo_github" {
     condition     = !var.enable_github_oidc || var.repo_github != null
     error_message = "'repo_github' must be set when 'enable_github_oidc' is 'true'."
   }
+}
+
+variable "repo_id_github" {
+  description = "Immutable numeric GitHub repository ID"
+  type        = string
+  default     = null
 }
 
 variable "tf_state_bucket_arn" {

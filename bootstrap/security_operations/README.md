@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The `security_operations` bootstrap area contains the Terraform roots that establish the dedicated centralized security administration layer for `tf-secure-baseline`.
+The `security_operations` bootstrap area contains the Terraform roots that establish the dedicated centralized security administration layer for Anchorplane.
 
 It is deployed in the `security-operations` AWS account, which is placed in the root-level `Security` OU and registered by the control plane as the delegated administrator for Security Hub CSPM and GuardDuty.
 
@@ -19,7 +19,7 @@ The security-operations layer owns three distinct concerns:
 | Substack | Purpose |
 |---|---|
 | `state/` | Creates the security-operations S3 Terraform state bucket and state CMK, then an operator migrates its state to that backend |
-| `account/` | Creates the security-operations GitHub OIDC execution roles |
+| `account/` | Creates the GitHub OIDC provider and Plan role in the example |
 | `security_services/` | Configures centralized Security Hub CSPM, GuardDuty organization governance, and Security Hub V2 organization policy management |
 
 The parent directory does not represent one Terraform root. Each subdirectory has its own backend, state, inputs, and lifecycle.
@@ -98,7 +98,7 @@ Recommended sequence:
 
 1. Apply `bootstrap/security_operations/state` locally.
 2. Migrate that state with `scripts/bootstrap/migrate-state-stack.sh security-operations`.
-3. Apply `bootstrap/security_operations/account` to establish GitHub OIDC roles when enabled.
+3. Apply `bootstrap/security_operations/account` to establish the GitHub OIDC provider and Plan role when enabled.
 4. Apply `bootstrap/security_operations/security_services` after the control-plane delegated-administrator and Organizations prerequisites exist.
 5. Deploy workload bootstrap and workload baseline stacks.
 6. Validate centralized and workload-local realization through their separate evidence layers.
@@ -125,7 +125,7 @@ The active `state/backend.tf` is intentionally ignored by Git. The tracked `back
 
 Do not destroy the state bucket while it contains the active state used to manage itself. Migrate to an independent backend and retain an external backup before any separately approved backend decommissioning. That move does not remove the state module's literal bucket/CMK `prevent_destroy` guards; the workload retirement toggle does not apply to them.
 
-State-resource provisioning uses `state_region`. The `account` and `security_services` providers use `primary_region`; their Region data sources enforce agreement with the configured provider. Each S3 backend independently declares its Region/bucket/key. The account key is `security-operations/account.tfstate`; state and security-services use distinct objects. Do not change an IAM ARN input and assume the backend migrated.
+State-resource provisioning uses `state_region`. The `account` and `security_services` providers use `primary_region`. Their Region data sources enforce agreement with the configured provider. The three roots share `anchorplane-security-operations-state`. Each S3 backend declares its own Region, bucket and [object key](../../docs/terraform-state-encryption.md#verify-an-existing-backend). The account root uses `bootstrap/account.tfstate`. Changing an IAM ARN input does not migrate state.
 
 All three roots pin Terraform 1.17.3 and AWS provider 6.75.0. Retain their lockfiles. The [state reference](state/README.md) owns the migration/verification procedure; a tracked backend template is not evidence of completed migration.
 
@@ -140,11 +140,11 @@ Current integration includes:
 - the standalone `Terraform Plan` workflow for `bootstrap/security_operations/security_services`; and
 - the `Export Security Operations Evidence` workflow.
 
-Both use the security-operations GitHub Plan role through OIDC. Its trust is the `security-operations-plan` Environment subject, not the legacy Plan branch/PR inputs. The role attaches `ReadOnlyAccess` plus custom state-object write/delete, selected secret-read and conditional KMS grants; read-only use is not a read-only IAM permission boundary.
+Both use the GitHub Plan role through OIDC. The [account root](account/README.md#trust-subjects-and-actual-permissions) binds `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:security-operations-plan` to the approved repository. Plan has `ReadOnlyAccess` plus a custom policy for state reads, `*.tflock` writes and deletions, selected secrets and KMS access.
 
 The generic workload Apply and Destroy workflows intentionally do **not** manage the security-operations layer. The workflow integration does not provide a matching generic centralized-service Apply path. Use the controlled operator procedure; any additional platform workflow is a separately designed extension, not an existing release capability.
 
-The account example enables an Apply role, whose shared module attaches `AdministratorAccess`, but role availability does not imply a supported workflow consumes it. This account root exposes no Image Publisher interface. Configure any needed GitHub variables and Environment protections separately; the AWS account module does not create them.
+The account example sets `enable_apply_role_github = false`. Neither workflow requires the optional Apply role or its `AdministratorAccess` grant. This account root exposes no Image Publisher interface. Configure any needed GitHub variables and Environment protections separately; the AWS account module does not create them.
 
 The `state` and `account` substacks are bootstrap/long-lived resources and should not be treated as routine deployment or destroy targets.
 

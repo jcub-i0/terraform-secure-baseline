@@ -76,7 +76,7 @@ The caller and workload resource now use the same naming contract:
 | [Workload automation](../../../modules/automation/main.tf), `aws_cloudwatch_event_bus.secops` | `event-bus/<name_prefix>-secops-bus`, where `name_prefix = <cloud_name>-<environment>` |
 
 The root's `data.aws_partition.current` value, `cloud_name` (default
-`tf-secure-baseline`), workload map key, account ID, and `primary_region`
+`anchorplane`), workload map key, account ID, and `primary_region`
 determine each Operator policy ARN. This root does not query
 workload state or confirm that the event bus exists; compare actual workload
 naming and Region before accepting the access path.
@@ -108,13 +108,13 @@ The security-operations account is configured separately through `identity_cente
 
 [terraform.tf](terraform.tf) pins Terraform `1.17.3` and the AWS provider at `6.75.0`. This root uses the implicit default AWS provider configuration. Set the control-plane administrative credentials and the Region of the existing Identity Center organization instance in your execution environment. The module discovers the instance automatically. This root cannot create an instance or select one by ARN.
 
-The root has two required input objects: `identity_center_workloads` and `identity_center_secops`. `cloud_name` is optional and defaults to `tf-secure-baseline`. There is no top-level `primary_region`, `state_region`, or `account_id`. Each workload entry's `primary_region` is an input to its Operator policy ARN, not a per-workload provider Region. Match `cloud_name` to the values used by the workload roots.
+The root has two required input objects: `identity_center_workloads` and `identity_center_secops`. `cloud_name` is optional and defaults to `anchorplane`. There is no top-level `primary_region`, `state_region`, or `account_id`. Each workload entry's `primary_region` is an input to its Operator policy ARN, not a per-workload provider Region. Match `cloud_name` to the values used by the workload roots.
 
 The backend is literal and independent:
 
 ```text
-bucket: tf-secure-baseline-control-plane-state
-key:    control-plane/identity-center.tfstate
+bucket: anchorplane-control-plane-state
+key:    bootstrap/identity-center.tfstate
 region: us-east-1
 ```
 
@@ -186,7 +186,7 @@ Use the schema examples below only as starting values. Preserve every workload a
 
 ### `cloud_name`
 
-Optional cloud naming value, defaulting to `tf-secure-baseline`. Set it to the same `cloud_name` used by the workload roots so the Operator bus name resolves to `<cloud_name>-<environment>-secops-bus`. Terraform rejects empty or whitespace-only values.
+Optional cloud naming value, defaulting to `anchorplane`. Set it to the same `cloud_name` used by the workload roots so the Operator bus name resolves to `<cloud_name>-<environment>-secops-bus`. Terraform rejects empty or whitespace-only values.
 
 ### `enable_account_admin`
 
@@ -219,7 +219,7 @@ The root does not validate Region syntax or uniqueness of account IDs. The Plan 
 Example using synthetic 12-digit IDs; replace the account IDs and Regions with reviewed deployment values:
 
 ```hcl
-cloud_name = "tf-secure-baseline"
+cloud_name = "anchorplane"
 
 identity_center_workloads = {
   dev = {
@@ -322,6 +322,8 @@ AWS_PROFILE="${AWS_PROFILE:?Set the control-plane profile}" \
 AWS_REGION="${AWS_REGION:?Set the Identity Center service Region}" \
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:?Set the management account ID}" \
 EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:?Set owner/repo}" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:?Set numeric GitHub owner ID}" \
+EXPECTED_GITHUB_REPOSITORY_ID="${EXPECTED_GITHUB_REPOSITORY_ID:?Set numeric GitHub repository ID}" \
 IDENTITY_CENTER_WORKLOADS="${IDENTITY_CENTER_WORKLOADS:?Set the workload JSON map}" \
 IDENTITY_CENTER_SECOPS="${IDENTITY_CENTER_SECOPS:?Set the security-operations JSON object}" \
 REQUIRE_STATE_STACK_REMOTE=true \

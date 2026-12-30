@@ -1,4 +1,4 @@
-# terraform-secure-baseline
+# Anchorplane
 
 [![License](https://img.shields.io/badge/License-Proprietary-red.svg)](LICENSE)
 
@@ -8,7 +8,7 @@ Opinionated Terraform foundation for AWS infrastructure, security controls, and 
 
 ## Overview
 
-`tf-secure-baseline` is a Terraform-driven AWS security and application-hosting baseline for organizations running workloads that handle PII or other sensitive data.
+Anchorplane is a Terraform-driven AWS security and application-hosting baseline for organizations running workloads that handle PII or other sensitive data.
 
 The implementation combines account governance, segmented networking, EC2 and
 ECS/Fargate runtimes, an RDS PostgreSQL database, security-service integrations,
@@ -58,7 +58,7 @@ a deployable ingress ALB.
 Review the [v1.13.0 release notes](CHANGELOG.md#v1130--recovery-assurance--edge-protection)
 and [upgrade guidance](docs/quickstart.md#v1130-opt-in-configuration-and-upgrade),
 especially the changed dev-root profile default. Consult
-[GitHub Releases](https://github.com/jcub-i0/terraform-secure-baseline/releases)
+[GitHub Releases](https://github.com/jcub-i0/anchorplane/releases)
 for available releases.
 
 ## v1.12.0 upgrade context
@@ -212,7 +212,7 @@ not an automatic transfer of ownership to the central account.
 
 ### No long-lived CI/CD credentials
 
-GitHub Actions authenticates to AWS using OIDC. Plan, Apply, image-publication, and repository-write responsibilities use distinct trust boundaries where required.
+GitHub Actions authenticates to AWS using OIDC. The [IAM trust policies](modules/platform_github_iam/README.md#oidc-trust-selection) match both GitHub names and immutable numeric IDs for the owner and repository, plus the approved Environment or branch. Plan, Apply, image-publication, and repository-write responsibilities use distinct trust boundaries where required.
 
 ### Exact reviewed-plan application
 
@@ -358,7 +358,7 @@ detection and coverage visibility, not a task-level quarantine mechanism.
 
 | Area | Implemented boundary and remaining responsibility |
 | --- | --- |
-| CI/CD privileges | Plan includes broad read access plus custom state-write and selected secret permissions; Apply attaches `AdministratorAccess`. Role separation is not a universal least-privilege ceiling. Review trust, all grants, and GitHub protection settings. |
+| CI/CD privileges | Plan includes broad read access, state lockfile writes and deletions, and selected secret permissions. Apply attaches `AdministratorAccess`. Role separation is not a universal least-privilege ceiling. Review trust, all grants, and GitHub protection settings. |
 | Human recovery access | The Identity Center caller and workload automation derive the same prefixed SecOps bus name. The workload bus policy scopes `custom.rollback` publication to matching `AWSReservedSSO_SecOps-Operator-<env>_*` IAM roles and explicitly denies other publishers; `aws.securityhub` forwarding remains separate. Verify effective grants and group membership in each account; dev testing does not qualify other environments. |
 | Approval and partial response | Rollback approver/ticket fields are event data, not an authenticated approval check. Isolation requests snapshots without waiting, changes groups before writing recovery tags, and can return handled errors. Rollback also sets `IsolationAllowed=true`. Preserve independent pre-state and verify each outcome. |
 | Logs and keys | The workload logs bucket disables Object Lock and permits force destruction only in non-production or approved production retirement; normal production has `force_destroy=false` but no static `prevent_destroy` guard. Workload KMS keys lack production destruction guards. Encryption, versioning, and lifecycle settings do not guarantee preservation or post-destroy recoverability. |
@@ -924,7 +924,7 @@ Historical changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ## Summary
 
-`tf-secure-baseline` is a deployable AWS security foundation and generic application-hosting baseline for sensitive workloads.
+Anchorplane is a deployable AWS security foundation and generic application-hosting baseline for sensitive workloads.
 
 It combines separate account/stack ownership, segmented networking, security-service
 integration, EC2 and ECS/Fargate hosting, RDS resilience, backup/restore resources,
@@ -940,8 +940,8 @@ The goal is to provide a secure-by-default foundation that can be adapted and ex
 
 Copyright © 2026 Nano Nexus Holdings LLC. All rights reserved.
 
-Terraform Secure Baseline is proprietary software. No license or permission to use, copy, modify, distribute, sublicense, or deploy the software is granted except as expressly provided in the [LICENSE](LICENSE) file or in a separate written agreement with Nano Nexus Holdings LLC.
+Anchorplane is proprietary software. No license or permission to use, copy, modify, distribute, sublicense, or deploy the software is granted except as expressly provided in the [LICENSE](LICENSE) file or in a separate written agreement with Nano Nexus Holdings LLC.
 
 Revisions of the project that were previously distributed under the Apache License 2.0 remain subject to the license terms that applied when those revisions were distributed. The current proprietary license does not revoke or restrict rights previously and validly granted under Apache License 2.0.
 
-Terraform Secure Baseline is owned and maintained by Nano Nexus Holdings LLC. See [LICENSE](LICENSE) for the complete terms.
+Anchorplane is owned and maintained by Nano Nexus Holdings LLC. See [LICENSE](LICENSE) for the complete terms.

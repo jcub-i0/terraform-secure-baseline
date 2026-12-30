@@ -31,7 +31,7 @@ source "${SCRIPT_DIR}/lib/ecs-runtime/summary.sh"
 source "${SCRIPT_DIR}/lib/ecs-runtime/guardduty.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Common helper functions for tf-secure-baseline validation scripts.
+# Common helper functions for Anchorplane validation scripts.
 #
 # This file is intended to be sourced by validation scripts, not executed directly.
 
@@ -90,6 +90,102 @@ get_environment_dir() {
   local env_name="$2"
 
   echo "${repo_root}/environments/${env_name}"
+}
+
+# -----------------------------------------------------------------------------
+# GitHub OIDC expectations shared by validators and evidence exports
+# -----------------------------------------------------------------------------
+
+github_oidc_repo_prefix() {
+  local repository="$1" owner_id="$2" repo_id="$3"
+
+  [[ "$repository" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] ||
+    fail "EXPECTED_GITHUB_REPOSITORY must be owner/repo."
+  [[ "$owner_id" =~ ^[1-9][0-9]*$ ]] ||
+    fail "EXPECTED_GITHUB_REPOSITORY_OWNER_ID must be a positive decimal ID."
+  [[ "$repo_id" =~ ^[1-9][0-9]*$ ]] ||
+    fail "EXPECTED_GITHUB_REPOSITORY_ID must be a positive decimal ID."
+
+  printf 'repo:%s@%s/%s@%s\n' "${repository%/*}" "$owner_id" "${repository#*/}" "$repo_id"
+}
+
+resolve_github_oidc_expectations() {
+  local environment="$1" required="$2" plan_override="${3:-}" apply_override="${4:-}"
+
+  EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
+  EXPECTED_GITHUB_REPOSITORY_OWNER_ID="${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:-${GITHUB_REPOSITORY_OWNER_ID:-}}"
+  EXPECTED_GITHUB_REPOSITORY_ID="${EXPECTED_GITHUB_REPOSITORY_ID:-${GITHUB_REPOSITORY_ID:-}}"
+  GITHUB_OIDC_REPO_PREFIX=""
+  EXPECTED_GITHUB_PLAN_SUBJECT=""
+  EXPECTED_GITHUB_APPLY_SUBJECT=""
+
+  # Optional deployments may have no roles. A present role still needs an identity.
+  if [[ "$required" == false && ( -z "$EXPECTED_GITHUB_REPOSITORY" ||
+        -z "$EXPECTED_GITHUB_REPOSITORY_OWNER_ID" || -z "$EXPECTED_GITHUB_REPOSITORY_ID" ) ]]; then
+    return 0
+  fi
+
+  if [[ "${GITHUB_ACTIONS:-false}" == true && (
+        "$EXPECTED_GITHUB_REPOSITORY" != "${GITHUB_REPOSITORY:-}" ||
+        "$EXPECTED_GITHUB_REPOSITORY_OWNER_ID" != "${GITHUB_REPOSITORY_OWNER_ID:-}" ||
+        "$EXPECTED_GITHUB_REPOSITORY_ID" != "${GITHUB_REPOSITORY_ID:-}" ) ]]; then
+    fail "Expected GitHub repository and IDs must match the Actions runner identity."
+  fi
+
+  GITHUB_OIDC_REPO_PREFIX="$(github_oidc_repo_prefix \
+    "$EXPECTED_GITHUB_REPOSITORY" "$EXPECTED_GITHUB_REPOSITORY_OWNER_ID" "$EXPECTED_GITHUB_REPOSITORY_ID")"
+  EXPECTED_GITHUB_PLAN_SUBJECT="${plan_override:-${GITHUB_OIDC_REPO_PREFIX}:environment:${environment}-plan}"
+  EXPECTED_GITHUB_APPLY_SUBJECT="${apply_override:-${GITHUB_OIDC_REPO_PREFIX}:environment:${environment}}"
+
+  local subject
+  for subject in "$EXPECTED_GITHUB_PLAN_SUBJECT" "$EXPECTED_GITHUB_APPLY_SUBJECT"; do
+    [[ "$subject" == "${GITHUB_OIDC_REPO_PREFIX}:"?* && "$subject" != *[\*\?]* ]] ||
+      fail "Expected GitHub subjects must be exact and use the immutable repository identity."
+  done
+}
+
+# Each Allow must bind the GitHub provider, audience and subjects together.
+# An unscoped Allow must not disappear when collecting the subject set.
+get_github_subjects_from_trust_json() {
+  local trust_json="$1" role_arn="$2"
+  local provider="${role_arn%%:role/*}:oidc-provider/token.actions.githubusercontent.com"
+
+  jq -ce --arg provider "$provider" '
+    def list: if type == "array" then . else [.] end;
+    def subjects:
+      [(.Condition.StringLike, .Condition.StringEquals)
+       | .["token.actions.githubusercontent.com:sub"]
+       | select(. != null) | list[]];
+    [.Statement[] | select(.Effect == "Allow")]
+    | select(length > 0 and all(.[];
+        (.Action | list) == ["sts:AssumeRoleWithWebIdentity"] and
+        (.Principal | keys) == ["Federated"] and
+        (.Principal.Federated | list) == [$provider] and
+        (.Condition.StringEquals["token.actions.githubusercontent.com:aud"] | list) == ["sts.amazonaws.com"] and
+        (subjects | length > 0)))
+    | map(subjects[]) | unique
+  ' <<< "$trust_json"
+}
+
+check_github_trust_subjects() {
+  local trust_json="$1" role_arn="$2" description="$3" expected="$4" strict="$5"
+  local actual
+
+  [[ -n "$GITHUB_OIDC_REPO_PREFIX" ]] ||
+    fail "Checking ${description} requires the GitHub repository, owner ID and repository ID."
+  actual="$(get_github_subjects_from_trust_json "$trust_json" "$role_arn")" ||
+    fail "${description} requires GitHub web identity, the STS audience and a subject on every Allow."
+  jq -e --arg prefix "${GITHUB_OIDC_REPO_PREFIX}:" \
+    'all(.[]; type == "string" and startswith($prefix))' <<< "$actual" >/dev/null ||
+    fail "${description} trust includes a subject outside the expected immutable GitHub repository."
+
+  if [[ "$actual" == "$expected" ]]; then
+    success "${description} trust subjects exactly match ${expected}"
+  elif [[ "$strict" == false ]]; then
+    warn "${description} trust subject mismatch. Expected ${expected}, got ${actual}."
+  else
+    fail "${description} trust subject mismatch. Expected ${expected}, got ${actual}."
+  fi
 }
 
 # -----------------------------------------------------------------------------

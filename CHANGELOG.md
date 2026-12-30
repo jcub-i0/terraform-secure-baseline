@@ -17,17 +17,17 @@ module/runbooks for the implemented contract.
 
 ### Fixed and Changed
 
-- **GitHub OIDC module interface cleanup:** [PR #952](https://github.com/jcub-i0/terraform-secure-baseline/pull/952) removed unused `branches_plan_github` and `allow_pull_requests_plan_github` inputs from the OIDC module, bootstrap account roots, examples, and associated workflow references. These inputs did not enforce branch restrictions on environment-based GitHub OIDC Plan roles. The existing trust-policy behavior is preserved; GitHub Environment deployment restrictions remain independently managed.
+- **GitHub OIDC module interface cleanup:** [PR #952](https://github.com/jcub-i0/anchorplane/pull/952) removed unused `branches_plan_github` and `allow_pull_requests_plan_github` inputs from the OIDC module, bootstrap account roots, examples, and associated workflow references. These inputs did not enforce branch restrictions on environment-based GitHub OIDC Plan roles. The existing trust-policy behavior is preserved; GitHub Environment deployment restrictions remain independently managed.
 
-- **AWS caller identity naming consistency:** [PR #953](https://github.com/jcub-i0/terraform-secure-baseline/pull/953) standardized `aws_caller_identity` data source names to `current` throughout the bootstrap and workload Terraform configurations. References and relevant outputs were updated without intentionally changing AWS resource behavior.
+- **AWS caller identity naming consistency:** [PR #953](https://github.com/jcub-i0/anchorplane/pull/953) standardized `aws_caller_identity` data source names to `current` throughout the bootstrap and workload Terraform configurations. References and relevant outputs were updated without intentionally changing AWS resource behavior.
 
-- **Region configuration consistency:** [PR #954](https://github.com/jcub-i0/terraform-secure-baseline/pull/954) standardized `var.primary_region` as the explicit Region configuration passed to child modules and used in applicable security-operations service configuration. Unused `aws_region.current` declarations and redundant postconditions were removed from the five bootstrap account roots. Provider-derived Region lookups remain where independently needed.
+- **Region configuration consistency:** [PR #954](https://github.com/jcub-i0/anchorplane/pull/954) standardized `var.primary_region` as the explicit Region configuration passed to child modules and used in applicable security-operations service configuration. Unused `aws_region.current` declarations and redundant postconditions were removed from the five bootstrap account roots. Provider-derived Region lookups remain where independently needed.
 
-- **Checkov dependency isolation:** [PR #956](https://github.com/jcub-i0/terraform-secure-baseline/pull/956) moved the pinned Checkov `3.3.26` installation into a dedicated Python virtual environment in Static Analysis. The workflow now verifies the isolated dependency environment with `pip check`, avoiding conflicts with the GitHub Actions runner's preinstalled Python packages.
+- **Checkov dependency isolation:** [PR #956](https://github.com/jcub-i0/anchorplane/pull/956) moved the pinned Checkov `3.3.26` installation into a dedicated Python virtual environment in Static Analysis. The workflow now verifies the isolated dependency environment with `pip check`, avoiding conflicts with the GitHub Actions runner's preinstalled Python packages.
 
 ### Validation and Compatibility
 
-- **CI verification:** At merged implementation commit [`fde914e`](https://github.com/jcub-i0/terraform-secure-baseline/commit/fde914ebcee3973cc93ebcbd8fde698564c6f23e), [Terraform Plan #42286835770](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42286835770) and [Terraform Static Analysis #42286835697](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42286835697) passed. [Docs Validation #42284519694](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42284519694) passed at the preceding PR #954 merge commit. Final release-candidate CI must be evaluated at the actual tagged commit.
+- **CI verification:** At merged implementation commit [`fde914e`](https://github.com/jcub-i0/anchorplane/commit/fde914ebcee3973cc93ebcbd8fde698564c6f23e), [Terraform Plan #42286835770](https://github.com/jcub-i0/anchorplane/actions/runs/42286835770) and [Terraform Static Analysis #42286835697](https://github.com/jcub-i0/anchorplane/actions/runs/42286835697) passed. [Docs Validation #42284519694](https://github.com/jcub-i0/anchorplane/actions/runs/42284519694) passed at the preceding PR #954 merge commit. Final release-candidate CI must be evaluated at the actual tagged commit.
 
 - **OIDC input compatibility:** Existing callers supplying the removed `branches_plan_github` or `allow_pull_requests_plan_github` module arguments must remove them. The removal changes the accepted module interface but does not implement new GitHub branch restrictions. Apply-role trust configuration remains unchanged.
 
@@ -39,28 +39,28 @@ This maintenance release does not constitute SOC 2 or ISO 27001 certification.
 
 ## v1.14.0 — Production Deployment Assurance & Security Hardening
 
-**Release scope:** This entry records the `v1.14.0` changes since `v1.13.0`. Plan-role state protection checks are complete, and the maintainer accepted the production-profile staging qualification. Development-profile staging checks verified deployment and backup behavior. The residual-resource audit for that deployment remains open. The staging reset, documentation updates, independent source review, IAM validator correction and regression checks are complete for the recorded commits. Consult [GitHub Actions](https://github.com/jcub-i0/terraform-secure-baseline/actions) and [GitHub Releases](https://github.com/jcub-i0/terraform-secure-baseline/releases) for release-candidate CI and publication status. Production go-live requires separate approval.
+**Release scope:** This entry records the `v1.14.0` changes since `v1.13.0`. Plan-role state protection checks are complete, and the maintainer accepted the production-profile staging qualification. Development-profile staging checks verified deployment and backup behavior. The residual-resource audit for that deployment remains open. The staging reset, documentation updates, independent source review, IAM validator correction and regression checks are complete for the recorded commits. Consult [GitHub Actions](https://github.com/jcub-i0/anchorplane/actions) and [GitHub Releases](https://github.com/jcub-i0/anchorplane/releases) for release-candidate CI and publication status. Production go-live requires separate approval.
 
 ### Added and Changed
 
-- **GitHub CI/CD state protection:** [PR #924](https://github.com/jcub-i0/terraform-secure-baseline/pull/924) separated Plan-role S3 state-object read from `*.tflock` Get/Put/Delete, preserving Apply authority, bucket listing, and legitimate lock behavior. Follow-up live policy simulations and a one-time GitHub OIDC test checked state-write denial and lockfile authorization.
-- **Backup fail-closed semantics:** [PR #927](https://github.com/jcub-i0/terraform-secure-baseline/pull/927) made Backup job API errors and malformed responses fail validation instead of appearing to be empty job lists; a valid empty history remains a warning. Offline regression cases run in existing Static Analysis.
-- **Post-Apply ECS release acceptance:** [PR #928](https://github.com/jcub-i0/terraform-secure-baseline/pull/928) added bounded ECS revision/capacity, container health and ALB convergence checks after the protected saved-plan Apply. It rejects unhealthy or nonconverged releases even when Terraform Apply itself succeeds, with zero-capacity and absent-image paths handled explicitly.
-- **Disposable application qualification fixture:** [PR #940](https://github.com/jcub-i0/terraform-secure-baseline/pull/940) added a *test-only* PostgreSQL canary container and focused offline tests. It is not a new runtime dependency or customer application. The staging inputs and digest were temporarily configured for live qualification ([PRs #941](https://github.com/jcub-i0/terraform-secure-baseline/pull/941) and [#942](https://github.com/jcub-i0/terraform-secure-baseline/pull/942)).
-- **ECS IAM validator correction:** [PR #943](https://github.com/jcub-i0/terraform-secure-baseline/pull/943) fixed `jq` GuardDuty ECR ARN parsing so the production-profile ECS IAM path can be checked rather than failing on a boolean/array evaluation error. This changed the existing validator, **not IAM permissions**.
-- **Post-retirement staging registration:** [commit `bb29498`](https://github.com/jcub-i0/terraform-secure-baseline/commit/bb29498f012a2772e0c5eaeb6aed32bcdb179aef) reset `environments/staging/container-workloads.auto.tfvars.json` to `image_digest = null`, removed the canary's secret, SSM and database access references, and retained a generic sample service definition. No ECS app is deployable under that null digest; applying the full workload configuration would still recreate baseline resources.
-- **Documentation reconciliation:** [PR #946](https://github.com/jcub-i0/terraform-secure-baseline/pull/946) reconciled the release roadmap, production-profile staging qualification record, and this changelog with measured results and accepted residual findings.
-- **Fail-closed ECS execution-role policy validation:** [PR #947](https://github.com/jcub-i0/terraform-secure-baseline/pull/947) corrected false-positive validation of the Terraform-generated ECS execution-role inline policy. Previously, an execution policy containing legitimate statements **plus** an unexpected `iam:*` or an undeclared `secretsmanager:GetSecretValue` grant could pass. The existing validator now compares the **whole execution-inline-policy contract**, including unexpected actions, resources and wildcard scopes; retains exact application/GuardDuty ECR checks; fails closed on unclassifiable secret references; and adjusts success messages to avoid claiming effective IAM authorization analysis. **36 focused offline scenarios in 11 tests** were added to an existing Static Analysis step. No AWS IAM grant, Terraform resource, or top-level validator was added.
+- **GitHub CI/CD state protection:** [PR #924](https://github.com/jcub-i0/anchorplane/pull/924) separated Plan-role S3 state-object read from `*.tflock` Get/Put/Delete, preserving Apply authority, bucket listing, and legitimate lock behavior. Follow-up live policy simulations and a one-time GitHub OIDC test checked state-write denial and lockfile authorization.
+- **Backup fail-closed semantics:** [PR #927](https://github.com/jcub-i0/anchorplane/pull/927) made Backup job API errors and malformed responses fail validation instead of appearing to be empty job lists; a valid empty history remains a warning. Offline regression cases run in existing Static Analysis.
+- **Post-Apply ECS release acceptance:** [PR #928](https://github.com/jcub-i0/anchorplane/pull/928) added bounded ECS revision/capacity, container health and ALB convergence checks after the protected saved-plan Apply. It rejects unhealthy or nonconverged releases even when Terraform Apply itself succeeds, with zero-capacity and absent-image paths handled explicitly.
+- **Disposable application qualification fixture:** [PR #940](https://github.com/jcub-i0/anchorplane/pull/940) added a *test-only* PostgreSQL canary container and focused offline tests. It is not a new runtime dependency or customer application. The staging inputs and digest were temporarily configured for live qualification ([PRs #941](https://github.com/jcub-i0/anchorplane/pull/941) and [#942](https://github.com/jcub-i0/anchorplane/pull/942)).
+- **ECS IAM validator correction:** [PR #943](https://github.com/jcub-i0/anchorplane/pull/943) fixed `jq` GuardDuty ECR ARN parsing so the production-profile ECS IAM path can be checked rather than failing on a boolean/array evaluation error. This changed the existing validator, **not IAM permissions**.
+- **Post-retirement staging registration:** [commit `bb29498`](https://github.com/jcub-i0/anchorplane/commit/bb29498f012a2772e0c5eaeb6aed32bcdb179aef) reset `environments/staging/container-workloads.auto.tfvars.json` to `image_digest = null`, removed the canary's secret, SSM and database access references, and retained a generic sample service definition. No ECS app is deployable under that null digest; applying the full workload configuration would still recreate baseline resources.
+- **Documentation reconciliation:** [PR #946](https://github.com/jcub-i0/anchorplane/pull/946) reconciled the release roadmap, production-profile staging qualification record, and this changelog with measured results and accepted residual findings.
+- **Fail-closed ECS execution-role policy validation:** [PR #947](https://github.com/jcub-i0/anchorplane/pull/947) corrected false-positive validation of the Terraform-generated ECS execution-role inline policy. Previously, an execution policy containing legitimate statements **plus** an unexpected `iam:*` or an undeclared `secretsmanager:GetSecretValue` grant could pass. The existing validator now compares the **whole execution-inline-policy contract**, including unexpected actions, resources and wildcard scopes; retains exact application/GuardDuty ECR checks; fails closed on unclassifiable secret references; and adjusts success messages to avoid claiming effective IAM authorization analysis. **36 focused offline scenarios in 11 tests** were added to an existing Static Analysis step. No AWS IAM grant, Terraform resource, or top-level validator was added.
 
 ### Live Qualification Evidence
 
-- **Plan-role state access:** Plan-role simulations in five accounts and the [one-time dev GitHub OIDC test #41564136709](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41564136709) showed legitimate state reads/lockfile operations allowed and synthetic state writes denied. The Apply role remained unchanged; a separate disposable Apply-role permission test was not conducted.
-- **Unhealthy ECS deployment and rollback:** In disposable **development-profile** staging, an intentionally unhealthy image caused the post-Apply acceptance gate to fail on [Apply #41766021594](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41766021594) even though Terraform reported success. ECS subsequently rolled back; [recovery Apply #41768896931](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41768896931) accepted a healthy revision, and [Destroy #41769873364](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41769873364) removed 296 Terraform-managed resources. The residual-resource audit for this development-profile deployment remains open.
-- **Production-profile deployment and SQL:** [Apply #41973868650](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41973868650) accepted the pinned synthetic image and task definition; three HEALTHY/RUNNING ECS tasks occupied three different AZs. The app returned HTTPS `/ready` 200 via TLS-verified PostgreSQL, inserted and retrieved a committed canary with matching SHA-256. After [IAM validator PR #943](https://github.com/jcub-i0/terraform-secure-baseline/pull/943), [baseline export #41976247834](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41976247834) passed **16/16** existing workload checks.
+- **Plan-role state access:** Plan-role simulations in five accounts and the [one-time dev GitHub OIDC test #41564136709](https://github.com/jcub-i0/anchorplane/actions/runs/41564136709) showed legitimate state reads/lockfile operations allowed and synthetic state writes denied. The Apply role remained unchanged; a separate disposable Apply-role permission test was not conducted.
+- **Unhealthy ECS deployment and rollback:** In disposable **development-profile** staging, an intentionally unhealthy image caused the post-Apply acceptance gate to fail on [Apply #41766021594](https://github.com/jcub-i0/anchorplane/actions/runs/41766021594) even though Terraform reported success. ECS subsequently rolled back; [recovery Apply #41768896931](https://github.com/jcub-i0/anchorplane/actions/runs/41768896931) accepted a healthy revision, and [Destroy #41769873364](https://github.com/jcub-i0/anchorplane/actions/runs/41769873364) removed 296 Terraform-managed resources. The residual-resource audit for this development-profile deployment remains open.
+- **Production-profile deployment and SQL:** [Apply #41973868650](https://github.com/jcub-i0/anchorplane/actions/runs/41973868650) accepted the pinned synthetic image and task definition; three HEALTHY/RUNNING ECS tasks occupied three different AZs. The app returned HTTPS `/ready` 200 via TLS-verified PostgreSQL, inserted and retrieved a committed canary with matching SHA-256. After [IAM validator PR #943](https://github.com/jcub-i0/anchorplane/pull/943), [baseline export #41976247834](https://github.com/jcub-i0/anchorplane/actions/runs/41976247834) passed **16/16** existing workload checks.
 - **ECS recovery, RDS restore and failover:** Controlled task stop led to healthy ECS/ALB convergence. An actual isolated AWS Backup restore recovered the canary checksum and the restored RDS instance was deleted. A forced Multi-AZ RDS failover switched primary `us-east-1a` → `us-east-1c` with ~39 seconds between RDS failover events; readiness monitoring observed five `503` probes and recovery to `200` after an approximately 14-second sampled interruption interval. The original committed canary was preserved. These are **specific test observations**, not a universal RTO/RPO.
-- **Production-profile monitoring and protected teardown:** A synthetic CloudWatch alarm-state transition successfully invoked SecOps SNS; the maintainer confirmed email receipt and the alarm returned to `OK`. [Stage-1 retirement Apply #42059911672](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42059911672) and [Destroy #42061326470](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42061326470) passed the production-profile gates. Approved cleanup deleted 3 ECR image digests and 5 AWS Backup recovery points; the reviewed final Destroy removed **343 Terraform-managed resources**.
-- **Staging reset CI:** [Terraform Plan #42151756525](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42151756525) and [Static Analysis #42151756583](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42151756583) passed at `bb29498`. These are **not final release-candidate CI attestations**, and a passing Plan does not mean no changes or a deployed staging workload.
-- **Independent review and IAM validator correction:** Codex reviewed the 20-file diff from `v1.13.0` to `62a8ad1` with **0 BLOCKING / 2 NONBLOCKING** source findings. The reproducible IAM validator false-positive was corrected in [PR #947](https://github.com/jcub-i0/terraform-secure-baseline/pull/947), separately reviewed without new blockers, and verified by [draft-PR Static Analysis #42160302824](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42160302824). [Post-merge Terraform Plan #42162580111](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42162580111) passed all six roots at `f212da3`. [Post-merge Static Analysis #42162580062](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/42162580062) **passed** at `f212da3`. These historical CI results apply to their identified commits, not automatically to the final tagged release; inspect the corresponding final-candidate GitHub Actions runs.
+- **Production-profile monitoring and protected teardown:** A synthetic CloudWatch alarm-state transition successfully invoked SecOps SNS; the maintainer confirmed email receipt and the alarm returned to `OK`. [Stage-1 retirement Apply #42059911672](https://github.com/jcub-i0/anchorplane/actions/runs/42059911672) and [Destroy #42061326470](https://github.com/jcub-i0/anchorplane/actions/runs/42061326470) passed the production-profile gates. Approved cleanup deleted 3 ECR image digests and 5 AWS Backup recovery points; the reviewed final Destroy removed **343 Terraform-managed resources**.
+- **Staging reset CI:** [Terraform Plan #42151756525](https://github.com/jcub-i0/anchorplane/actions/runs/42151756525) and [Static Analysis #42151756583](https://github.com/jcub-i0/anchorplane/actions/runs/42151756583) passed at `bb29498`. These are **not final release-candidate CI attestations**, and a passing Plan does not mean no changes or a deployed staging workload.
+- **Independent review and IAM validator correction:** Codex reviewed the 20-file diff from `v1.13.0` to `62a8ad1` with **0 BLOCKING / 2 NONBLOCKING** source findings. The reproducible IAM validator false-positive was corrected in [PR #947](https://github.com/jcub-i0/anchorplane/pull/947), separately reviewed without new blockers, and verified by [draft-PR Static Analysis #42160302824](https://github.com/jcub-i0/anchorplane/actions/runs/42160302824). [Post-merge Terraform Plan #42162580111](https://github.com/jcub-i0/anchorplane/actions/runs/42162580111) passed all six roots at `f212da3`. [Post-merge Static Analysis #42162580062](https://github.com/jcub-i0/anchorplane/actions/runs/42162580062) **passed** at `f212da3`. These historical CI results apply to their identified commits, not automatically to the final tagged release; inspect the corresponding final-candidate GitHub Actions runs.
 
 ### Limitations, Evidence Boundaries, and Release Qualification
 
@@ -68,7 +68,7 @@ This maintenance release does not constitute SOC 2 or ISO 27001 certification.
 - **Measurement boundaries:** Exact ECS task replacement timing, exact RDS/HTTP outage, independent restore-duration RTO, production-profile negative image rollout, and end-to-end evidence archive retrieval were **not** independently qualified. AWS CLI/local observations and public workflow runs have different evidentiary strength; do not treat one as the other.
 - **Retirement and costs:** Retirement of the Terraform-managed production-profile staging workload passed. A post-destroy inventory identified one final RDS snapshot (50 GiB allocated), two manually provisioned canary secrets, and one SSM hostname parameter; the maintainer later reported cleanup/disposition. **No independent subsequent residual-resource, snapshot/KMS-access, archive-retrieval, or cost audit is claimed.** The earlier development-profile residual-resource audit remains open. Account bootstrap and state stacks were retained.
 - **Release-candidate verification:** The release tag must point to a maintainer-approved commit with successful Terraform Plan across all six roots, Static Analysis, Docs Validation, and focused regression tests, verified at that SHA. Prior successful runs do not attest to a different commit. This release involves no new AWS deployment solely for documentation closeout.
-- **OIDC documentation residual:** `branches_plan_github` and `allow_pull_requests_plan_github` still imply trust restrictions they do not implement when Plan uses an environment OIDC subject; environment branch restrictions require independent GitHub Environment configuration. This pre-existing limitation remains tracked by [issue #925](https://github.com/jcub-i0/terraform-secure-baseline/issues/925), not a newly discovered unauthorized trust expansion.
+- **OIDC documentation residual:** `branches_plan_github` and `allow_pull_requests_plan_github` still imply trust restrictions they do not implement when Plan uses an environment OIDC subject; environment branch restrictions require independent GitHub Environment configuration. This pre-existing limitation remains tracked by [issue #925](https://github.com/jcub-i0/anchorplane/issues/925), not a newly discovered unauthorized trust expansion.
 - **IAM attestation boundary:** The hardened ECS execution-policy validator checks the generated inline-policy contract, **not** all effective IAM grants after SCPs, permission boundaries or external policies. The standalone ECS runtime module can use customer-supplied execution roles whose configuration is not necessarily in the integrated baseline validation contract.
 
 See the [production retirement runbook](docs/production-retirement.md) for retirement procedures. This release does not constitute SOC 2 or ISO 27001 certification.
@@ -77,7 +77,7 @@ See the [production retirement runbook](docs/production-retirement.md) for retir
 
 ## v1.13.0 — Recovery Assurance & Edge Protection
 
-v1.13.0 adds recoverability assurance, ALB traffic evidence, and optional HTTP threat protection to the existing sensitive-data SaaS baseline. This entry records the release change set and qualification evidence; consult [GitHub Releases](https://github.com/jcub-i0/terraform-secure-baseline/releases) for tag and publication status.
+v1.13.0 adds recoverability assurance, ALB traffic evidence, and optional HTTP threat protection to the existing sensitive-data SaaS baseline. This entry records the release change set and qualification evidence; consult [GitHub Releases](https://github.com/jcub-i0/anchorplane/releases) for tag and publication status.
 
 ### Added and Changed
 
@@ -85,14 +85,14 @@ v1.13.0 adds recoverability assurance, ALB traffic evidence, and optional HTTP t
 - **Protected ALB access logging:** A dedicated, optional SSE-S3 ALB access-log bucket provides versioning, public-access and ownership controls, lifecycle expiration, and constrained delivery/protection policies. Logging defaults **on** for a deployable ingress ALB in the production profile and **off** in development/minimal, subject to explicit overrides. Production retirement retains the approved staged destruction/disposition procedure.
 - **Optional AWS WAF:** One regional WAFv2 Web ACL can protect the existing shared HTTPS ALB. It includes AWS-managed Common Rule Set and Known Bad Inputs Rule Set (priorities 10 and 20), optional per-IP rate limiting over 300 seconds, default-Allow and group-level `count` / `enforce` modes. WAF is disabled by default; request sampling is also disabled by default. Neither an ALB nor WAF materializes for registered ECS services without a selected image digest and ingress configuration.
 - **Runtime evidence:** The existing **16-validator** workload suite conditionally inspects WAF outputs and the live ALB Web ACL association, group actions, metrics, sampling, and optional rate rule. Disabled WAF requires no WAF API calls. Existing CI validation structure is preserved; no new baseline validator or WAF-specific workflow step was added.
-- **Validation hardening:** [PR #919](https://github.com/jcub-i0/terraform-secure-baseline/pull/919) fixed omitted optional ALB outputs in the shared log-reader IAM validator and retirement preflight while preserving exact policy checks; the existing Static Analysis job now checks executable permissions for all 16 validators. [PR #920](https://github.com/jcub-i0/terraform-secure-baseline/pull/920) strengthened WAF readback to reject unexpected managed-rule and rate-rule scope-down restrictions, with offline positive/negative regression tests. Neither correction changes Terraform-managed resources.
+- **Validation hardening:** [PR #919](https://github.com/jcub-i0/anchorplane/pull/919) fixed omitted optional ALB outputs in the shared log-reader IAM validator and retirement preflight while preserving exact policy checks; the existing Static Analysis job now checks executable permissions for all 16 validators. [PR #920](https://github.com/jcub-i0/anchorplane/pull/920) strengthened WAF readback to reject unexpected managed-rule and rate-rule scope-down restrictions, with offline positive/negative regression tests. Neither correction changes Terraform-managed resources.
 
 ### Qualification Evidence
 
-- **RDS restore validation:** Live tests in disposable `dev` on 2026-10-24–25 verified a private, isolated RDS restore and all three synthetic SQL canary records. AWS Backup reported successful validation and cleanup; the opt-in strict qualifier accepted the job. A deliberately corrupted snapshot then produced `WORKER_SYNTHETIC_CANARY_MISMATCH`, failed validation, successful cleanup, and a nonzero strict-qualification exit. The [positive-path baseline evidence export #40153194720](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/40153194720) passed **16/16 validators**; negative-path job, alarm, and strict-validator outputs were separately inspected through the AWS CLI. The failed-validation alarm invoked SecOps SNS, but recipient delivery of that actual notification was not separately confirmed. [Protected dev Destroy #40163291473](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/40163291473) succeeded after both tests. This establishes the tested canary contract, not application-level recovery or an RTO/RPO guarantee.
-- **ALB access logging:** Real HTTPS requests were retrieved from a delivered `.log.gz` S3 access-log object; [staging baseline validation #40796511254](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/40796511254) passed 16/16.
-- **AWS WAF:** [Staging baseline evidence #41157394879](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41157394879) passed 16/16, including WAF drift checks. The same synthetic managed-rule match was sampled as `COUNT` (HTTP 200) and, after reviewed enforcement, `BLOCK` (HTTP 403), while benign traffic remained HTTP 200. [Protected staging Destroy #41160908973](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41160908973) succeeded (**298 destroyed**); the operator confirmed the workload state was empty. The canonical staging image digest is again `null`.
-- **Independent review and CI:** Independent read-only reviews identified three findings: the changed dev-root profile default was explicitly accepted; the missing-ALB-output defect and WAF scope-down drift gap were corrected in [#919](https://github.com/jcub-i0/terraform-secure-baseline/pull/919) and [#920](https://github.com/jcub-i0/terraform-secure-baseline/pull/920), respectively. Their focused regression tests and CI passed. At reviewed commit [`c8dbf93`](https://github.com/jcub-i0/terraform-secure-baseline/commit/c8dbf93df76cc7a2fca4e4e6a8fb20e7e6290650), [Terraform Static Analysis #41170851188](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41170851188), [Terraform Plan #41170851209](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41170851209) across all six matrix roots, and [Docs Validation #41170851227](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/41170851227) passed. Passing plans are not no-change or deployment claims. Earlier live evidence is **not** relabeled as a new test on later commits, and these CI results apply to the recorded commit rather than subsequent documentation edits.
+- **RDS restore validation:** Live tests in disposable `dev` on 2026-10-24–25 verified a private, isolated RDS restore and all three synthetic SQL canary records. AWS Backup reported successful validation and cleanup; the opt-in strict qualifier accepted the job. A deliberately corrupted snapshot then produced `WORKER_SYNTHETIC_CANARY_MISMATCH`, failed validation, successful cleanup, and a nonzero strict-qualification exit. The [positive-path baseline evidence export #40153194720](https://github.com/jcub-i0/anchorplane/actions/runs/40153194720) passed **16/16 validators**; negative-path job, alarm, and strict-validator outputs were separately inspected through the AWS CLI. The failed-validation alarm invoked SecOps SNS, but recipient delivery of that actual notification was not separately confirmed. [Protected dev Destroy #40163291473](https://github.com/jcub-i0/anchorplane/actions/runs/40163291473) succeeded after both tests. This establishes the tested canary contract, not application-level recovery or an RTO/RPO guarantee.
+- **ALB access logging:** Real HTTPS requests were retrieved from a delivered `.log.gz` S3 access-log object; [staging baseline validation #40796511254](https://github.com/jcub-i0/anchorplane/actions/runs/40796511254) passed 16/16.
+- **AWS WAF:** [Staging baseline evidence #41157394879](https://github.com/jcub-i0/anchorplane/actions/runs/41157394879) passed 16/16, including WAF drift checks. The same synthetic managed-rule match was sampled as `COUNT` (HTTP 200) and, after reviewed enforcement, `BLOCK` (HTTP 403), while benign traffic remained HTTP 200. [Protected staging Destroy #41160908973](https://github.com/jcub-i0/anchorplane/actions/runs/41160908973) succeeded (**298 destroyed**); the operator confirmed the workload state was empty. The canonical staging image digest is again `null`.
+- **Independent review and CI:** Independent read-only reviews identified three findings: the changed dev-root profile default was explicitly accepted; the missing-ALB-output defect and WAF scope-down drift gap were corrected in [#919](https://github.com/jcub-i0/anchorplane/pull/919) and [#920](https://github.com/jcub-i0/anchorplane/pull/920), respectively. Their focused regression tests and CI passed. At reviewed commit [`c8dbf93`](https://github.com/jcub-i0/anchorplane/commit/c8dbf93df76cc7a2fca4e4e6a8fb20e7e6290650), [Terraform Static Analysis #41170851188](https://github.com/jcub-i0/anchorplane/actions/runs/41170851188), [Terraform Plan #41170851209](https://github.com/jcub-i0/anchorplane/actions/runs/41170851209) across all six matrix roots, and [Docs Validation #41170851227](https://github.com/jcub-i0/anchorplane/actions/runs/41170851227) passed. Passing plans are not no-change or deployment claims. Earlier live evidence is **not** relabeled as a new test on later commits, and these CI results apply to the recorded commit rather than subsequent documentation edits.
 
 Workload-local evidence was subject to teardown. Durable off-platform preservation of the failed restore validation outputs, delivered ALB access log, and WAF behavior evidence was not independently verified; preserve required artifacts privately. The recorded staging post-destroy workload state was operator-confirmed, and retained manual snapshots/recovery points require separate review. Automated baseline exports establish configuration checks, not independently repeated SQL, HTTP log-delivery, or WAF Count/Block tests.
 
@@ -169,7 +169,7 @@ Publication metadata and reviewer approval are separate from this change record.
   A separate optional-intent output is checked if supplied, but is not emitted by
   the current roots; validation therefore does not compare unapplied input intent.
 - **53 offline cases** (13 task IAM, 18 container health, 22 VPC endpoint) passed in
-  [Static Analysis run 39368786319](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/39368786319)
+  [Static Analysis run 39368786319](https://github.com/jcub-i0/anchorplane/actions/runs/39368786319)
   at `7002a421`. Terraform validation/TFLint and Checkov report-integrity checks
   succeeded; this is not a zero-finding security assessment. The regression run skipped Terraform Plan.
 - Container health checks in dev recorded a healthy running application container
@@ -314,7 +314,7 @@ is not proof of publication; CI success alone is not production qualification.
   hashes to its manifest. Apply verifies the manifest and restores those ZIPs
   on its separate runner before applying the saved plan; no new plan or separate
   Apply-side archive build is introduced. This fixes missing local ZIPs during
-  saved-plan application. (#855, #856) [#862](https://github.com/jcub-i0/terraform-secure-baseline/pull/862)
+  saved-plan application. (#855, #856) [#862](https://github.com/jcub-i0/anchorplane/pull/862)
   subsequently replaced the managed archives with `data.archive_file` data sources so all
   three ZIPs are generated during planning, including from fresh state, before
   the workflow bundles them.
@@ -327,7 +327,7 @@ is not proof of publication; CI success alone is not production qualification.
   scaling, health-alarm, and GuardDuty runtime capabilities predate this patch.
   Temporary digest selection and disabled ingress were restored to the original
   null-digest, optional-ingress sample by #861. (#835, #850, #853, #854, #861)
-- **Application base image:** [#863](https://github.com/jcub-i0/terraform-secure-baseline/pull/863)
+- **Application base image:** [#863](https://github.com/jcub-i0/anchorplane/pull/863)
   changed the minimal HTTP application's Alpine base image from Amazon ECR
   Public to Docker Hub, resolving the ECR Public HTTP 429 failures encountered
   during production image publication.
@@ -393,43 +393,43 @@ is not proof of publication; CI success alone is not production qualification.
 ### Validation Evidence
 
 - **Production lifecycle (October 16, 2026):**
-  [Fresh Apply run 38928131042](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38928131042)
+  [Fresh Apply run 38928131042](https://github.com/jcub-i0/anchorplane/actions/runs/38928131042)
   at `62a0ae8107fe82abb4a5f7d10b70a175d15bbc9a` (#862) passed with
   **312 added, 0 changed, 0 destroyed**; the Apply log confirms all three Lambda
   ZIP checksums `OK`.
-  [Publication run 38936199393](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38936199393)
+  [Publication run 38936199393](https://github.com/jcub-i0/anchorplane/actions/runs/38936199393)
   passed from source `de00f93fabca5f6591766c0ae63b7dc7bd0936d3` (#863), resolving
   `sha256:b0fab9cf198b8503b1f2909f8415a0a7d947c569d578e7feefc7d9d2ceebc6a1`
   for `tf-secure-baseline-prod-test` and generating
-  [#864](https://github.com/jcub-i0/terraform-secure-baseline/pull/864).
-  [Application Apply run 38939703297](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38939703297)
+  [#864](https://github.com/jcub-i0/anchorplane/pull/864).
+  [Application Apply run 38939703297](https://github.com/jcub-i0/anchorplane/actions/runs/38939703297)
   passed at `4598219b31c9f904ec3e644523c24c699d364c15` with **21 added, 2 changed,
   0 destroyed**.
-  [Production baseline evidence run 38942204719](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38942204719)
+  [Production baseline evidence run 38942204719](https://github.com/jcub-i0/anchorplane/actions/runs/38942204719)
   at `4598219b31c9f904ec3e644523c24c699d364c15` retained artifact
   `baseline-validation-prod-38942204719-1` (ID `12063493033`), recording
   **16/16 PASS, 0 failures** at **2026-10-16T17:46:25Z**, including three Fargate
   tasks, three running GuardDuty agents, healthy runtime coverage, ALB, and
   operational alarms.
-  [Retirement Stage 1 run 38943444739](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38943444739)
+  [Retirement Stage 1 run 38943444739](https://github.com/jcub-i0/anchorplane/actions/runs/38943444739)
   passed with **0 added, 5 changed, 0 destroyed**, and
-  [Destroy run 38944960317](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38944960317)
+  [Destroy run 38944960317](https://github.com/jcub-i0/anchorplane/actions/runs/38944960317)
   passed with **333 resources destroyed**, both at the same `4598219b` revision.
   The production workload was intentionally destroyed; these results do not
   imply active infrastructure. After retirement deleted the qualification
-  image, [#866](https://github.com/jcub-i0/terraform-secure-baseline/pull/866)
+  image, [#866](https://github.com/jcub-i0/anchorplane/pull/866)
   (`3fa42a7131a5571b85641a2da4423f62899eaa3e`) restored only the production
   sample's `image_digest` to `null`, preserving its registered service settings.
-- **Historical deployment:** [Publication run 38669309326](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38669309326)
+- **Historical deployment:** [Publication run 38669309326](https://github.com/jcub-i0/anchorplane/actions/runs/38669309326)
   generated #853 from source `78b989de47decf801e2e497dabd86f16bb299461`, selecting
   `sha256:24a0c180dd0325ee56870c040be565e152a3bf035011ace67363009c0be526ec`
   for `tf-secure-baseline-dev-test`.
-  [Terraform Apply run 38675095713](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38675095713)
+  [Terraform Apply run 38675095713](https://github.com/jcub-i0/anchorplane/actions/runs/38675095713)
   succeeded on October 15 at `717823ec1a187d3a2beca9a32fc670e90ca45d45`, after
   the ZIP-handoff fix. Its retained Apply log reports all three ZIP checksums
   `OK` and `0 added, 0 changed, 0 destroyed`. This successful convergence run is
   distinct from the subsequent validation revision.
-- **Retained workload evidence:** [Baseline evidence run 38680334147](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38680334147)
+- **Retained workload evidence:** [Baseline evidence run 38680334147](https://github.com/jcub-i0/anchorplane/actions/runs/38680334147)
   succeeded using GitHub OIDC at
   `c3bc2e6cef839559c9cdf678bcb972890344fec8`. Artifact
   `baseline-validation-dev-38680334147-1` records **16/16 PASS, 0 failures** at
@@ -456,12 +456,12 @@ is not proof of publication; CI success alone is not production qualification.
   reconciliation and later zero-change planning. Source preserves the separate
   remediation rule/configuration; the retained baseline report does not prove
   the exact deleted rule identity or execution of automatic remediation.
-  Earlier SSM remediation success reported in [#835](https://github.com/jcub-i0/terraform-secure-baseline/pull/835)
+  Earlier SSM remediation success reported in [#835](https://github.com/jcub-i0/anchorplane/pull/835)
   (October 10, execution `a211cbca-2b60-4455-aa84-17cb5f2c622d`) retains that
   original provenance, not final-candidate retest status.
-- **Static analysis:** [Candidate scan 38682111443](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38682111443)
+- **Static analysis:** [Candidate scan 38682111443](https://github.com/jcub-i0/anchorplane/actions/runs/38682111443)
   at `dc16feeb912c03c6eb3413a34654ffae1284674b` and
-  [main scan 38681959140](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/38681959140)
+  [main scan 38681959140](https://github.com/jcub-i0/anchorplane/actions/runs/38681959140)
   at `4aac66a71153d5afa2c70a568f1d46fdcef8dd48`, both October 15, retained
   matching Checkov `3.3.26` results in `ci-evidence`,
   `repository/checkov.json`: Terraform **915 passed / 23 failed / 29 skipped**
@@ -484,7 +484,7 @@ is not proof of publication; CI success alone is not production qualification.
   quarantine SG, configurable Container Insights/Fargate values, and disabled
   minimal-profile Config recording. Workflow dispatch exceptions retain
   operator/evidence inputs. Skips do not establish runtime effectiveness.
-- **Remaining findings:** [#688](https://github.com/jcub-i0/terraform-secure-baseline/issues/688)
+- **Remaining findings:** [#688](https://github.com/jcub-i0/anchorplane/issues/688)
   remains open for WAF, ALB access logs, RDS query logging/IAM authentication,
   secret rotation, Lambda code signing, S3 access logs/notifications/replication,
   CloudTrail SNS, Network Firewall CMKs, and outstanding KMS-policy/AZ-discovery
@@ -503,7 +503,7 @@ is not proof of publication; CI success alone is not production qualification.
   Neither these results nor the configured controls establish zero residual
   risk, immutable retention, guaranteed recovery, or SOC 2 / ISO 27001
   certification. Scope decisions are tracked in
-  [#840](https://github.com/jcub-i0/terraform-secure-baseline/issues/840).
+  [#840](https://github.com/jcub-i0/anchorplane/issues/840).
 
 ## v1.11.0 — Production Resilience and Operator Contracts
 

@@ -1,8 +1,8 @@
-# Adoption Guide - tf-secure-baseline
+# Adoption Guide - Anchorplane
 
 ## Purpose
 
-This guide helps teams determine when and how to adopt `tf-secure-baseline`.
+This guide helps teams determine when and how to adopt Anchorplane.
 
 It explains:
 
@@ -38,7 +38,7 @@ and ownership of client-specific changes in the relevant agreement.
 
 ## Intended Audience
 
-`tf-secure-baseline` is designed for teams that need a secure AWS foundation without building every control from scratch.
+Anchorplane is designed for teams that need a secure AWS foundation without building every control from scratch.
 
 It is especially useful for:
 
@@ -251,7 +251,7 @@ It provides technical cloud security foundations that should be paired with orga
 
 ## Baseline, Not One-Size-Fits-All
 
-`tf-secure-baseline` is intended to be a **secure starting point**, not a universal product that fits every organization without changes.
+Anchorplane is intended to be a **secure starting point**, not a universal product that fits every organization without changes.
 
 It provides opinionated defaults for common SaaS security needs, but every organization should review and adapt the baseline based on:
 
@@ -445,7 +445,7 @@ Review the [quickstart](quickstart.md), [IAM reference](../modules/iam/README.md
 
 | Decision | Implementation boundary to review |
 |---|---|
-| Privileged access | Apply attaches `AdministratorAccess`; Plan can write state and read selected secrets. Environment subjects do not themselves configure GitHub reviewers or branch restrictions. |
+| Privileged access | Apply attaches `AdministratorAccess`. Plan can write and delete state lockfiles and read selected secrets. Environment subjects do not themselves configure GitHub reviewers or branch restrictions. |
 | Human recovery access | Identity Center and automation derive matching prefixed bus ARNs. The workload bus policy restricts `custom.rollback` publication to matching Operator role ARNs and explicitly denies other publishers. Approver/ticket payload fields remain unauthenticated; verify group assignments, effective access, and operational approval evidence. |
 | Automatic isolation | All three supplied workload roots default `isolation_allowed` to true; reusable compute defaults false. Choose explicitly before deployment and verify the live tags. |
 | Retention and exit | Logs have Object Lock disabled; `force_destroy` is false in normal production but true during approved retirement. The final destroy can purge logs, and workload keys still lack production destruction guards. Preserve records and usable keys outside teardown scope. |
@@ -736,7 +736,7 @@ Common customization areas include:
 - Deployment profile per environment
 - Egress mode per environment
 - SecOps email recipients
-- GitHub organization and repository names
+- GitHub owner login, repository name and both immutable numeric IDs for [OIDC trust](../modules/platform_github_iam/README.md#oidc-trust-selection)
 - IAM Identity Center groups
 - Permission set behavior
 - Central Security Hub CSPM policy/standard selection
@@ -811,7 +811,7 @@ Before adopting this baseline, answer the following questions:
 ### Terraform State Strategy
 
 - What bucket name will each workload, control-plane, and security-operations state stack use?
-- What distinct object key will each Terraform root use?
+- Does each root use its assigned [object key](architecture-overview.md#remote-state-layout) in the correct account bucket?
 - Who is authorized through `bucket_admin_principals`?
 - Where will migration backups be retained?
 - Who is responsible for running and approving state-stack migration?
@@ -873,7 +873,7 @@ administrator as proof that the restricted persona works.
 - Are application deployment and validation/evidence treated as separate post-merge stages?
 - Are static AWS keys prohibited for CI/CD?
 
-Plan/Apply role names are not permission limits. Review Plan's state-write/secret
+Plan/Apply role names are not permission limits. Review Plan's lockfile and secret
 access and Apply's administrator policy. Verify actual GitHub Environment and
 branch protections separately from OIDC trust. Keep source-mutation permissions
 separate from AWS publication credentials and protect saved-plan artifacts.
@@ -998,7 +998,7 @@ The repository tracks `backend.tf.migrated.example`, while the active runtime `b
 
 Before adopting the baseline for a client or another organization:
 
-- Customize every state-stack backend template for the intended bucket, key, and region.
+- Match each state template and its dependent backends to the intended bucket and Region. The workload cleanup helpers require `<cloud_name>-<env>-state` with `bootstrap/backend.tfstate`, `bootstrap/account.tfstate` and `foundation.tfstate`. Keep application state separate.
 - Set `EXPECTED_ACCOUNT_ID` during migration.
 - Retain the external pre- and post-migration backups.
 - Record the full `tf_state_bucket_cmk_arn` output for each account. Export the matching value as `TF_VAR_tf_state_bucket_cmk_arn` before [local S3 backend initialization](../scripts/bootstrap/README.md#initialize-an-existing-s3-backend) and verify the migration with `--verify-only`.
@@ -1025,7 +1025,7 @@ The release/PR job has the opposite authority boundary: GitHub `contents: write`
 
 The standalone Terraform Plan workflow and Terraform Apply's internal Plan job are distinct. The protected Apply job consumes only the saved plan produced inside the same Apply workflow run, after checksum/metadata verification.
 
-Automated workload bootstrap validation checks its implemented Plan/Apply state/KMS relationships and the Image Publisher role when its Terraform output is present; it is not a complete effective-access or GitHub-protection audit. For publisher-enabled deployment/client evidence, require it explicitly with `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true` and supply the exact expected repository/branch set so trust and ECR policy scope are checked against the Terraform contract.
+Automated workload bootstrap validation checks its implemented Plan/Apply state/KMS relationships and the Image Publisher role when its Terraform output is present; it is not a complete effective-access or GitHub-protection audit. For publisher-enabled deployment/client evidence, require it explicitly with `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true` and supply the exact owner and repository names, both IDs and the approved branch list so trust and ECR policy scope are checked against the Terraform contract.
 
 Modify workload account stacks carefully and reconcile them when required. Do not destroy account/OIDC stacks before the infrastructure that depends on their roles.
 
@@ -1257,7 +1257,7 @@ Extensions should preserve the core design principles:
 
 ## Summary
 
-`tf-secure-baseline` is a candidate foundation for authorized teams whose AWS architecture, operating capabilities, and risk requirements fit the implemented model.
+Anchorplane is a candidate foundation for authorized teams whose AWS architecture, operating capabilities, and risk requirements fit the implemented model.
 
 It provides implementation patterns for:
 

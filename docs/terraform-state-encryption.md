@@ -18,19 +18,21 @@ the account, bucket, Region, object key and workspace unchanged.
 
 ## Verify an existing backend
 
-Use an authenticated shell. Set `EXPECTED_ACCOUNT_ID`, `STATE_BUCKET`, `STATE_REGION`
-and `TF_VAR_tf_state_bucket_cmk_arn` from the verified target. Set `STATE_KEY` to
-the exact object key for one root. The example below reads metadata only.
+The bucket identifies the account and the object key identifies the Terraform root. In the `default` workspace, all five accounts use `bootstrap/backend.tfstate` for the migrated state root and `bootstrap/account.tfstate` for the account root. The table lists the additional keys for each bucket.
 
-| Account | Default-workspace state keys |
-| --- | --- |
-| Each of `dev`, `staging`, `prod` | `bootstrap/state/<env>.tfstate`, `bootstrap/account/<env>.tfstate`, `baseline/<env>.tfstate` |
-| Dev application | `applications/synthetic/dev.tfstate` |
-| Control plane | `control-plane/state.tfstate`, `control-plane/account.tfstate`, `control-plane/organizations.tfstate`, `control-plane/identity-center.tfstate` |
-| Security operations | `security-operations/state.tfstate`, `security-operations/account.tfstate`, `security-operation/security-services.tfstate` |
+| Account | Configured bucket | Additional object keys |
+| --- | --- | --- |
+| Dev | `anchorplane-dev-state` | `foundation.tfstate`, `applications/synthetic.tfstate` |
+| Staging | `anchorplane-staging-state` | `foundation.tfstate` |
+| Prod | `anchorplane-prod-state` | `foundation.tfstate` |
+| Control plane | `anchorplane-control-plane-state` | `bootstrap/organizations.tfstate`, `bootstrap/identity-center.tfstate` |
+| Security operations | `anchorplane-security-operations-state` | `bootstrap/security-services.tfstate` |
 
-The singular `security-operation/` prefix is intentional for the existing
-[security services backend](../bootstrap/security_operations/security_services/backend.tf).
+These are the [tracked backend locations](architecture-overview.md#remote-state-layout). The [synthetic application](../applications/synthetic/dev/README.md#initialize-the-application-backend) receives the dev bucket during initialization. Its state and lock are independent of the foundation.
+
+**Before initializing an existing deployment**, confirm the actual bucket, Region, object key and workspace with the state owner. Changing a template or running `init -reconfigure` does not move state. Stop if the recorded location differs from the configuration. An unused key can make an existing deployment appear empty.
+
+In an authenticated shell, set `EXPECTED_ACCOUNT_ID`, `STATE_BUCKET`, `STATE_REGION` and `TF_VAR_tf_state_bucket_cmk_arn` from the verified target. Set `STATE_KEY` to the exact S3 object key for one root. The following command reads metadata only.
 
 ```bash
 (
@@ -62,7 +64,7 @@ The [state module](../modules/state/README.md#noncurrent-version-retention) alwa
 aborts incomplete multipart uploads after seven days. By default,
 `noncurrent_version_retention_days = null` leaves completed versions alone.
 The owner selected **seven days** for the five qualification accounts in
-[#1069](https://github.com/jcub-i0/terraform-secure-baseline/issues/1069).
+[#1069](https://github.com/jcub-i0/anchorplane/issues/1069).
 Each account must opt in separately. Choose a window that meets your own
 recovery needs.
 
@@ -127,7 +129,7 @@ current object still reports `AES256`, review the correction separately.
 
 ## Qualification record for #979
 
-The 2026-12-24 read-only inventory for [#979](https://github.com/jcub-i0/terraform-secure-baseline/issues/979)
+The 2026-12-24 read-only inventory for [#979](https://github.com/jcub-i0/anchorplane/issues/979)
 covered five accounts. All 17 configured current objects and the newest retained
 lock for each used the intended account CMK. All five buckets had versioning,
 the expected encryption defaults and both write denies. No current locks remained.

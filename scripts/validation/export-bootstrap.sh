@@ -9,14 +9,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 # This layer has its own regional scope; do not infer it from workload state.
 [[ -n "${AWS_REGION:-}" ]] || fail "AWS_REGION must be explicitly set for bootstrap validation."
 export AWS_REGION
 export AWS_DEFAULT_REGION="$AWS_REGION"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
-EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
 
 REQUIRE_BOOTSTRAP_GITHUB_OIDC="${REQUIRE_BOOTSTRAP_GITHUB_OIDC:-true}"
 REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE="${REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE:-true}"
@@ -25,8 +24,6 @@ STRICT_WORKLOAD_CMK_POLICY_CHECKS="${STRICT_WORKLOAD_CMK_POLICY_CHECKS:-true}"
 REQUIRE_STATE_STACK_REMOTE="${REQUIRE_STATE_STACK_REMOTE:-false}"
 STRICT_GITHUB_SUBJECT_CHECKS="${STRICT_GITHUB_SUBJECT_CHECKS:-true}"
 
-EXPECTED_GITHUB_PLAN_SUBJECT="${EXPECTED_GITHUB_PLAN_SUBJECT:-}"
-EXPECTED_GITHUB_APPLY_SUBJECT="${EXPECTED_GITHUB_APPLY_SUBJECT:-}"
 EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES="${EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES:-}"
 if [[ -z "$EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES" ]]; then
   EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES="${BRANCHES_IMAGE_PUBLISHER_GITHUB:-[\"main\"]}"
@@ -81,11 +78,8 @@ else
   AWS_CREDENTIAL_SOURCE="AWS default credential chain"
 fi
 
-# Derive GitHub OIDC trust subjects when the repository is known.
-if [[ -n "$EXPECTED_GITHUB_REPOSITORY" ]]; then
-  EXPECTED_GITHUB_PLAN_SUBJECT="${EXPECTED_GITHUB_PLAN_SUBJECT:-repo:${EXPECTED_GITHUB_REPOSITORY}:environment:${ENV_NAME}-plan}"
-  EXPECTED_GITHUB_APPLY_SUBJECT="${EXPECTED_GITHUB_APPLY_SUBJECT:-repo:${EXPECTED_GITHUB_REPOSITORY}:environment:${ENV_NAME}}"
-fi
+resolve_github_oidc_expectations "$ENV_NAME" "$REQUIRE_BOOTSTRAP_GITHUB_OIDC" \
+  "${EXPECTED_GITHUB_PLAN_SUBJECT:-}" "${EXPECTED_GITHUB_APPLY_SUBJECT:-}"
 
 # Keep report metadata and the child validator aligned.
 export AWS_REGION
@@ -93,6 +87,8 @@ export CLOUD_NAME
 export NAME_PREFIX
 export EXPECTED_ACCOUNT_ID
 export EXPECTED_GITHUB_REPOSITORY
+export EXPECTED_GITHUB_REPOSITORY_OWNER_ID
+export EXPECTED_GITHUB_REPOSITORY_ID
 export REQUIRE_BOOTSTRAP_GITHUB_OIDC
 export REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE
 export REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE
@@ -154,14 +150,16 @@ info "AWS credential source: ${AWS_CREDENTIAL_SOURCE}"
 info "AWS_REGION: ${AWS_REGION}"
 info "EXPECTED_ACCOUNT_ID: ${EXPECTED_ACCOUNT_ID:-<not set>}"
 info "EXPECTED_GITHUB_REPOSITORY: ${EXPECTED_GITHUB_REPOSITORY:-<not set>}"
+info "EXPECTED_GITHUB_REPOSITORY_OWNER_ID: ${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:-<not set>}"
+info "EXPECTED_GITHUB_REPOSITORY_ID: ${EXPECTED_GITHUB_REPOSITORY_ID:-<not set>}"
 info "REQUIRE_BOOTSTRAP_GITHUB_OIDC: ${REQUIRE_BOOTSTRAP_GITHUB_OIDC}"
 info "REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE: ${REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE}"
 info "REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE: ${REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE}"
 info "STRICT_WORKLOAD_CMK_POLICY_CHECKS: ${STRICT_WORKLOAD_CMK_POLICY_CHECKS}"
 info "REQUIRE_STATE_STACK_REMOTE: ${REQUIRE_STATE_STACK_REMOTE}"
 info "STRICT_GITHUB_SUBJECT_CHECKS: ${STRICT_GITHUB_SUBJECT_CHECKS}"
-info "EXPECTED_GITHUB_PLAN_SUBJECT: ${EXPECTED_GITHUB_PLAN_SUBJECT:-<derived by validate-bootstrap.sh when repository is set>}"
-info "EXPECTED_GITHUB_APPLY_SUBJECT: ${EXPECTED_GITHUB_APPLY_SUBJECT:-<derived by validate-bootstrap.sh when repository is set>}"
+info "EXPECTED_GITHUB_PLAN_SUBJECT: ${EXPECTED_GITHUB_PLAN_SUBJECT:-<not set>}"
+info "EXPECTED_GITHUB_APPLY_SUBJECT: ${EXPECTED_GITHUB_APPLY_SUBJECT:-<not set>}"
 info "EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES: ${EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES}"
 info "Validation time: ${VALIDATION_TIME}"
 
@@ -247,6 +245,8 @@ jq -n \
   --arg aws_account_id "$AWS_ACCOUNT_ID" \
   --arg expected_account_id "$EXPECTED_ACCOUNT_ID" \
   --arg expected_github_repository "$EXPECTED_GITHUB_REPOSITORY" \
+  --arg expected_github_repository_owner_id "$EXPECTED_GITHUB_REPOSITORY_OWNER_ID" \
+  --arg expected_github_repository_id "$EXPECTED_GITHUB_REPOSITORY_ID" \
   --arg expected_github_plan_subject "$EXPECTED_GITHUB_PLAN_SUBJECT" \
   --arg expected_github_apply_subject "$EXPECTED_GITHUB_APPLY_SUBJECT" \
   --arg require_bootstrap_github_oidc "$REQUIRE_BOOTSTRAP_GITHUB_OIDC" \
@@ -275,6 +275,8 @@ jq -n \
     aws_account_id: $aws_account_id,
     expected_account_id: $expected_account_id,
     expected_github_repository: $expected_github_repository,
+    expected_github_repository_owner_id: $expected_github_repository_owner_id,
+    expected_github_repository_id: $expected_github_repository_id,
     expected_github_plan_subject: $expected_github_plan_subject,
     expected_github_apply_subject: $expected_github_apply_subject,
     require_bootstrap_github_oidc: $require_bootstrap_github_oidc,
@@ -388,6 +390,8 @@ section "Generating Markdown summary"
   echo "| AWS Account ID | ${AWS_ACCOUNT_ID} |"
   echo "| Expected Account ID | \`${EXPECTED_ACCOUNT_ID:-not configured}\` |"
   echo "| Expected GitHub Repository | \`${EXPECTED_GITHUB_REPOSITORY:-not configured}\` |"
+  echo "| Expected GitHub Owner ID | \`${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:-not configured}\` |"
+  echo "| Expected GitHub Repository ID | \`${EXPECTED_GITHUB_REPOSITORY_ID:-not configured}\` |"
   echo "| Expected GitHub Plan Subject | \`${EXPECTED_GITHUB_PLAN_SUBJECT:-not configured}\` |"
   echo "| Expected GitHub Apply Subject | \`${EXPECTED_GITHUB_APPLY_SUBJECT:-not configured}\` |"
   echo "| Require Bootstrap GitHub OIDC | ${REQUIRE_BOOTSTRAP_GITHUB_OIDC} |"
@@ -435,7 +439,7 @@ section "Generating Markdown summary"
   echo "- Image Publisher ECR publication/query policy contract when the role is enabled"
   echo "- Image Publisher repository scope limited to \`${NAME_PREFIX}-*\` when the role is enabled"
   echo "- Image Publisher authority boundary excluding Terraform state, ECS, IAM, and general AWS administration when the role is enabled"
-  echo "- GitHub repository trust conditions"
+  echo "- Immutable GitHub repository identity in trust conditions"
   echo "- GitHub environment subject conditions"
   echo "- GitHub role access to state bucket resources"
   echo "- GitHub role access to \`.tflock\` objects"

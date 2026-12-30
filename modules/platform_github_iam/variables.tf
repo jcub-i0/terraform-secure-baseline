@@ -23,13 +23,35 @@ variable "account_id" {
 }
 
 variable "owner_github" {
-  description = "GitHub organization or username (repo owner)"
+  description = "GitHub organization or username (repository owner)"
   type        = string
+}
+
+variable "owner_id_github" {
+  description = "Immutable numeric GitHub repository owner ID"
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[1-9][0-9]*$", var.owner_id_github))
+    error_message = "owner_id_github must be a positive decimal GitHub owner ID."
+  }
 }
 
 variable "repo_github" {
   description = "GitHub repository name"
   type        = string
+}
+
+variable "repo_id_github" {
+  description = "Immutable numeric GitHub repository ID"
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[1-9][0-9]*$", var.repo_id_github))
+    error_message = "repo_id_github must be a positive decimal GitHub repository ID."
+  }
 }
 
 variable "tf_state_bucket_arn" {

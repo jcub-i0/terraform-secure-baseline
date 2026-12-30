@@ -1,8 +1,8 @@
-# ISO 27001 Control Mapping - tf-secure-baseline
+# ISO 27001 Control Mapping - Anchorplane
 
 ## Purpose
 
-This document describes how `tf-secure-baseline` infrastructure controls align with selected **ISO/IEC 27001:2022 Annex A** control themes.
+This document describes how Anchorplane infrastructure controls align with selected **ISO/IEC 27001:2022 Annex A** control themes.
 
 The baseline is designed to support ISO 27001 readiness by implementing technical safeguards across AWS environments that handle sensitive data, such as PII.
 
@@ -14,7 +14,7 @@ It demonstrates how deployed infrastructure controls can support ISO 27001-align
 
 ## Scope
 
-This document focuses on infrastructure-level technical controls implemented by `tf-secure-baseline`.
+This document focuses on infrastructure-level technical controls implemented by Anchorplane.
 
 Covered areas include:
 
@@ -66,7 +66,7 @@ A.7 Physical controls
 A.8 Technological controls
 ```
 
-`tf-secure-baseline` primarily supports selected **A.5 Organizational** and **A.8 Technological** control themes.
+Anchorplane primarily supports selected **A.5 Organizational** and **A.8 Technological** control themes.
 
 It provides limited or indirect support for people and physical controls because those areas are mostly organizational and procedural rather than Terraform/AWS infrastructure controls.
 
@@ -143,7 +143,7 @@ A.5.15 expects access to information and associated assets to be controlled base
 The [Identity Center](../../modules/identity_center/main.tf),
 [OIDC](../../modules/platform_github_iam/main.tf), and network-policy resources provide
 access mechanisms, not a uniform least-privilege guarantee. Apply and the central
-administrator attach `AdministratorAccess`; Plan also has custom state-write and
+administrator attach `AdministratorAccess`; Plan also has lockfile write/delete and
 selected secret permissions. The Operator rollback publisher boundary is implemented in the bus resource policy; effective assignments, approval, and positive/negative access still require verification.
 
 Review actual principals, policies, membership, trust subjects, allowed/denied
@@ -232,9 +232,11 @@ A.5.18 expects access rights to be provisioned, reviewed, modified, and removed 
 ### Narrative
 
 Separate Plan, Apply, Publisher, and GitHub-only PR jobs make authority reviewable.
-They do not alone establish approved rights or separation of duties. Plan trusts
-an Environment subject; Apply selects Environment or branch subjects, not both as
-an AND condition. Actual GitHub reviewer/branch protections are separately managed.
+Role separation alone does not establish approved rights or separation of duties.
+Review each OIDC subject against the approved owner and repository names and
+both immutable GitHub IDs. Plan trusts an Environment subject. Apply selects
+an Environment or a list of branches. Publisher trusts exact branch subjects.
+Verify GitHub reviewer and branch protections separately.
 
 The [persona module](../../modules/identity_center/main.tf) includes
 `AdministratorAccess` and an Operator policy for scoped rollback-event publication.
@@ -267,7 +269,7 @@ A.5.23 addresses establishing and managing information security for cloud servic
 
 ### Narrative
 
-`tf-secure-baseline` supports secure AWS usage by providing repeatable Terraform patterns for access, networking, logging, monitoring, encryption, and incident response.
+Anchorplane supports secure AWS usage by providing repeatable Terraform patterns for access, networking, logging, monitoring, encryption, and incident response.
 
 It helps define a secure cloud operating baseline but does not replace cloud governance policies, vendor reviews, or contractual controls.
 
@@ -636,8 +638,8 @@ A.8.2 addresses restricting and managing privileged access rights.
 
 Review actual policies rather than assuming least privilege from environment or
 role names. Apply and central Administrator are broadly privileged; Plan can write
-state and read selected secrets. Lambda response roles grant selected EC2 actions
-on wildcard resources without tag-based IAM restrictions.
+and delete state lockfiles and read selected secrets. Lambda response roles grant
+selected EC2 actions on wildcard resources without tag-based IAM restrictions.
 
 Break-glass has an MFA trust condition and administrator authority. Its alert
 pattern matches a request for the role, not necessarily a successful assumption.
@@ -1292,7 +1294,7 @@ does not establish that a named organization has performed or accepted them.
 
 # Assurance Position
 
-`tf-secure-baseline` implements infrastructure-level controls that support ISO 27001 readiness by helping organizations:
+Anchorplane implements infrastructure-level controls that support ISO 27001 readiness by helping organizations:
 
 - Restrict access to AWS resources
 - Centralize identity management

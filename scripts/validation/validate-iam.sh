@@ -2,7 +2,7 @@
 
 # validate-iam.sh
 #
-# Validates IAM roles and trust policies for a deployed tf-secure-baseline
+# Validates IAM roles and trust policies for a deployed Anchorplane
 # environment.
 #
 # Checks:
@@ -21,10 +21,10 @@
 #   ./scripts/validation/validate-iam.sh dev
 #
 # Optional (AWS_REGION must match Terraform primary_region):
-#   AWS_PROFILE=tf-secure-baseline-dev AWS_REGION=us-east-1 ./scripts/validation/validate-iam.sh dev
+#   AWS_PROFILE=anchorplane-dev AWS_REGION=us-east-1 ./scripts/validation/validate-iam.sh dev
 #
 # Optional override:
-#   NAME_PREFIX=tf-secure-baseline-dev ./scripts/validation/validate-iam.sh dev
+#   NAME_PREFIX=anchorplane-dev ./scripts/validation/validate-iam.sh dev
 #
 # shellcheck source-path=SCRIPTDIR
 
@@ -41,7 +41,7 @@ source "${SCRIPT_DIR}/lib/ecs-task-role-managed-policies.sh"
 source "${SCRIPT_DIR}/lib/shared-log-reader-policy.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 

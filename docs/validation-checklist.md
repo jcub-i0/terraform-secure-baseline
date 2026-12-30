@@ -1,8 +1,8 @@
-# Validation Checklist - tf-secure-baseline
+# Validation Checklist - Anchorplane
 
 ## Purpose
 
-This checklist describes deployment inspection and separately approved live qualification for `tf-secure-baseline`. Automated results establish selected configuration/health assertions, not exhaustive control effectiveness or completion of every live test.
+This checklist describes deployment inspection and separately approved live qualification for Anchorplane. Automated results establish selected configuration/health assertions, not exhaustive control effectiveness or completion of every live test.
 
 Use this checklist after completing the deployment steps in:
 
@@ -92,7 +92,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="dev"
 export ENVIRONMENT="dev"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<DEV-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -106,7 +106,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="staging"
 export ENVIRONMENT="staging"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<STAGING-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -120,7 +120,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="prod"
 export ENVIRONMENT="prod"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<PROD-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -134,7 +134,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="control-plane"
 export ENVIRONMENT="control-plane"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -148,7 +148,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="security-operations"
 export ENVIRONMENT="security-operations"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<SECURITY-OPERATIONS-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -163,7 +163,7 @@ Environment-specific scripts use this pattern:
 
 ```bash
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 ```
 
@@ -226,9 +226,13 @@ bootstrap/<env>/state
 bootstrap/<env>/account
 ```
 
-The primary command is:
+For local OIDC checks, verify the owner login, repository name and both IDs against the [account inputs](quickstart.md#github-oidc-prerequisites). The workload bootstrap and control-plane validators and exporters use the same [identity checks](../scripts/validation/README.md#github-oidc-identity). In Actions, the runner supplies the three values.
 
 ```bash
+AWS_REGION="${AWS_REGION:?Set the workload service Region}" \
+EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:?Set owner/repo}" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:?Set numeric GitHub owner ID}" \
+EXPECTED_GITHUB_REPOSITORY_ID="${EXPECTED_GITHUB_REPOSITORY_ID:?Set numeric GitHub repository ID}" \
 ./scripts/validation/validate-bootstrap.sh "${ENVIRONMENT:?Select dev, staging, or prod}"
 ```
 
@@ -242,6 +246,8 @@ AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh dev
 ```
@@ -254,6 +260,8 @@ AWS_PROFILE=staging \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<STAGING-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh staging
 ```
@@ -266,6 +274,8 @@ AWS_PROFILE=prod \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<PROD-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh prod
 ```
@@ -288,7 +298,7 @@ REQUIRE_STATE_STACK_REMOTE=true \
 - Terraform state KMS CMK existence, key state, and customer-managed status
 - GitHub OIDC provider existence
 - workload GitHub plan/apply role existence
-- GitHub OIDC trust policy conditions for the expected repository and GitHub environments
+- GitHub OIDC trust policies binding the expected owner and repository names and IDs to the Plan and Apply environments
 - the required Plan and Apply policies retain their distinct state object and lockfile permissions and access to the state CMK
 - both customer-managed policies match the expected foundation state for the Lambda and Secrets Manager CMKs
 
@@ -369,6 +379,9 @@ Keep the same state CMK exported for local plan and apply. If backend settings c
 : "${AWS_REGION:?Set the explicit service Region}"
 : "${EXPECTED_ACCOUNT_ID:?Set the expected workload account ID}"
 : "${TF_VAR_tf_state_bucket_cmk_arn:?Export the selected account state CMK ARN}"
+export EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:?Set owner/repo}"
+export EXPECTED_GITHUB_REPOSITORY_OWNER_ID="${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:?Set numeric GitHub owner ID}"
+export EXPECTED_GITHUB_REPOSITORY_ID="${EXPECTED_GITHUB_REPOSITORY_ID:?Set numeric GitHub repository ID}"
 umask 077
 RECONCILIATION_DIR="$(mktemp -d)"
 RECONCILIATION_PLAN="${RECONCILIATION_DIR}/account-reconciliation.tfplan"
@@ -456,6 +469,8 @@ AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh dev
 ```
@@ -469,6 +484,8 @@ AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/export-bootstrap.sh dev
 ```
@@ -626,6 +643,8 @@ AWS_PROFILE=control-plane \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-control-plane.sh
 ```
@@ -876,20 +895,16 @@ grep -H "use_lockfile" \
 
 ## Check State Object Separation
 
-Review the configured backend keys:
+Check the bucket and object key together for each workload account.
 
 ```bash
-grep -H -E '^[[:space:]]*key[[:space:]]*=' \
+grep -H -E '^[[:space:]]*(bucket|key)[[:space:]]*=' \
   "bootstrap/${ENVIRONMENT}/state/backend.tf" \
   "bootstrap/${ENVIRONMENT}/account/backend.tf" \
   "environments/${ENVIRONMENT}/backend.tf"
 ```
 
-Expected:
-
-- every Terraform root uses a distinct object key;
-- state, account, and workload roots do not share a state object;
-- the keys match the intended environment.
+All three roots should use the selected account's `<cloud_name>-<env>-state` bucket. Expect `bootstrap/backend.tfstate` for the migrated state root, `bootstrap/account.tfstate` for the account and `foundation.tfstate` for the foundation. The keys repeat across environments, so confirm the [bucket and account](terraform-state-encryption.md#verify-an-existing-backend) before reading state.
 
 ## Terraform Read Check
 
@@ -924,7 +939,9 @@ These checks prove configured locking/state readability, not a live contention t
 
 ## Purpose
 
-Confirm workload GitHub OIDC roles exist and that their authority boundaries match the intended workflow model.
+Confirm workload GitHub OIDC roles exist and that their authority boundaries match the intended workflow model. Compare each trust policy with the [role-specific subjects](../modules/platform_github_iam/README.md#oidc-trust-selection). Every Allow must bind the account’s GitHub provider, web-identity action, `sts.amazonaws.com` audience and expected subject together. Check both names and both numeric IDs. Reject name-only or additional repository subjects.
+
+For the standard workflow, expect the prefix `repo:<owner>@<owner-id>/<repo>@<repo-id>` followed by `:environment:<env>-plan` for Plan, `:environment:<env>` for Apply, or `:ref:refs/heads/<branch>` for each approved publisher branch. Inspect GitHub Environment protections separately. A matching IAM policy alone cannot establish successful OIDC issuance or role assumption.
 
 Each workload account may include:
 
@@ -946,14 +963,14 @@ aws iam list-roles \
 A workload account with all three capabilities enabled should show roles similar to:
 
 ```text
-tf-secure-baseline-dev-github-plan-role
-tf-secure-baseline-dev-github-apply-role
-tf-secure-baseline-dev-github-image-publisher-role
+anchorplane-dev-github-plan-role
+anchorplane-dev-github-apply-role
+anchorplane-dev-github-image-publisher-role
 ```
 
 The Image Publisher role must use branch-based GitHub OIDC trust for the configured `BRANCHES_IMAGE_PUBLISHER_GITHUB` values. Its AWS policy should be limited to ECR publication/query operations for the intended repositories, except for the registry-wide `ecr:GetAuthorizationToken` action.
 
-`validate-bootstrap.sh` also validates the optional Image Publisher role whenever `image_publisher_role_github_arn` is present. For publisher-enabled release/client evidence, set `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true`, provide `EXPECTED_GITHUB_REPOSITORY`, and set `EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES` to the approved branch JSON. The validator then checks the exact branch-based OIDC subjects and exact Terraform-defined ECR publication/query policy boundary.
+`validate-bootstrap.sh` also validates the optional Image Publisher role whenever `image_publisher_role_github_arn` is present. For publisher-enabled release/client evidence, set `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true`, provide the [three repository identity values](../scripts/validation/README.md#github-oidc-identity), keep `STRICT_GITHUB_SUBJECT_CHECKS=true`, and set `EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES` to the approved branch JSON. The validator then checks the exact branch-based OIDC subjects and exact Terraform-defined ECR publication/query policy boundary.
 
 ## GitHub Workflow Validation
 
@@ -982,6 +999,8 @@ AWS_PROFILE=control-plane \
 AWS_REGION="<CONTROL-PLANE-SERVICE-REGION>" \
 EXPECTED_ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 IDENTITY_CENTER_WORKLOADS="${IDENTITY_CENTER_WORKLOADS}" \
 IDENTITY_CENTER_SECOPS="${IDENTITY_CENTER_SECOPS}" \
 REQUIRE_STATE_STACK_REMOTE=true \
@@ -3105,7 +3124,7 @@ Check:
 
 - `AWS_PROFILE` is set to the target workload account profile.
 - `EXPECTED_ACCOUNT_ID` matches the target workload account ID.
-- `EXPECTED_GITHUB_REPOSITORY` matches the repository trusted by the workload GitHub OIDC roles.
+- `EXPECTED_GITHUB_REPOSITORY`, `EXPECTED_GITHUB_REPOSITORY_OWNER_ID` and `EXPECTED_GITHUB_REPOSITORY_ID` match the workload trust policies. Check the exact names as well as both IDs after a rename.
 - `bootstrap/<env>/state` was applied locally at least once to create the state bucket and state CMK.
 - `scripts/bootstrap/migrate-state-stack.sh <env>` completed successfully.
 - `bootstrap/<env>/state/backend.tf.migrated.example` contains the intended bucket, key, region, and `use_lockfile = true`.
@@ -3128,6 +3147,9 @@ If validation fails after successful destruction, use [post-destroy recovery](..
 : "${AWS_REGION:?Set the explicit service Region}"
 : "${EXPECTED_ACCOUNT_ID:?Set the expected workload account ID}"
 : "${TF_VAR_tf_state_bucket_cmk_arn:?Export the selected account state CMK ARN}"
+export EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:?Set owner/repo}"
+export EXPECTED_GITHUB_REPOSITORY_OWNER_ID="${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:?Set numeric GitHub owner ID}"
+export EXPECTED_GITHUB_REPOSITORY_ID="${EXPECTED_GITHUB_REPOSITORY_ID:?Set numeric GitHub repository ID}"
 umask 077
 RECONCILIATION_DIR="$(mktemp -d)"
 RECONCILIATION_PLAN="${RECONCILIATION_DIR}/account-reconciliation.tfplan"
@@ -3189,7 +3211,7 @@ Check:
 
 - `AWS_PROFILE` is set to the control-plane profile.
 - `EXPECTED_ACCOUNT_ID` matches the control-plane account ID.
-- `EXPECTED_GITHUB_REPOSITORY` matches the repository trusted by the GitHub OIDC role, using the exact owner/repo spelling.
+- `EXPECTED_GITHUB_REPOSITORY`, `EXPECTED_GITHUB_REPOSITORY_OWNER_ID` and `EXPECTED_GITHUB_REPOSITORY_ID` match the control-plane trust policies. Verify the `control-plane-plan` and `control-plane` Environment subjects separately.
 - `IDENTITY_CENTER_WORKLOADS` and `IDENTITY_CENTER_SECOPS` contain the expected workload and security-operations account IDs and role settings.
 - `bootstrap/control_plane/state` was applied locally and migrated with `scripts/bootstrap/migrate-state-stack.sh control-plane`.
 - `bootstrap/control_plane/state/backend.tf` exists locally, matches `backend.tf.migrated.example`, and uses `use_lockfile = true`.

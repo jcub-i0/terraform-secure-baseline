@@ -167,7 +167,7 @@ The image-publisher job:
 - can obtain an ECR authorization token and query/publish images only to repositories matching the workload name prefix; and
 - has no broad Terraform state, ECS, IAM, or general AWS administration authority.
 
-The publisher job intentionally has no GitHub Environment assignment. Its IAM trust uses branch-based GitHub OIDC subjects; assigning an environment would change the token subject and break that trust contract.
+The publisher job runs without a GitHub Environment. Its IAM role requires an exact `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/<branch>` subject for an approved branch. Assigning an Environment changes the subject and prevents role assumption. The configuration job can read `<env>-plan` variables without changing the publisher job’s identity.
 
 ### Release/PR job authority
 

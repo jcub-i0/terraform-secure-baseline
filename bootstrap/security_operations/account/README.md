@@ -43,14 +43,14 @@ AWS IAM OIDC Provider
     |
     | sts:AssumeRoleWithWebIdentity
     v
-GitHub-Plan / GitHub-Apply IAM Roles
+GitHub-Plan IAM Role
     |
     | Terraform permissions
     v
 Target Terraform Stack
 ```
 
-The roles created by this stack are used by GitHub Actions to run Terraform workflows without long-lived AWS credentials.
+The supported GitHub Actions workflows use the Plan role without long-lived AWS credentials.
 
 ### Role Responsibilities
 
@@ -67,7 +67,7 @@ Typical responsibilities:
 
 #### `GitHub-Apply` Role
 
-Intended for approved write operations. The shared module attaches `AdministratorAccess`; do not infer narrow resource authority from the role name.
+The example disables this optional role. Enabling it grants `AdministratorAccess` through the shared module.
 
 Typical responsibilities:
 
@@ -82,14 +82,15 @@ Typical responsibilities:
 
 This root does **not** expose Image Publisher inputs or output; the shared module's publisher capability remains disabled here.
 
-The shared [platform GitHub IAM module](../../../modules/platform_github_iam/README.md) constructs these subjects:
+The shared [platform GitHub IAM module](../../../modules/platform_github_iam/README.md) builds each subject from the GitHub owner login, owner ID, repository name and repository ID. Verify all four against the intended repository before applying. The job must present the matching immutable subject.
 
 | Role | Subject used in IAM trust | Configuration boundary |
 |---|---|---|
-| Plan | `repo:<owner>/<repo>:environment:<environment>-plan` | `StringLike`; the legacy Plan branch/PR inputs do not change this subject. |
-| Apply | `repo:<owner>/<repo>:environment:<environment_apply_github>` when non-null; otherwise configured `ref:refs/heads/<branch>` subjects | The environment replaces the branch-subject list; it is not an additional AND condition. |
+| Plan | `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<environment>-plan` | `StringLike`. Plan always uses the Environment subject. |
+| Apply (Environment) | `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<environment_apply_github>` | `StringLike`. When Apply is enabled, a non-null `environment_apply_github` replaces all branch subjects. |
+| Apply (branch) | `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/<branch>` | `StringLike`. Used per configured branch only when Apply is enabled and `environment_apply_github` is null. |
 
-Plan and Apply require the `sts.amazonaws.com` audience and the account's GitHub OIDC provider. Use literal repository/environment names; Plan and Apply use `StringLike`. These policies do not select a particular workflow filename.
+Plan and any enabled Apply role require the `sts.amazonaws.com` audience and the account's GitHub OIDC provider. Use literal repository/environment names; Plan and Apply use `StringLike`. These policies do not select a particular workflow filename.
 
 Configure deployment-branch restrictions and required reviewers in GitHub separately. This AWS Terraform stack does not create those GitHub controls. A job declaring a GitHub Environment is not proof that reviewers or branch restrictions have been configured.
 
@@ -117,7 +118,7 @@ Review any `bucket_admin_principals` changes in the separate state root; that in
 
 ### Local account plan and apply
 
-Run from the repository root with an authorized **local named profile**. Review the existing [backend.tf](backend.tf), complete [state bootstrap/migration](../state/README.md), and populate `bootstrap/security_operations/account/terraform.tfvars` from its example without overwriting an existing configuration. Confirm `environment = "security-operations"`, the intended `primary_region`, repository, enablement flags, and real state-bucket/CMK ARNs. Example account IDs and key IDs are not deployment values.
+Run from the repository root with an authorized **local named profile**. Review the existing [backend.tf](backend.tf), complete [state bootstrap/migration](../state/README.md), and populate `bootstrap/security_operations/account/terraform.tfvars` from its example without overwriting an existing configuration. Confirm `environment = "security-operations"`, the intended `primary_region`, GitHub names and IDs, enablement flags, and real state-bucket/CMK ARNs. Example account IDs and key IDs are not deployment values.
 
 The account root pins Terraform **1.17.3** and AWS provider **6.75.0**. Retain its tracked lockfile; do not use an upgrade initialization as part of routine release documentation validation.
 
@@ -178,11 +179,13 @@ module "platform_github_iam" {
   source = "../../../modules/platform_github_iam"
   count  = var.enable_github_oidc ? 1 : 0
 
-  cloud_name                      = var.cloud_name
-  environment                     = var.environment
-  owner_github                    = var.owner_github
-  repo_github                     = var.repo_github
-  name_prefix                     = local.name_prefix
+  cloud_name      = var.cloud_name
+  environment     = var.environment
+  owner_github    = var.owner_github
+  owner_id_github = var.owner_id_github
+  repo_github     = var.repo_github
+  repo_id_github  = var.repo_id_github
+  name_prefix     = local.name_prefix
 
   tf_state_bucket_arn     = var.tf_state_bucket_arn
   tf_state_bucket_cmk_arn = var.tf_state_bucket_cmk_arn
@@ -208,17 +211,19 @@ All defaults below are from this root's [variables.tf](variables.tf), not from t
 | `environment` | `string` | none | Yes | Explicit logical environment; not inferred from the directory. Use `security-operations` for this root and its standard workflow trust. |
 | `primary_region` | `string` | none | Yes | Account provider/service Region. Passed to the module from `var.primary_region`. |
 | `enable_github_oidc` | `bool` | `false` | No | Controls the entire module instance. False omits the OIDC provider and both roles; changing true to false can plan their deletion. |
-| `owner_github` | `string` | `null` | When OIDC enabled | Repository owner. The root checks non-null when OIDC is enabled; operators must still supply the correct non-empty identity. |
-| `repo_github` | `string` | `null` | When OIDC enabled | Repository name with the same conditional non-null check. |
+| `owner_github` | `string` | `null` | When OIDC enabled | Exact GitHub owner login (organization or user). |
+| `owner_id_github` | `string` | `null` | When OIDC enabled | Immutable GitHub owner ID. The IAM module requires a positive decimal string without leading zeros. |
+| `repo_github` | `string` | `null` | When OIDC enabled | Exact repository name without the owner. |
+| `repo_id_github` | `string` | `null` | When OIDC enabled | Immutable GitHub repository ID. The IAM module requires a positive decimal string without leading zeros. |
 | `tf_state_bucket_arn` | `string` | `null` | When OIDC enabled | State-bucket ARN used in IAM permission statements. It does not configure or migrate the Terraform backend. |
 | `tf_state_bucket_cmk_arn` | `string` | `null` | When OIDC enabled | The IAM module requires the dedicated state key ARN for Plan and any enabled Apply role. |
 | `enable_apply_role_github` | `bool` | `null` | No | Set this flag and `enable_github_oidc` to `true` for the Apply role. The [IAM module](../../../modules/platform_github_iam/variables.tf) treats omission or `null` as `false`. Clearing this flag plans removal of the role, its custom policy and its policy attachments. |
 | `branches_apply_github` | `list(string)` | `["main"]` | No | Used for Apply trust only when `environment_apply_github` is null. |
-| `environment_apply_github` | `string` | `null` | No | When non-null, becomes the sole Apply environment subject instead of branch subjects. Standard configuration here uses `security-operations`. |
+| `environment_apply_github` | `string` | `null` | No | When non-null, becomes the sole Apply environment subject instead of branch subjects. The example omits this input and disables Apply. |
 | `lambda_cmk_arn` | `string` | `null` | No | Optional pass-through CMK ARN retained in this account interface. This administrative account has no corresponding workload-baseline reconciliation cycle; leave null unless an actual local requirement exists. |
 | `secrets_manager_cmk_arn` | `string` | `null` | No | Optional pass-through CMK ARN retained in this account interface. This administrative account has no corresponding workload-baseline reconciliation cycle; leave null unless an actual local requirement exists. |
 
-The [example variable file](terraform.tfvars.example) is a starting configuration, not an additional defaults layer. Review it before copying; it deliberately enables OIDC and Apply. The root obtains the account ID from `aws_caller_identity`; it does not accept an `account_id` input or infer an expected account from the directory. Use explicit caller verification before any apply.
+The [example variable file](terraform.tfvars.example) is a starting configuration, not an additional defaults layer. It enables OIDC for Plan only (`enable_apply_role_github = false`). This root has no Image Publisher role. The root obtains the account ID from `aws_caller_identity`; it does not accept an `account_id` input or infer an expected account from the directory. Use explicit caller verification before any apply.
 
 ## Outputs
 
@@ -249,7 +254,7 @@ The standalone Terraform Plan supports `security-operations-security-services` t
 
 The generic workload Apply/Destroy workflows do not manage `security_operations`. An enabled Apply role is available IAM authority, not evidence that a centralized-service Apply workflow exists. Use a controlled local administrative operation for this root and the current service-maintenance procedure for `security_services`.
 
-The example account configuration uses environment-based Apply trust. A GitHub job must present the corresponding subject to assume that role. The AWS stack does not configure GitHub Environment reviewers, branch restrictions, repository variables, or workflow permissions.
+The example trusts the `security-operations-plan` Environment and creates no Apply role. Leave Apply disabled for the supported workflows. The AWS stack does not configure GitHub Environment reviewers, branch restrictions, repository variables, or workflow permissions.
 
 Set `TF_STATE_BUCKET_CMK_ARN` in `security-operations-plan` to the same state key ARN used by this account root.
 
@@ -261,8 +266,8 @@ This root has its own saved state, separate from the infrastructure it manages. 
 
 | Backend setting | Configured value |
 |---|---|
-| Bucket | `tf-secure-baseline-security-operations-state` |
-| Key | `security-operations/account.tfstate` |
+| Bucket | `anchorplane-security-operations-state` |
+| Key | `bootstrap/account.tfstate` |
 | Region | `us-east-1` |
 | Encryption | `true` |
 | Native lockfile | `use_lockfile = true` |
@@ -279,7 +284,7 @@ Each root has its own state and lock file. The custom Plan and Apply policies al
 
 Only update this stack when changing:
 
-- GitHub repository or organization
+- Changes to the GitHub owner login, repository name or either numeric ID
 - GitHub OIDC trust conditions
 - Plan or apply role permissions
 - Terraform state access permissions

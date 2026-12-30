@@ -81,7 +81,7 @@ MOCK_AWS
 chmod +x "$tmp/bin/git" "$tmp/bin/terraform" "$tmp/bin/aws"
 
 jq -n '
-  "tf-secure-baseline-dev" as $p |
+  "anchorplane-dev" as $p |
   "us-east-1" as $region |
   "123456789012" as $account |
   "sg-11111111111111111" as $source_sg |

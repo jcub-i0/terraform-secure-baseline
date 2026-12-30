@@ -20,7 +20,7 @@ Dependencies flow from **Bootstrap → Foundation → Application**. Each resour
 - **R3-R2 — State reconciliation.** Reconciled bootstrap roots across five accounts and checked the workload foundations.
 - **R3-R3 — PostgreSQL version selection.** The [database module](../modules/database/README.md) owns the default. Workload roots, baseline and workflows pass through an optional override.
 - **R3-R4 — Standalone Fargate deployment.** The [synthetic application](../applications/synthetic/dev/README.md) owns its task definition, roles and logs in separate state. It connects privately to PostgreSQL over verified TLS and can be removed independently.
-- **R3-R5 — [Terraform state encryption](https://github.com/jcub-i0/terraform-secure-baseline/issues/979).** Local and CI backends use each account’s dedicated state key. Bucket policies enforce SSE-KMS with that key for state and lock writes. The [operator guide](../docs/terraform-state-encryption.md) covers verification, recovery and historical encryption limits.
+- **R3-R5 — [Terraform state encryption](https://github.com/jcub-i0/anchorplane/issues/979).** Local and CI backends use each account’s dedicated state key. Bucket policies enforce SSE-KMS with that key for state and lock writes. The [operator guide](../docs/terraform-state-encryption.md) covers verification, recovery and historical encryption limits.
 
 ### Approved sequence
 
@@ -32,9 +32,9 @@ Dependencies flow from **Bootstrap → Foundation → Application**. Each resour
 | **R3-R9** | Assess ReconoSense hosting through a proof of concept. | Compare storage, messaging, identity, observability and recovery requirements. Separate demonstrated reusable gaps from application work. Obtain approval before live execution. |
 | **R3-R10** | Prepare upgrade guidance and qualify the release candidate. | Document supported interfaces, state and IAM effects, operating responsibilities and remaining risks. Present a release recommendation to the owner. |
 
-[State retention and legacy key retirement](https://github.com/jcub-i0/terraform-secure-baseline/issues/1069) remain separate maintenance work and do not block R3-R6.
+[State retention and legacy key retirement](https://github.com/jcub-i0/anchorplane/issues/1069) remain separate maintenance work and do not block R3-R6.
 
-Before the next live workload deployment, evaluate [workload-account IAM reconciliation after Destroy](https://github.com/jcub-i0/terraform-secure-baseline/issues/978) separately from state encryption. Obsolete workload key grants can survive teardown.
+Before the next live workload deployment, evaluate [workload-account IAM reconciliation after Destroy](https://github.com/jcub-i0/anchorplane/issues/978) separately from state encryption. Obsolete workload key grants can survive teardown.
 
 ## Release criteria
 

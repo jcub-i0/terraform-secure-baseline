@@ -220,7 +220,7 @@ jobs:
     #
     # The Image Publisher IAM role trusts branch-based GitHub OIDC subjects:
     #
-    # repo:<owner>/<repo>:ref:refs/heads/<branch>
+    # repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/<branch>
     #
     # Assigning a GitHub Environment to this job would change the OIDC
     # subject to an environment-based subject and break that trust contract.

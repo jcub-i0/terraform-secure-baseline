@@ -19,7 +19,7 @@ The service can run alone or alongside the [synthetic jobs](README.md). They sha
 | Image publisher | Reviewed HTTP image and immutable ECR publication |
 | Application operator | Deployment review, runtime verification, retirement and image retention decisions |
 
-The [application backend](backend.tf) uses `applications/synthetic/dev.tfstate`. The foundation uses `baseline/dev.tfstate`. IAM, S3 and KMS permissions determine access to each state object. **Restore every workload you intend to keep before each plan.** Omitting an existing service, job or schedule can delete it.
+The [application backend](backend.tf) uses `applications/synthetic.tfstate`. The [dev foundation](../../../environments/dev/backend.tf) uses `foundation.tfstate` in the same bucket. Each root has its own lock. IAM, S3 and KMS permissions determine access to each state object. **Restore every workload you intend to keep before each plan.** Omitting an existing service, job or schedule can delete it.
 
 Use a trusted dev deployer with application backend access and permission to manage the listed ECS, IAM, CloudWatch Logs and security group resources. Scope `iam:PassRole` to the two service roles for `ecs-tasks.amazonaws.com`. The deployer needs permission to associate the logging key, including [KMS key description](../../../modules/ecs_workload_iam/README.md#encrypted-cloudwatch-logs).
 

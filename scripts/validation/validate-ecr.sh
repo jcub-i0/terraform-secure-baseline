@@ -3,7 +3,7 @@
 # validate-ecr.sh
 #
 # Validates Terraform-managed ECR repositories for a deployed
-# tf-secure-baseline workload environment.
+# Anchorplane workload environment.
 #
 # The workload-root ecr_repositories output is the authoritative repository
 # inventory. An empty map is a valid configuration and requires no live ECR
@@ -30,7 +30,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
 

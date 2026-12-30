@@ -3,7 +3,7 @@ set -euo pipefail
 
 # validation-retirement-readiness.sh
 #
-# Read-only Stage-2 gate for retiring a tf-secure-baseline workload whose
+# Read-only Stage-2 gate for retiring an Anchorplane workload whose
 # effective deployment profile is production.
 #
 # Run this only after the Stage-1 retirement Apply has converged and before

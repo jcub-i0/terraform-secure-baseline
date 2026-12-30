@@ -1,8 +1,8 @@
-# SOC 2 Control Mapping - tf-secure-baseline
+# SOC 2 Control Mapping - Anchorplane
 
 ## Purpose
 
-This document describes how `tf-secure-baseline` infrastructure controls align with selected SOC 2 Trust Services Criteria, primarily within the Security category.
+This document describes how Anchorplane infrastructure controls align with selected SOC 2 Trust Services Criteria, primarily within the Security category.
 
 The baseline is designed to support SOC 2 readiness by implementing preventative, detective, and responsive safeguards across AWS environments handling sensitive data, such as PII.
 
@@ -14,7 +14,7 @@ It demonstrates how deployed technical controls can support audit-aligned expect
 
 ## Scope
 
-This document focuses on infrastructure-level technical controls implemented by `tf-secure-baseline`.
+This document focuses on infrastructure-level technical controls implemented by Anchorplane.
 
 Covered areas include:
 
@@ -50,7 +50,7 @@ This baseline supports technical readiness. It does not replace a broader SOC 2 
 
 ## Shared Responsibility Boundary
 
-`tf-secure-baseline` provides infrastructure-level safeguards within AWS.
+Anchorplane provides infrastructure-level safeguards within AWS.
 
 It does not address every organizational, administrative, or procedural control required for SOC 2.
 
@@ -121,7 +121,7 @@ gaps below are not closed merely because they are documented.
 | Responsive | Supports containment, recovery, or escalation | EC2 isolation, EC2 rollback, SNS alerts |
 | Corrective | Supports restoration or remediation | Rollback workflow, backup vaults, patching resources |
 
-`tf-secure-baseline` implements controls across all four categories.
+Anchorplane implements controls across all four categories.
 
 ---
 
@@ -430,13 +430,14 @@ GitHub Actions authenticates to AWS using OIDC rather than long-lived AWS access
 
 Short-lived OIDC sessions reduce reliance on static AWS keys. The
 [platform GitHub IAM module](../../modules/platform_github_iam/main.tf) still grants Apply
-`AdministratorAccess`; Plan combines `ReadOnlyAccess` with custom state-object
+`AdministratorAccess`; Plan combines `ReadOnlyAccess` with custom state lockfile
 writes/deletes and selected secret/KMS permissions. Role separation does not
 make every role least-privilege. Publisher ECR scope is the workload naming
 prefix, not an IAM restriction to the selected application service.
 
-Retain exact OIDC subjects and policies plus actual GitHub Environment reviewers,
-branch restrictions, and repository protections. Those external protections are
+Retain the exact OIDC subjects, including both names and immutable IDs for the
+owner and repository. Record the policies, GitHub Environment reviewers,
+branch restrictions and repository protections. Those external protections are
 not established merely by a workflow referencing an Environment.
 
 ## Separation of Plan and Apply Roles
@@ -1294,7 +1295,7 @@ operating evidence already exist.
 
 # Assurance Position
 
-`tf-secure-baseline` implements infrastructure-level controls that support SOC 2 readiness by helping organizations:
+Anchorplane implements infrastructure-level controls that support SOC 2 readiness by helping organizations:
 
 - Restrict system access
 - Reduce public exposure

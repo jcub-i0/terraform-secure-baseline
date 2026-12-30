@@ -74,7 +74,7 @@ module "identity_center_workload" {
 
   enable_secops_operator     = true
   secops_operator_group_name = "SecOps-Operator-Dev"
-  secops_event_bus_arn       = "arn:aws:events:us-east-1:333333333333:event-bus/tf-secure-baseline-dev-secops-bus"
+  secops_event_bus_arn       = "arn:aws:events:us-east-1:333333333333:event-bus/anchorplane-dev-secops-bus"
 }
 ```
 

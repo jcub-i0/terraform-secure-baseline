@@ -1,7 +1,7 @@
 terraform {
   backend "s3" {
-    bucket       = "tf-secure-baseline-staging-state"
-    key          = "baseline/staging.tfstate"
+    bucket       = "anchorplane-staging-state"
+    key          = "foundation.tfstate"
     region       = "us-east-1"
     encrypt      = true
     use_lockfile = true

@@ -2,7 +2,7 @@
 
 # validate-kms.sh
 #
-# Validates KMS keys and aliases for a deployed tf-secure-baseline environment.
+# Validates KMS keys and aliases for a deployed Anchorplane environment.
 #
 # Checks:
 # - Terraform outputs are readable
@@ -25,7 +25,7 @@
 #   AWS_PROFILE=dev AWS_REGION=us-east-1 ./scripts/validation/validate-kms.sh dev
 #
 # Optional override:
-#   NAME_PREFIX=tf-secure-baseline-dev ./scripts/validation/validate-kms.sh dev
+#   NAME_PREFIX=anchorplane-dev ./scripts/validation/validate-kms.sh dev
 #
 # shellcheck source-path=SCRIPTDIR
 
@@ -38,7 +38,7 @@ source "${SCRIPT_DIR}/lib/common.sh"
 ENV_NAME="${1:-}"
 require_env_name "$ENV_NAME"
 
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"

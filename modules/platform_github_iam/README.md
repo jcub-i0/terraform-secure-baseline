@@ -39,14 +39,16 @@ This is an illustrative module call from a root that has already selected the co
 module "platform_github_iam" {
   source = "./modules/platform_github_iam"
 
-  cloud_name     = "tf-secure-baseline"
+  cloud_name     = "anchorplane"
   environment    = "dev"
-  name_prefix    = "tf-secure-baseline-dev"
+  name_prefix    = "anchorplane-dev"
   primary_region = "us-east-1"
   account_id     = "123456789012"
 
-  owner_github = "your-org"
-  repo_github  = "your-repo"
+  owner_github    = "example-org"
+  owner_id_github = "12345678"
+  repo_github     = "anchorplane"
+  repo_id_github  = "1234567890"
 
   tf_state_bucket_arn     = "arn:aws:s3:::your-tf-state-bucket"
   tf_state_bucket_cmk_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
@@ -66,7 +68,7 @@ Keep the CI/CD identities in a separate account root, as this repository does. T
 
 ### Required
 
-All nine required inputs have type `string` and no default. See [variables.tf](variables.tf).
+All eleven required inputs have type `string` and no default. See [variables.tf](variables.tf).
 
 The account roots instantiate this module only when `enable_github_oidc = true`. Every module instance requires a non-null `tf_state_bucket_cmk_arn`, even when the Apply role is disabled. Plan needs the key to read encrypted state and create encrypted lock files.
 
@@ -77,8 +79,10 @@ The account roots instantiate this module only when `enable_github_oidc = true`.
 | `name_prefix` | Supplied prefix used in role/policy names and resource scopes. |
 | `primary_region` | Service Region inserted into policy ARNs, not the Terraform backend Region. |
 | `account_id` | Account ID inserted into policy ARNs. The module does not compare it with the caller; account roots derive it from `aws_caller_identity`. |
-| `owner_github` | Repository owner used in OIDC subjects. |
-| `repo_github` | Repository name used in OIDC subjects. |
+| `owner_github` | Exact GitHub repository owner login. |
+| `owner_id_github` | Immutable numeric ID of the owning organization or user. |
+| `repo_github` | Exact GitHub repository name without the owner. |
+| `repo_id_github` | Immutable numeric ID of the repository. |
 | `tf_state_bucket_arn` | ARN of the state bucket used in the S3 permission statements. |
 | `tf_state_bucket_cmk_arn` | Full ARN of the dedicated state key from the account's `tf_state_bucket_cmk_arn` state-stack output. Use the same ARN as the S3 backend's `kms_key_id`. |
 
@@ -118,12 +122,16 @@ Authentication trust and AWS permissions are separate contracts. [main.tf](main.
 
 All roles use `sts:AssumeRoleWithWebIdentity`, this module's `token.actions.githubusercontent.com` provider, and the `sts.amazonaws.com` audience.
 
+The `sub` claim must start with `repo:<owner>@<owner-id>/<repo>@<repo-id>:`. The example above yields `repo:example-org@12345678/anchorplane@1234567890:environment:dev-plan` for Plan. Replace both names and both IDs with values from the same GitHub repository. Each ID must be a non-null positive decimal string without leading zeros (`^[1-9][0-9]*$`). Terraform checks the format. It cannot verify that the IDs belong to the supplied names or configure GitHub to issue this subject.
+
+A rename changes the subject even when both IDs stay the same. Coordinate changes to the GitHub identity and IAM trust through independent administrative access. Keep the approved identity and role-specific suffixes explicit. Do not add name-only subjects or wildcard alternatives to bridge a mismatch.
+
 | Role | Subject | Subject operator |
 |---|---|---|
-| Plan | `repo:<owner>/<repo>:environment:<environment>-plan` | `StringLike` |
-| Apply with non-null `environment_apply_github` | `repo:<owner>/<repo>:environment:<environment_apply_github>` | `StringLike` |
-| Apply with null `environment_apply_github` | One `repo:<owner>/<repo>:ref:refs/heads/<branch>` per `branches_apply_github` entry | `StringLike` |
-| Image Publisher | One `repo:<owner>/<repo>:ref:refs/heads/<branch>` per `branches_image_publisher_github` entry | `StringEquals` |
+| Plan | `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<environment>-plan` | `StringLike` |
+| Apply with non-null `environment_apply_github` | `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<environment_apply_github>` | `StringLike` |
+| Apply with null `environment_apply_github` | One `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/<branch>` per `branches_apply_github` entry | `StringLike` |
+| Image Publisher | One `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/<branch>` per `branches_image_publisher_github` entry | `StringEquals` |
 
 Apply environment trust **replaces**, rather than combines with, branch subjects. Set allowed deployment branches and required reviewers in GitHub separately; those settings are not created or verified by this AWS module. Plan/Apply use pattern comparison, so use reviewed literal names and do not assume wildcard-containing inputs are rejected. Publisher values are exact: a branch wildcard is not a pattern grant there.
 

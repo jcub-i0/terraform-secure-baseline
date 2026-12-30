@@ -6,19 +6,21 @@ data "aws_partition" "current" {}
 
 ## Build GitHub OIDC subject strings dynamically
 locals {
+  github_oidc_repo_prefix = "repo:${var.owner_github}@${var.owner_id_github}/${var.repo_github}@${var.repo_id_github}"
+
   # GitHub-Plan role
   plan_oidc_subjects_github = [
-    "repo:${var.owner_github}/${var.repo_github}:environment:${var.environment}-plan"
+    "${local.github_oidc_repo_prefix}:environment:${var.environment}-plan"
   ]
 
   # GitHub-Apply role
   apply_branch_subjects_github = [
     for branch in var.branches_apply_github :
-    "repo:${var.owner_github}/${var.repo_github}:ref:refs/heads/${branch}"
+    "${local.github_oidc_repo_prefix}:ref:refs/heads/${branch}"
   ]
 
   apply_environment_subjects_github = var.environment_apply_github != null ? [
-    "repo:${var.owner_github}/${var.repo_github}:environment:${var.environment_apply_github}"
+    "${local.github_oidc_repo_prefix}:environment:${var.environment_apply_github}"
   ] : []
 
   apply_oidc_subjects_github = (
@@ -30,7 +32,7 @@ locals {
   # GitHub-Image-Publisher role
   image_publisher_oidc_subjects_github = [
     for branch in var.branches_image_publisher_github :
-    "repo:${var.owner_github}/${var.repo_github}:ref:refs/heads/${branch}"
+    "${local.github_oidc_repo_prefix}:ref:refs/heads/${branch}"
   ]
 }
 

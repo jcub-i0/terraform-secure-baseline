@@ -44,7 +44,9 @@ Terraform input requirements:
     primary_region
     enable_github_oidc = true
     owner_github
+    owner_id_github
     repo_github
+    repo_id_github
     tf_state_bucket_arn
     tf_state_bucket_cmk_arn
     enable_apply_role_github = true
@@ -54,6 +56,10 @@ Terraform input requirements:
   the target passed to this script. AWS_REGION must be set to the workload
   service region; Terraform backend region is resolved independently from
   the workload/account backend files.
+
+  In Actions, the resolved owner/repo and both IDs must match the runner.
+  Locally, set EXPECTED_GITHUB_REPOSITORY, EXPECTED_GITHUB_REPOSITORY_OWNER_ID
+  and EXPECTED_GITHUB_REPOSITORY_ID for independent checks against the plan.
 
   See bootstrap/<env>/account/terraform.tfvars.example for the complete
   account-stack configuration.
@@ -158,6 +164,18 @@ get_plan_variable() {
   printf '%s\n' "$variable_value"
 }
 
+check_github_plan_value() {
+  local field="$1" planned="$2" runner="$3" expected="${4:-$3}"
+
+  # Explicit expectations cannot replace the runner's identity in Actions.
+  if [[ "${GITHUB_ACTIONS:-false}" == true && "$planned" != "$runner" ]]; then
+    fail "Planned GitHub ${field} does not match the Actions runner identity"
+  fi
+  if [[ -n "$expected" && "$planned" != "$expected" ]]; then
+    fail "Planned GitHub ${field} does not match the expected value"
+  fi
+}
+
 validate_kms_arn() {
   local kms_arn="$1"
   local description="$2"
@@ -208,6 +226,16 @@ validate_kms_arn() {
   fi
 
   success "${description} is a valid, enabled customer-managed KMS key"
+}
+
+check_cleanup_state_backend() {
+  local file="$1"
+
+  require_file "$file"
+  [[ "$(get_backend_string_value "$file" bucket)" == "$STATE_BUCKET" &&
+     "$(get_backend_string_value "$file" region)" == "$STATE_REGION" &&
+     "$(get_backend_string_value "$file" key)" == "bootstrap/backend.tfstate" ]] ||
+    fail "Unexpected state-stack bucket, Region or key in $file"
 }
 
 state_version() {
@@ -611,10 +639,6 @@ export AWS_DEFAULT_REGION="$AWS_REGION"
 
 AWS_PROFILE="${AWS_PROFILE:-}"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
-EXPECTED_GITHUB_REPOSITORY_INPUT="$(
-  printf '%s' \
-    "${EXPECTED_GITHUB_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
-)"
 
 AWS_ARGS=(--region "$AWS_REGION")
 
@@ -679,10 +703,24 @@ if [[ "$WORKLOAD_STATE" == destroyed ]]; then
 
   require_non_empty "$STATE_BUCKET" "workload state bucket"
 
-  [[ "$STATE_BUCKET" == "$(get_backend_string_value "$ACCOUNT_BACKEND" bucket)" &&
-     "$WORKLOAD_KEY" == "baseline/$TARGET.tfstate" &&
-     "$ACCOUNT_KEY" == "bootstrap/account/$TARGET.tfstate" ]] ||
+  # The bucket now identifies the environment. Local cloud_name may only be
+  # available from the resolved Terraform plan, so check it again below.
+  [[ "$STATE_BUCKET" == ?*"-${TARGET}-state" &&
+     "$STATE_BUCKET" == "$(get_backend_string_value "$ACCOUNT_BACKEND" bucket)" &&
+     "$WORKLOAD_KEY" == "foundation.tfstate" &&
+     "$ACCOUNT_KEY" == "bootstrap/account.tfstate" ]] ||
     fail "Unexpected workload or account backend"
+
+  if [[ -n "${CLOUD_NAME:-}" && "$STATE_BUCKET" != "${CLOUD_NAME}-${TARGET}-state" ]]; then
+    fail "State bucket does not match CLOUD_NAME and the target environment"
+  fi
+
+  # Actions materializes the active state backend only in the Apply job.
+  STATE_DIR="${REPO_ROOT}/bootstrap/${TARGET}/state"
+  check_cleanup_state_backend "$STATE_DIR/backend.tf.migrated.example"
+  if [[ "$APPLY" == true || -f "$STATE_DIR/backend.tf" ]]; then
+    check_cleanup_state_backend "$STATE_DIR/backend.tf"
+  fi
 
   WORKLOAD_VERSION=$(state_version "$WORKLOAD_KEY") ||
     fail "Cannot verify existing workload state"
@@ -833,11 +871,15 @@ RESOLVED_OWNER_GITHUB="$(
     owner_github
 )"
 
+RESOLVED_OWNER_ID_GITHUB="$(get_plan_variable "$PLAN_JSON" owner_id_github)"
+
 RESOLVED_REPO_GITHUB="$(
   get_plan_variable \
     "$PLAN_JSON" \
     repo_github
 )"
+
+RESOLVED_REPO_ID_GITHUB="$(get_plan_variable "$PLAN_JSON" repo_id_github)"
 
 RESOLVED_TF_STATE_BUCKET_ARN="$(
   get_plan_variable \
@@ -916,6 +958,8 @@ if [[ "$RESOLVED_TF_STATE_BUCKET_CMK_ARN" != "$BACKEND_CMK_ARN" ]]; then
 fi
 
 if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+  [[ "$STATE_BUCKET" == "${RESOLVED_CLOUD_NAME}-${TARGET}-state" ]] ||
+    fail "State bucket does not match the planned cloud name and target environment"
   [[ "$RESOLVED_TF_STATE_BUCKET_ARN" == "arn:$PARTITION:s3:::$STATE_BUCKET" ]] ||
     fail "Account IAM and backend buckets differ"
 
@@ -940,13 +984,17 @@ fi
 
 RESOLVED_GITHUB_REPOSITORY="${RESOLVED_OWNER_GITHUB}/${RESOLVED_REPO_GITHUB}"
 
-if [[ -n "$EXPECTED_GITHUB_REPOSITORY_INPUT" &&
-      "$EXPECTED_GITHUB_REPOSITORY_INPUT" != "$RESOLVED_GITHUB_REPOSITORY" ]]; then
-  fail \
-    "Expected GitHub repository (${EXPECTED_GITHUB_REPOSITORY_INPUT}) does not match resolved Terraform repository (${RESOLVED_GITHUB_REPOSITORY})"
-fi
+[[ "$RESOLVED_GITHUB_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] ||
+  fail "Planned GitHub repository must be owner/repo"
+[[ "$RESOLVED_OWNER_ID_GITHUB" =~ ^[1-9][0-9]*$ && "$RESOLVED_REPO_ID_GITHUB" =~ ^[1-9][0-9]*$ ]] ||
+  fail "Planned GitHub owner and repository IDs must be positive decimal strings"
 
-EXPECTED_GITHUB_REPOSITORY="$RESOLVED_GITHUB_REPOSITORY"
+check_github_plan_value "repository" "$RESOLVED_GITHUB_REPOSITORY" \
+  "${GITHUB_REPOSITORY:-}" "${EXPECTED_GITHUB_REPOSITORY:-}"
+check_github_plan_value "owner ID" "$RESOLVED_OWNER_ID_GITHUB" \
+  "${GITHUB_REPOSITORY_OWNER_ID:-}" "${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:-}"
+check_github_plan_value "repository ID" "$RESOLVED_REPO_ID_GITHUB" \
+  "${GITHUB_REPOSITORY_ID:-}" "${EXPECTED_GITHUB_REPOSITORY_ID:-}"
 
 if [[ "$WORKLOAD_STATE" == destroyed && -z "$APPLY_PLAN_PATH" ]]; then
   printf '%s\n' "$CLEANUP_CONTEXT" > "$PLAN_FILE.workload.json"
@@ -1071,7 +1119,9 @@ else
   VALIDATION_ENV=(
     "AWS_REGION=${AWS_REGION}"
     "EXPECTED_ACCOUNT_ID=${EXPECTED_ACCOUNT_ID}"
-    "EXPECTED_GITHUB_REPOSITORY=${EXPECTED_GITHUB_REPOSITORY}"
+    "EXPECTED_GITHUB_REPOSITORY=${RESOLVED_GITHUB_REPOSITORY}"
+    "EXPECTED_GITHUB_REPOSITORY_OWNER_ID=${RESOLVED_OWNER_ID_GITHUB}"
+    "EXPECTED_GITHUB_REPOSITORY_ID=${RESOLVED_REPO_ID_GITHUB}"
     "REQUIRE_STATE_STACK_REMOTE=true"
     "STRICT_WORKLOAD_CMK_POLICY_CHECKS=true"
     "EXPECTED_WORKLOAD_STATE=${WORKLOAD_STATE}"
@@ -1086,6 +1136,7 @@ else
 
   if [[ "$WORKLOAD_STATE" == destroyed ]]; then
     VALIDATION_ENV+=(
+      "CLOUD_NAME=${RESOLVED_CLOUD_NAME}"
       "REQUIRE_BOOTSTRAP_GITHUB_OIDC=true"
       "REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE=true"
     )

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This Terraform root manages the AWS Organizations structure used by `tf-secure-baseline` and the management-account prerequisites required for centralized Security Hub and GuardDuty administration.
+This Terraform root manages the AWS Organizations structure used by Anchorplane and the management-account prerequisites required for centralized Security Hub and GuardDuty administration.
 
 It runs in the AWS Organizations management (`control-plane`) account.
 
@@ -241,8 +241,8 @@ variables; they must be configured separately before this Plan job can proceed.
 The checked-in backend coordinates are:
 
 ```text
-bucket: tf-secure-baseline-control-plane-state
-key:    control-plane/organizations.tfstate
+bucket: anchorplane-control-plane-state
+key:    bootstrap/organizations.tfstate
 region: us-east-1
 ```
 
@@ -320,6 +320,8 @@ AWS_PROFILE="${AWS_PROFILE:?Set the control-plane profile}" \
 AWS_REGION="${AWS_REGION:?Set the control-plane service Region}" \
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:?Set the management account ID}" \
 EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:?Set owner/repo}" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:?Set numeric GitHub owner ID}" \
+EXPECTED_GITHUB_REPOSITORY_ID="${EXPECTED_GITHUB_REPOSITORY_ID:?Set numeric GitHub repository ID}" \
 IDENTITY_CENTER_WORKLOADS="${IDENTITY_CENTER_WORKLOADS:?Set the workload JSON map}" \
 IDENTITY_CENTER_SECOPS="${IDENTITY_CENTER_SECOPS:?Set the security-operations JSON object}" \
 REQUIRE_STATE_STACK_REMOTE=true \

@@ -16,7 +16,7 @@ export AWS_DEFAULT_REGION="$AWS_REGION"
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:-}"
 
 CONTROL_PLANE_ENV_NAME="${CONTROL_PLANE_ENV_NAME:-control-plane}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${CONTROL_PLANE_ENV_NAME}}"
 
 if [[ -n "${AWS_PROFILE}" ]]; then
@@ -28,7 +28,7 @@ else
 fi
 
 REQUIRE_CONTROL_PLANE_GITHUB_OIDC="${REQUIRE_CONTROL_PLANE_GITHUB_OIDC:-true}"
-EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
+resolve_github_oidc_expectations "$CONTROL_PLANE_ENV_NAME" "$REQUIRE_CONTROL_PLANE_GITHUB_OIDC"
 STRICT_IDENTITY_CENTER_ASSIGNMENTS="${STRICT_IDENTITY_CENTER_ASSIGNMENTS:-true}"
 STRICT_ACCOUNT_OU_CHECKS="${STRICT_ACCOUNT_OU_CHECKS:-true}"
 REQUIRE_STATE_STACK_REMOTE="${REQUIRE_STATE_STACK_REMOTE:-false}"
@@ -154,6 +154,10 @@ info "AWS credential source: ${AWS_CREDENTIAL_SOURCE}"
 info "AWS_REGION: ${AWS_REGION}"
 info "EXPECTED_ACCOUNT_ID: ${EXPECTED_ACCOUNT_ID:-<not set>}"
 info "EXPECTED_GITHUB_REPOSITORY: ${EXPECTED_GITHUB_REPOSITORY:-<not set>}"
+info "EXPECTED_GITHUB_REPOSITORY_OWNER_ID: ${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:-<not set>}"
+info "EXPECTED_GITHUB_REPOSITORY_ID: ${EXPECTED_GITHUB_REPOSITORY_ID:-<not set>}"
+info "EXPECTED_GITHUB_PLAN_SUBJECT: ${EXPECTED_GITHUB_PLAN_SUBJECT:-<not set>}"
+info "EXPECTED_GITHUB_APPLY_SUBJECT: ${EXPECTED_GITHUB_APPLY_SUBJECT:-<not set>}"
 info "REQUIRE_CONTROL_PLANE_GITHUB_OIDC: ${REQUIRE_CONTROL_PLANE_GITHUB_OIDC}"
 info "STRICT_IDENTITY_CENTER_ASSIGNMENTS: ${STRICT_IDENTITY_CENTER_ASSIGNMENTS}"
 info "STRICT_ACCOUNT_OU_CHECKS: ${STRICT_ACCOUNT_OU_CHECKS}"
@@ -205,6 +209,10 @@ export CLOUD_NAME
 export NAME_PREFIX
 export REQUIRE_CONTROL_PLANE_GITHUB_OIDC
 export EXPECTED_GITHUB_REPOSITORY
+export EXPECTED_GITHUB_REPOSITORY_OWNER_ID
+export EXPECTED_GITHUB_REPOSITORY_ID
+export EXPECTED_GITHUB_PLAN_SUBJECT
+export EXPECTED_GITHUB_APPLY_SUBJECT
 export STRICT_IDENTITY_CENTER_ASSIGNMENTS
 export STRICT_ACCOUNT_OU_CHECKS
 export REQUIRE_STATE_STACK_REMOTE
@@ -272,6 +280,10 @@ jq -n \
   --arg validation_time "$VALIDATION_TIME" \
   --arg overall_result "$OVERALL_RESULT" \
   --arg expected_github_repository "$EXPECTED_GITHUB_REPOSITORY" \
+  --arg expected_github_repository_owner_id "$EXPECTED_GITHUB_REPOSITORY_OWNER_ID" \
+  --arg expected_github_repository_id "$EXPECTED_GITHUB_REPOSITORY_ID" \
+  --arg expected_github_plan_subject "$EXPECTED_GITHUB_PLAN_SUBJECT" \
+  --arg expected_github_apply_subject "$EXPECTED_GITHUB_APPLY_SUBJECT" \
   --arg require_control_plane_github_oidc "$REQUIRE_CONTROL_PLANE_GITHUB_OIDC" \
   --arg strict_identity_center_assignments "$STRICT_IDENTITY_CENTER_ASSIGNMENTS" \
   --arg strict_account_ou_checks "$STRICT_ACCOUNT_OU_CHECKS" \
@@ -306,6 +318,10 @@ jq -n \
     scripts_total: $scripts_total,
     settings: {
       expected_github_repository: $expected_github_repository,
+      expected_github_repository_owner_id: $expected_github_repository_owner_id,
+      expected_github_repository_id: $expected_github_repository_id,
+      expected_github_plan_subject: $expected_github_plan_subject,
+      expected_github_apply_subject: $expected_github_apply_subject,
       require_control_plane_github_oidc: $require_control_plane_github_oidc,
       strict_identity_center_assignments: $strict_identity_center_assignments,
       strict_account_ou_checks: $strict_account_ou_checks,
@@ -334,6 +350,7 @@ jq -n \
       "control_plane_github_plan_role",
       "control_plane_github_apply_role",
       "github_repository_trust_conditions",
+      "github_environment_subject_conditions",
       "aws_organizations_all_features",
       "aws_organizations_root",
       "aws_organizations_ou_structure",
@@ -429,6 +446,10 @@ section "Generating Markdown summary"
   echo "| Setting | Value |"
   echo "|---|---|"
   echo "| Expected GitHub Repository | \`${EXPECTED_GITHUB_REPOSITORY:-not configured}\` |"
+  echo "| Expected GitHub Owner ID | \`${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:-not configured}\` |"
+  echo "| Expected GitHub Repository ID | \`${EXPECTED_GITHUB_REPOSITORY_ID:-not configured}\` |"
+  echo "| Expected GitHub Plan Subject | \`${EXPECTED_GITHUB_PLAN_SUBJECT:-not configured}\` |"
+  echo "| Expected GitHub Apply Subject | \`${EXPECTED_GITHUB_APPLY_SUBJECT:-not configured}\` |"
   echo "| Require Control-Plane GitHub OIDC | ${REQUIRE_CONTROL_PLANE_GITHUB_OIDC} |"
   echo "| Strict Identity Center Assignments | ${STRICT_IDENTITY_CENTER_ASSIGNMENTS} |"
   echo "| Strict Account OU Checks | ${STRICT_ACCOUNT_OU_CHECKS} |"
@@ -470,7 +491,7 @@ section "Generating Markdown summary"
   echo "- Customer-managed state CMK status"
   echo "- Control-plane GitHub OIDC provider"
   echo "- Control-plane GitHub Plan and Apply roles"
-  echo "- Expected GitHub repository trust conditions when configured"
+  echo "- Immutable GitHub repository identity and role-specific environment subjects"
   echo "- AWS Organizations ALL-features mode"
   echo "- AWS Organizations root and OU structure, including the root-level Security OU"
   echo "- Active dev, staging, prod, and security-operations account identity"

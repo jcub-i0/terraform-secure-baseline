@@ -8,7 +8,7 @@ The IP Enrichment Lambda processes Security Hub findings, extracts public IP add
 
 Depending on configuration, the Lambda can also write enrichment notes back to Security Hub findings.
 
-This test validates the `IP Enrichment` workflow in the context of the full `tf-secure-baseline` architecture, including:
+This test validates the `IP Enrichment` workflow in the context of the full Anchorplane architecture, including:
 
 - Multi-account environments: `dev`, `staging`, and `prod`
 - Security Hub finding ingestion
@@ -141,7 +141,7 @@ export AWS_REGION="us-east-1"
 export ENVIRONMENT="dev"
 export EXPECTED_ACCOUNT_ID="<WORKLOAD-ACCOUNT-ID>"
 export ACCOUNT_ID="$EXPECTED_ACCOUNT_ID"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export NAME_PREFIX="${CLOUD_NAME}-${ENVIRONMENT}"
 export TEST_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 export TEST_RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -1188,7 +1188,7 @@ Check:
 
 # Summary
 
-These tests validate the IP Enrichment Lambda in the context of the full `tf-secure-baseline` platform.
+These tests validate the IP Enrichment Lambda in the context of the full Anchorplane platform.
 
 Record which of the following were observed; do not report unexecuted cases as passed:
 

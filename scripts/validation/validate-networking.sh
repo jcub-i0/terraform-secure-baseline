@@ -2,7 +2,7 @@
 
 # validate-networking.sh
 #
-# Validates core networking behavior for a deployed tf-secure-baseline
+# Validates core networking behavior for a deployed Anchorplane
 # environment based on Terraform-owned topology expectations and the effective
 # egress mode.
 #
@@ -10,10 +10,10 @@
 #   ./scripts/validation/validate-networking.sh dev
 #
 # Optional (AWS_REGION must match Terraform primary_region):
-#   AWS_PROFILE=tf-secure-baseline-dev AWS_REGION=us-east-1 ./scripts/validation/validate-networking.sh dev
+#   AWS_PROFILE=anchorplane-dev AWS_REGION=us-east-1 ./scripts/validation/validate-networking.sh dev
 #
 # Optional override:
-#   NAME_PREFIX=tf-secure-baseline-dev ./scripts/validation/validate-networking.sh dev
+#   NAME_PREFIX=anchorplane-dev ./scripts/validation/validate-networking.sh dev
 #
 # shellcheck source-path=SCRIPTDIR
 
@@ -24,7 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 AWS_PROFILE="${AWS_PROFILE:-}"
 
