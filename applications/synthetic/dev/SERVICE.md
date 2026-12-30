@@ -1,42 +1,35 @@
-# Deploy and retire the application-owned HTTP service in dev
+# Run the private HTTP service in dev
 
-Use `synthetic-http` to run a private HTTP server on the existing dev ECS cluster. By default, ECS maintains one Fargate task. Its health check requests `/health` from inside the container on port `8080`.
+`synthetic-http` runs one Fargate task by default and checks `/health` on port `8080` inside the container. It shares application state and an ECR repository with the [synthetic jobs](README.md), but has its own image digest, roles, log group and task security group.
 
-The service can run alone or alongside the [synthetic jobs](README.md). They share application state and an ECR repository. The service has its own image digest, roles, log group and task security group. Leave the foundation's `ecs_services` map and release workflow unchanged.
-
-1. [Obtain the foundation references](#obtain-the-foundation-references) and [publish the HTTP image](#publish-the-http-image).
-2. [Configure the application](#configure-the-application) and [review the service plan](#review-the-service-plan).
-3. [Verify the running service](#verify-the-running-service) and [check the shared cluster](#verify-the-shared-cluster).
-4. [Drain and retire the service](#retire-the-service), then [verify removal](#verify-service-removal).
+- **Deploy** — [Select foundation references](#obtain-the-foundation-references), [publish the image](#publish-the-http-image), [configure the service](#configure-the-application) and [review the plan](#review-the-service-plan).
+- **Verify** — Check the [running service](#verify-the-running-service) and [shared cluster inventory](#verify-the-shared-cluster).
+- **Retire** — [Drain and remove the service](#retire-the-service), then [verify removal](#verify-service-removal).
 
 ## Ownership and prerequisites
 
-| Owner | Responsibilities |
+**Restore every workload you intend to keep before each application plan.** Omitting a deployed job, schedule or service can delete it. The [application backend](backend.tf) uses `applications/synthetic.tfstate`. The [foundation](../../../environments/dev/backend.tf) uses `foundation.tfstate` in the same bucket. They lock independently. Leave the foundation's `ecs_services` inventory unchanged.
+
+| Operator | Responsibility |
 | --- | --- |
-| Bootstrap | State bucket, state encryption key and platform identities |
-| Foundation | Cluster, VPC, private subnets, interface endpoints and their security group, S3 gateway endpoint, ECR repository, logging key and retention settings |
-| Application | ECS service, task definition, role pair, execution policy, log group, task security group and three connectivity rules |
-| Image publisher | Reviewed HTTP image and immutable ECR publication |
-| Application operator | Deployment review, runtime verification, retirement and image retention decisions |
+| Foundation | Provide the selected cluster, network, repository and logging references. Keep the shared resources available through application retirement. |
+| Publisher | Publish the reviewed image and retain its immutable tag, source commit and ECR digest. |
+| Application | Manage service resources, verify runtime behavior and remove the service. The deployer needs application state access, ECS, IAM, logging and networking permissions. |
 
-The [application backend](backend.tf) uses `applications/synthetic.tfstate`. The [dev foundation](../../../environments/dev/backend.tf) uses `foundation.tfstate` in the same bucket. Each root has its own lock. IAM, S3 and KMS permissions determine access to each state object. **Restore every workload you intend to keep before each plan.** Omitting an existing service, job or schedule can delete it.
+Scope `iam:PassRole` to the two service roles for `ecs-tasks.amazonaws.com`. Check [logging key access](../../../modules/ecs_workload_iam/README.md#encrypted-cloudwatch-logs), including `kms:DescribeKey`. The deployer must also create and revoke [one ingress rule on the shared endpoint group](service_network/README.md). Review that authority and the exact rule changes carefully.
 
-Use a trusted dev deployer with application backend access and permission to manage the listed ECS, IAM, CloudWatch Logs and security group resources. Scope `iam:PassRole` to the two service roles for `ecs-tasks.amazonaws.com`. The deployer needs permission to associate the logging key, including [KMS key description](../../../modules/ecs_workload_iam/README.md#encrypted-cloudwatch-logs).
-
-The deployer must be able to create and revoke one ingress rule on the shared interface endpoint security group. That authority can affect other workloads. Review the identity and the exact rule changes before deployment and removal. The foundation retains the group and all its other rules.
-
-Obtain approval for each live operation. Use a dedicated Bash shell from the repository root, Terraform `1.17.3`, AWS CLI v2, `jq` and Git. Publication also requires Docker and `docker-credential-ecr-login`. Keep credentials, state and saved plans private. Stop on errors and confirm the intended identity whenever switching roles.
+Use a dedicated Bash shell from the repository root, Terraform `1.17.3`, AWS CLI v2, Git and `jq`. Publication also needs Docker and `docker-credential-ecr-login`. Obtain approval for live operations, [verify the caller](../../../docs/validation-checklist.md#select-one-account) whenever roles change and keep credentials, plans and state private.
 
 ## Obtain the foundation references
 
-Follow the [dev foundation prerequisites](README.md#prepare-the-dev-foundation). The shipped [inventory](../../../environments/dev/container-workloads.auto.tfvars.json) already declares `synthetic` as an explicit repository. The foundation's `test` service can stay unreleased. Check that no other workload owns the intended service name, role names or log group.
+Follow [dev foundation setup](README.md#prepare-the-dev-foundation). The [inventory](../../../environments/dev/container-workloads.auto.tfvars.json) already registers `synthetic`. Leave `test` unreleased unless deploying it separately. Check for conflicting service, role and log group names.
 
-After the approved foundation deployment, the foundation operator selects one [service handoff](../../../environments/dev/outputs.tf) from the initialized dev backend.
+The foundation operator selects the `synthetic` entry from [`ecs_service_foundations`](../../../environments/dev/outputs.tf).
 
 ```bash
 set -euo pipefail
-export AWS_PAGER=""
-export TF_WORKSPACE=default
+umask 077
+export AWS_PAGER="" TF_WORKSPACE=default
 app=applications/synthetic/dev
 : "${DEV_ACCOUNT_ID:?Set the independently verified dev account ID}"
 
@@ -48,7 +41,7 @@ service_foundation=$(
 )
 ```
 
-If operators differ, transfer only `service_foundation` through a trusted channel. The application operator sets the same shell options, workspace, `app` and independently verified `DEV_ACCOUNT_ID`, then uses the received JSON. The application needs no foundation state access.
+Transfer only `service_foundation` through a trusted channel. The application operator needs no foundation state access. In a separate shell, repeat the shell settings above, set `app` and the independently verified `DEV_ACCOUNT_ID`, then use the received JSON.
 
 ```bash
 jq -e --arg account "$DEV_ACCOUNT_ID" '
@@ -63,13 +56,14 @@ cluster=$(jq -er '.cluster.arn' <<<"$service_foundation")
 [[ "$prefix" == *-dev && "${repository##*/}" == "$prefix-synthetic" ]] || exit 1
 ```
 
-Compare the cluster, VPC, private subnets, endpoint security group, S3 prefix list, repository, logging settings and optional GuardDuty agent repository with the approved foundation. Refresh the handoff after foundation changes. When retaining jobs, both handoffs must agree on the shared values, including the ordered private subnets and repository.
+Compare the cluster, VPC, subnets, endpoint group, S3 prefix list, repository, logging and GuardDuty settings with the approved deployment. Refresh references after foundation changes. Job and service inputs must agree on shared values, including private subnet order.
 
 ## Publish the HTTP image
 
-The existing [HTTP Dockerfile](../../../tests/fixtures/deployment/minimal-http-app/Dockerfile) runs BusyBox as a non-root user. The [publisher](../../../scripts/deployment/deploy-application.sh) normally tags images with `sha-<commit>`. Use `http-<commit>` for this image so both builds can use the same commit and immutable repository.
+Use an authorized dev publisher and a clean checkout of the reviewed [HTTP image](../../../tests/fixtures/deployment/minimal-http-app/Dockerfile). The [local publisher](../../../scripts/deployment/README.md#publish-locally) uses `http-<commit>` here so the jobs can keep `sha-<commit>` in the same immutable repository. If the tag exists, verify the original publication and digest before reuse.
 
-Use a clean checkout of the reviewed source and an authorized dev image publisher. If the tag already exists, verify the original publication and its ECR digest before reusing it. Preserve the job image and its tag.
+<details>
+<summary>Publish and verify the HTTP image</summary>
 
 ```bash
 commit=$(git rev-parse HEAD)
@@ -97,13 +91,15 @@ http_digest=$(jq -er --arg uri "$repository" --arg commit "$commit" \
 printf 'Review HTTP image %s@%s\n' "$repository" "$http_digest"
 ```
 
-Record the commit, repository, tag and ECR digest. If operators differ, pass the reviewed digest to the deployer as `http_digest`. The application uses the digest directly. No foundation release PR is needed.
+</details>
+
+Pass the reviewed digest to the deployer as `http_digest`. The application consumes it directly without a foundation release PR.
 
 ## Configure the application
 
-Switch to the approved application deployment identity. Check variable files and command-line inputs for conflicting assignments.
+Switch to the application deployer. [Initialize the backend](README.md#initialize-the-application-backend) with the verified dev bucket and full state key ARN. Check variable files and command-line arguments for conflicting inputs.
 
-**New service-only deployment.** Confirm that no deployed jobs or schedules need to be retained before clearing job inputs.
+**Service only.** Clear job inputs only after confirming there are no jobs or schedules to retain.
 
 ```bash
 unset TF_VAR_foundation TF_VAR_foundations
@@ -111,9 +107,9 @@ unset TF_VAR_image_digest TF_VAR_database_secret_arn
 export TF_VAR_job_schedules='{}'
 ```
 
-**Service with jobs.** Skip the preceding block. Restore the complete [job selection](README.md#pass-only-the-selected-foundation-references), job digest, applicable credential ARN and [schedule map](README.md#choose-schedules-for-deployed-jobs). Keep disabled schedule entries too.
+**Keeping jobs.** Skip the block above. Restore the [selected jobs](README.md#pass-only-the-selected-foundation-references), their shared `image_digest`, any required credential ARN and the [entire schedule map](README.md#choose-schedules-for-deployed-jobs), including disabled entries.
 
-For either deployment, set the independent service input. The top-level `image_digest` applies only to jobs.
+**Both paths.** Set the independent `service` input. The example starts one task. For an existing deployment, restore its approved digest and count. Setting a drained service to one restarts it.
 
 ```bash
 TF_VAR_service=$(jq -cn --argjson foundation "$service_foundation" \
@@ -123,34 +119,26 @@ TF_VAR_service=$(jq -cn --argjson foundation "$service_foundation" \
 export TF_VAR_service
 ```
 
-[Initialize the shared application backend](README.md#initialize-the-application-backend) with the verified dev bucket and full state CMK ARN. In a fresh shell, restore the approved digest and current desired count before planning. Reusing the example count of one would restart a drained service.
-
 ## Review the service plan
 
-Create a [saved application plan](README.md#deploy-the-application). Stop before applying it. Adding the service to empty state or unchanged jobs should add twelve managed resources.
+Create a [saved application plan](README.md#deploy-the-application) and stop for review. Adding this service to empty state or unchanged jobs should add **12 resources**.
 
-| Module | Resources | Count |
-| --- | --- | ---: |
-| `module.ecs_service_iam` | Execution role, task role and inline execution policy | 3 |
-| `module.service_network[0]` | Two task egress rules and one endpoint ingress rule | 3 |
-| `module.ecs_service[0]` | Task security group, log group, task definition and ECS service | 4 |
-| `module.ecs_service[0]` | Terraform execution-policy and security-policy readiness resources | 2 |
+| Addition | Review |
+| --- | --- |
+| 3 IAM resources | Execution and task roles, plus the execution policy for scoped ECR pulls, optional GuardDuty image access and encrypted logs. No application policies or database credentials. |
+| 3 [network rules](service_network/README.md) | TCP 443 to the interface endpoints and S3 prefix list, plus reciprocal endpoint ingress. No task ingress, database or general internet access. |
+| 4 runtime resources | Task security group, encrypted log group, task definition and fixed-count ECS service. Check the approved digest, Linux `X86_64`, 256 CPU units, 512 MiB, Fargate `1.4.0` and deployment rollback. No load balancer or autoscaling. |
+| 2 Terraform dependencies | Execution policy and security rule readiness before service creation |
 
-From empty state, two jobs plus the service contribute 22 additions. Two schedules bring the total to 32. Check the following against the approved inputs.
-
-- The HTTP image uses the approved repository and digest. Expect Linux `X86_64`, Fargate `1.4.0`, 256 CPU units and 512 MiB.
-- The execution role can pull from the selected repository and optional GuardDuty agent repository, write to its own log group and use the logging key through CloudWatch Logs. The task role has no application policies. Neither role needs database credentials.
-- The service uses the selected private subnets and its own security group with public IP assignment disabled. The [three rules](service_network/main.tf) allow TCP 443 to the interface endpoint group, matching ingress on that group and TCP 443 to the S3 prefix list. Expect no task ingress, database rule or general internet egress.
-- The log group is `/aws/ecs/<name_prefix>/synthetic-http` with the supplied logging key and retention. The task checks `http://127.0.0.1:8080/health` using BusyBox `wget`.
-- Terraform owns the fixed desired count. The deployment circuit breaker and rollback are enabled. Expect no load balancer or autoscaling resources.
-
-Stop on unexpected replacements, deletions or changes to retained workloads or shared resources. After approval, [apply the exact plan and verify state encryption](README.md#deploy-the-application).
+From empty state, both jobs plus the service add 22 resources, or 32 with both schedules. Stop on unexpected replacements, deletions or changes to retained workloads. After approval, [apply the saved plan and verify state encryption](README.md#deploy-the-application).
 
 ## Verify the running service
 
-Read the [application output](outputs.tf) after the approved apply. The first block also recovers service metadata in a fresh shell. Restore the approved `TF_VAR_service`, `http_digest`, foundation references and [backend settings](README.md#initialize-the-application-backend) first.
+Read [`ecs_service_runtime`](outputs.tf) with the approved inputs, `http_digest` and foundation references in the same shell. Keep this metadata through retirement. An observer can use a trusted copy without state access.
 
 ```bash
+account=$(aws sts get-caller-identity --region "$region" --query Account --output text)
+[[ "$account" == "$DEV_ACCOUNT_ID" ]] || exit 1
 runtime=$(terraform -chdir="$app" output -json ecs_service_runtime)
 jq -e --arg account "$DEV_ACCOUNT_ID" --arg region "$region" \
   --arg cluster "$cluster" --arg digest "$http_digest" \
@@ -168,17 +156,16 @@ http_name=$(jq -er '.service_name' <<<"$runtime")
 http_revision=$(jq -er '.task_definition_arn' <<<"$runtime")
 http_sg=$(jq -er '.security_group_id' <<<"$runtime")
 http_group=$(jq -er '.log_group_name' <<<"$runtime")
-account=$(aws sts get-caller-identity --region "$region" --query Account --output text)
-[[ "$account" == "$DEV_ACCOUNT_ID" ]] || exit 1
 ```
 
-Retain the service metadata through retirement. A separate observer can use the reviewed runtime metadata, image digest and selected foundation references without state access. Recheck the account and Region under the observer identity.
-
-At zero capacity, continue with the [drain checks](#scale-down). The following examples verify one running task. For larger deployments, verify every task against the approved count and revision.
+At zero capacity, go to [drain verification](#scale-down). For the default single task, run the following three checks in order. At higher capacity, inspect every task against the approved revision and count.
 
 ### Check deployment convergence
 
-The [ECS waiter](https://docs.aws.amazon.com/cli/latest/reference/ecs/wait/services-stable.html) checks deployment and task counts. A rollback can leave an older revision stable. Verify the exact revision that reached steady state.
+Require one completed primary deployment, the intended revision, matching desired and running counts, zero pending tasks, private subnets and only the service security group. A stable service can be running an older revision after rollback.
+
+<details>
+<summary>Check the live service, deployment and network configuration</summary>
 
 ```bash
 aws ecs wait services-stable \
@@ -205,9 +192,14 @@ jq -e --argjson r "$runtime" --argjson f "$service_foundation" '
 ' <<<"$service_result"
 ```
 
-If the waiter times out or the revision differs, inspect service events, rollout reasons and recently stopped tasks. The [deployment circuit breaker](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html) needs a completed deployment to roll back to. A first deployment can stall. Check the image, execution permissions, endpoint rules and health command before approving a corrective plan.
+</details>
+
+On timeout or revision mismatch, check service events, stopped tasks, image access, endpoint rules and health. The [circuit breaker](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html) needs a completed deployment to roll back to.
 
 ### Check the task definition and container
+
+<details>
+<summary>Inspect the task definition and select the single running task for the remaining checks</summary>
 
 ```bash
 aws ecs describe-task-definition \
@@ -244,18 +236,20 @@ jq '.tasks[0].containers |
   map({name, image, imageDigest, lastStatus, healthStatus})' <<<"$http_result"
 ```
 
-Match the registered `repository@digest` and both role ARNs to the reviewed deployment. Check the live [execution and task roles](../../../modules/ecs_workload_iam/main.tf) named `<name_prefix>-synthetic-http-ecs-execution` and `<name_prefix>-synthetic-http-ecs-task`. Verify ECS task trust, the scoped execution policy and the absence of unexpected inline or attached policies on either role.
+</details>
 
-Compare the running `synthetic-http` container's `imageDigest` with the approved digest. For an [image index](https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-multi-architecture-image.html), resolve the selected `linux/amd64` manifest and verify its digest.
-
-Compare the [health check](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/healthcheck.html) with [main.tf](main.tf). Expect `CMD` followed by `busybox wget -q -O /dev/null http://127.0.0.1:8080/health`, a 30-second interval, three-second timeout, three retries and a five-second start period. Require `HEALTHY` after startup. Investigate `UNKNOWN` or `UNHEALTHY` before acceptance.
-
-Use the [cluster's effective Fargate Runtime Monitoring setting](../../../docs/ecs-runtime-design.md#deployment-profile-policy). The refreshed service handoff supplies `guardduty_agent_ecr_repository_arn` when enabled and `null` when disabled.
-
-- **Enabled.** Verify exactly one running GuardDuty agent alongside the application. Its name is `aws-gd-agent` or starts with `aws-guardduty-agent-`. Check [GuardDuty coverage](https://docs.aws.amazon.com/cli/latest/reference/guardduty/list-coverage.html) for the same account, Region and cluster. Require `AUTO_MANAGED`, `HEALTHY` and no unresolved issues.
-- **Disabled.** Verify the execution role has no GuardDuty agent repository grant. No injected agent is required. The coverage record may be absent or show Fargate management type `DISABLED`.
+| Check | Expected result |
+| --- | --- |
+| Image | Registered `repository@digest` matches the approved image. Compare the running `imageDigest` with the selected `linux/amd64` manifest when publishing an [image index](https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-multi-architecture-image.html). |
+| [IAM](../../../modules/ecs_workload_iam/main.tf) | Match the role ARNs for `<name_prefix>-synthetic-http-ecs-execution` and `<name_prefix>-synthetic-http-ecs-task`. Verify ECS task trust, the execution policy and absence of unexpected grants. |
+| [Container](main.tf) | `synthetic-http` is `RUNNING` and `HEALTHY`. The `CMD` check runs `busybox wget -q -O /dev/null http://127.0.0.1:8080/health` every 30 seconds with a three-second timeout, three retries and a five-second start period. |
+| [GuardDuty enabled](../../../docs/ecs-runtime-design.md#deployment-profile-policy) | Confirm the agent repository grant and one running `aws-gd-agent` or `aws-guardduty-agent-…` container. Verify [cluster coverage](https://docs.aws.amazon.com/cli/latest/reference/guardduty/list-coverage.html) is `AUTO_MANAGED` and `HEALTHY` with no unresolved issues. |
+| GuardDuty disabled | The handoff's `guardduty_agent_ecr_repository_arn` is null and the agent repository grant is absent. No agent is required. Coverage may be absent or `DISABLED`. |
 
 ### Check private networking and logging
+
+<details>
+<summary>Inspect the three security group rules, log group and task stream</summary>
 
 ```bash
 endpoint_sg=$(jq -er '.network.interface_endpoints_sg_id' <<<"$service_foundation")
@@ -283,15 +277,13 @@ aws logs describe-log-streams --region "$region" --log-group-name "$http_group" 
   '
 ```
 
-Verify exactly the three planned TCP 443 relationships, including the selected S3 prefix list. Record their rule IDs. Confirm the task group has no inbound, database or unrestricted internet rules.
+</details>
 
-The server can be quiet. A stream establishes stream creation. The loopback check establishes HTTP liveness inside the container. Neither demonstrates external reachability or a business transaction. Retain the approved revision, digest, service and task ARNs, health results, rule IDs and logging evidence.
+Record the [three rule IDs and peers](service_network/README.md#rules-to-expect-in-the-application-plan), including the S3 prefix list. Verify the log group's key, retention and exact task stream. A quiet stream can be normal. The loopback probe establishes HTTP liveness inside the container only. Retain the revision, digest, service and task ARNs, health and logging evidence.
 
 ## Verify the shared cluster
 
-Pass the reviewed service ARN to the foundation operator. The [baseline validator](../../../scripts/validation/README.md#ecs-runtime-and-iam-validation) checks membership against the union of foundation services and independently approved application ARNs. Never infer the expected inventory from live service discovery.
-
-For a cluster whose only application-owned service is `synthetic-http`, the authorized foundation operator runs the following with the initialized dev foundation backend. If other application services exist, include every approved application ARN in the array. Exclude foundation-managed services.
+Give the approved service ARN to the foundation operator. With the initialized dev foundation backend and `synthetic-http` as the only application service, run the [inventory check](../../../docs/validation-checklist.md#shared-cluster-inventory).
 
 ```bash
 application_arns=$(jq -cn --arg arn "$http_arn" '[$arn]')
@@ -300,19 +292,17 @@ EXPECTED_APPLICATION_ECS_SERVICE_ARNS_JSON="$application_arns" \
   ./scripts/validation/validate-ecs-runtime.sh dev
 ```
 
-The full validation and evidence export runners accept the same variable. For GitHub evidence, have the authorized operator set it in `dev-plan` only. Keep it absent at repository and organization scope. Retain the ARN at zero capacity until retirement is confirmed.
+Include every other independently approved application service ARN if present. Exclude foundation services and standalone jobs. Never derive expected membership from live discovery. For GitHub evidence, set the array only in `dev-plan`. Keep drained services listed until removal is confirmed.
 
-Missing, unexpected or overlapping service identities fail validation. A successful inventory comparison establishes membership. The application operator remains responsible for checking the service's revision, IAM, health, GuardDuty instrumentation and logs.
+The check establishes cluster membership. The application operator verifies revision, permissions, health, instrumentation and logs.
 
 ## Retire the service
 
-Use two separately reviewed changes. First set desired capacity to zero and verify drainage. Then remove the service resources. Preserve required logs before removing the log group.
-
-Restore the deployed inputs, original application backend and default workspace. Retain all desired jobs and schedules. If starting a new shell, recover the [service metadata](#verify-the-running-service) before removal. Confirm the account, Region, cluster, service ARN and current revision. Keep the metadata available even after the output disappears.
+Use separate approvals for drainage and removal. Restore deployed inputs, including retained jobs and schedules. Save the [runtime metadata](#verify-the-running-service), task ARNs and required logs before removal. The service output and log group will disappear.
 
 ### Scale down
 
-If capacity is already zero, keep the saved task list and skip to the live checks below. Otherwise record the current task ARNs, including replacements since the last health check. Keep the list with the retirement evidence so it remains available if the shell closes.
+If already at zero, keep the recorded task list and go to the live checks. Otherwise capture the current tasks and change only the service count.
 
 ```bash
 draining_tasks=$(aws ecs list-tasks --region "$region" --cluster "$cluster" \
@@ -325,9 +315,12 @@ next=$(jq -ec 'select(type == "object") | .desired_count = 0' \
 export TF_VAR_service="$next"
 ```
 
-Review a [fresh application plan](README.md#deploy-the-application). Expect an in-place desired-count change and the corresponding output update. Require no deletions, task definition replacements or unrelated changes. After approval, apply that exact plan.
+Save `draining_tasks` with the retirement evidence. Review a [fresh plan](README.md#deploy-the-application) for an in-place count change and output update only. Stop on deletions or a new task definition. Apply the exact approved plan.
 
-**Live checks at zero capacity.** Confirm that the original service and revision remain active with no running or pending tasks.
+**Verify drainage before removal.** The original service and revision must remain active with zero desired, running and pending tasks.
+
+<details>
+<summary>Check the service at zero capacity and list tasks still desired to run</summary>
 
 ```bash
 aws ecs wait services-stable \
@@ -348,7 +341,9 @@ aws ecs list-tasks --region "$region" --cluster "$cluster" \
   jq -e '.taskArns == []'
 ```
 
-[ListTasks](https://docs.aws.amazon.com/cli/latest/reference/ecs/list-tasks.html) filters on desired status. Review the recent `STOPPED` list for replacements and tasks still stopping. Combine any additional ARNs involved in this drain with the saved pre-drain list. If resuming at zero, restore that list as `draining_tasks` before verifying actual task status.
+</details>
+
+[ListTasks](https://docs.aws.amazon.com/cli/latest/reference/ecs/list-tasks.html) filters by desired status. Check for replacements or tasks still stopping. Restore `draining_tasks` if resuming and include all task ARNs involved in this drain.
 
 ```bash
 aws ecs list-tasks --region "$region" --cluster "$cluster" \
@@ -356,7 +351,10 @@ aws ecs list-tasks --region "$region" --cluster "$cluster" \
   jq '.taskArns'
 ```
 
-Verify each recorded task. Skip this loop only if you confirmed that no tasks were launched.
+Confirm every recorded task reached `STOPPED`. Skip the loop only if no task ever launched.
+
+<details>
+<summary>Wait for actual task stops and verify service ownership</summary>
 
 ```bash
 task_arns=$(jq -er 'select(type == "array" and length > 0) | .[]' <<<"$draining_tasks")
@@ -374,25 +372,27 @@ while IFS= read -r retiring_task; do
 done <<<"$task_arns"
 ```
 
-Resolve any missing task evidence or incomplete shutdown before approving removal. The service, roles, task definition, security group, rules and logs remain deployed. [Verify cluster membership](#verify-the-shared-cluster) with the same approved ARN list. To resume service, restore the approved positive count, review a fresh plan and repeat running service verification.
+</details>
+
+Resolve missing evidence or incomplete shutdown before removal. Keep the ARN in [cluster validation](#verify-the-shared-cluster). To resume, restore the approved positive count, review a new plan and repeat runtime verification.
 
 ### Remove the service and retain jobs
 
-Use this path when at least one job remains selected. Restore the complete job inputs and all retained schedule entries. Remove any service assignment from variable files or command-line inputs.
+Keep at least one job selected, restore the full job and schedule inputs and remove any `service` assignment from variable files and command-line arguments.
 
 ```bash
 unset TF_VAR_service
 ```
 
-Review a [normal application plan](README.md#deploy-the-application). Expect exactly twelve service-related deletions and removal of `ecs_service_runtime`. Require no changes to retained job definitions, schedules, queues or permissions. After separate approval, apply the reviewed plan and compare `ecs_job_launches` and `ecs_job_schedules` with the preceding deployment.
+Review a [normal application plan](README.md#deploy-the-application). Expect 12 service-related deletions and removal of `ecs_service_runtime`. Require no changes to job definitions, schedules, queues or permissions. After approved Apply, compare `ecs_job_launches` and `ecs_job_schedules` with the prior outputs.
 
 ### Remove the final workload
 
-If only the HTTP service remains, keep its complete input with `desired_count = 0` and follow [complete application removal](README.md#remove-the-complete-application). The input contract requires at least one configured workload. If retiring jobs as well, disable and drain them first and review the entire application inventory.
+If only the service remains, keep its full input at `desired_count = 0` and follow [complete application removal](README.md#remove-the-complete-application). The root requires at least one workload selection. If also retiring jobs, [disable schedules and drain jobs](README.md#disable-schedules-and-drain-tasks) first.
 
 ## Verify service removal
 
-Use the metadata saved before removal. A [deleting service](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_DeleteService.html) can disappear from `ListServices` while still `DRAINING`.
+Use the saved service ARN. A [deleting service](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_DeleteService.html) can disappear from `ListServices` while still `DRAINING`.
 
 ```bash
 aws ecs describe-services --region "$region" --cluster "$cluster" \
@@ -403,14 +403,11 @@ aws ecs describe-services --region "$region" --cluster "$cluster" \
 terraform -chdir="$app" state list
 ```
 
-Require the exact service to be `INACTIVE` or, after ECS purges it, [reported as missing](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/api_failures_messages.html) in the verified account, Region and cluster. Stop on `DRAINING`, permission failures or uncertain identity.
+- Require `INACTIVE` or, after ECS purges the service, [confirmed absence](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/api_failures_messages.html) in the verified account, Region and cluster. Stop on `DRAINING`, access errors or uncertain identity.
+- Verify removal of service resources from application state, both roles, the log group, task security group and all three network rules. Confirm the former task revision is inactive or deleted.
+- Check that the shared endpoint group and its other rules, the foundation, retained jobs and schedules remain intact. Complete application removal should leave an empty state list.
 
-- Check that no managed service, service IAM or service network resources remain in application state. Complete application removal leaves an empty resource list.
-- Check that the task security group and all three recorded rules are gone, including the ingress rule on the shared endpoint group. Confirm that the group and its other rules remain intact.
-- Confirm removal of both roles and the log group. The former task definition revision should be inactive or deleted.
-- Verify retained jobs and schedules, the foundation cluster, private networking, repository, shared keys and foundation-managed services against their recorded identities.
-
-After confirming retirement, remove only the retired ARN from the approved application inventory, including `dev-plan` if configured. Preserve all other application ARNs. If none remain, the foundation operator can check the original foundation inventory explicitly.
+Only then remove the retired ARN from the approved inventory and `dev-plan`. Preserve other application ARNs. If none remain, the foundation operator can verify the remaining cluster explicitly.
 
 ```bash
 EXPECTED_ACCOUNT_ID="$DEV_ACCOUNT_ID" \
@@ -418,10 +415,6 @@ EXPECTED_APPLICATION_ECS_SERVICE_ARNS_JSON='[]' \
   ./scripts/validation/validate-ecs-runtime.sh dev
 ```
 
-Require the shared cluster and retained foundation service checks to pass. Preserve the results with the deployment and retirement evidence.
-
 ## Retain or remove the image
 
-Application Terraform leaves published ECR images in the foundation repository. Review remaining consumers and recovery needs before separately approving image removal. Identify the HTTP publication by its recorded repository, tag and digest. Preserve job images and other required releases.
-
-Keep the foundation available until all dependent workloads have been retired. Follow the [separate dev foundation retirement procedure](README.md#retire-the-dev-foundation-separately) only after verifying application removal.
+Application removal leaves images in the foundation repository. Check consumers and recovery needs before separately approving deletion of the exact HTTP tag and digest. Preserve job images. [Retire the dev foundation](README.md#retire-the-dev-foundation-separately) only after verifying all dependent workloads are gone.
