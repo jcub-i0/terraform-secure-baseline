@@ -237,7 +237,7 @@ Use exact names and quote both positive decimal IDs. The owner ID belongs to the
 
 ## Clone Repository
 
-For a new deployment, select the latest official stable release from this repository's [latest release page](https://github.com/jcub-i0/terraform-secure-baseline/releases/latest), review its release notes, and copy its exact tag into `RELEASE_TAG` below. Do not substitute a draft, prerelease, or the tip of `main`. If no official stable release is available, stop rather than silently choosing another revision. Use the source and documentation included in the selected release checkout.
+For a new deployment, select the latest official stable release from this repository's [latest release page](https://github.com/jcub-i0/anchorplane/releases/latest), review its release notes, and copy its exact tag into `RELEASE_TAG` below. Do not substitute a draft, prerelease, or the tip of `main`. If no official stable release is available, stop rather than silently choosing another revision. Use the source and documentation included in the selected release checkout.
 
 Run this from the parent directory where you want a new checkout. Replace `<official-stable-release-tag>` with the selected tag. `RELEASE_TAG` is a shell variable used only by this example, not a Terraform input or GitHub setting. The destination must not already exist. This procedure creates a new checkout; it does not switch or overwrite an existing working tree.
 
@@ -250,25 +250,25 @@ RELEASE_TAG="<official-stable-release-tag>"
     exit 1
   fi
 
-  if [[ -e terraform-secure-baseline || -L terraform-secure-baseline ]]; then
+  if [[ -e anchorplane || -L anchorplane ]]; then
     printf '%s\n' 'Destination already exists; use a separate directory without overwriting existing work.' >&2
     exit 1
   fi
 
   git clone --no-checkout \
-    https://github.com/jcub-i0/terraform-secure-baseline.git \
-    terraform-secure-baseline || exit 1
+    https://github.com/jcub-i0/anchorplane.git \
+    anchorplane || exit 1
 
-  git -C terraform-secure-baseline show-ref --verify --quiet \
+  git -C anchorplane show-ref --verify --quiet \
     "refs/tags/${RELEASE_TAG}" || {
       printf '%s\n' 'The selected release tag was not found in the clone; stop rather than selecting another revision.' >&2
       exit 1
     }
 
-  git -C terraform-secure-baseline checkout --detach "refs/tags/${RELEASE_TAG}" || exit 1
-  release_commit="$(git -C terraform-secure-baseline rev-parse --verify HEAD)" || exit 1
+  git -C anchorplane checkout --detach "refs/tags/${RELEASE_TAG}" || exit 1
+  release_commit="$(git -C anchorplane rev-parse --verify HEAD)" || exit 1
   printf 'Selected release tag: %s\nResolved commit: %s\n' "$RELEASE_TAG" "$release_commit"
-) && cd terraform-secure-baseline
+) && cd anchorplane
 ```
 
 Only a successful checkout changes this terminal into the new repository directory. Record the printed release tag and resolved commit with your deployment records. The commands verify that the selected tag exists locally and check out its commit; they do not inspect GitHub release status or verify publisher identity, signatures, deployment authorization, security, or completed qualification. Select the official stable release from the release page before running them. If cloning, tag lookup, or checkout fails, stop; a partial clone may remain and must be inspected separately rather than automatically deleted or reused. A missing tag is not permission to fall back to `main`, another tag, or a prerelease.

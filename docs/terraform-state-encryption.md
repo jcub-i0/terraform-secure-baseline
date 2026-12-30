@@ -64,7 +64,7 @@ The [state module](../modules/state/README.md#noncurrent-version-retention) alwa
 aborts incomplete multipart uploads after seven days. By default,
 `noncurrent_version_retention_days = null` leaves completed versions alone.
 The owner selected **seven days** for the five qualification accounts in
-[#1069](https://github.com/jcub-i0/terraform-secure-baseline/issues/1069).
+[#1069](https://github.com/jcub-i0/anchorplane/issues/1069).
 Each account must opt in separately. Choose a window that meets your own
 recovery needs.
 
@@ -129,7 +129,7 @@ current object still reports `AES256`, review the correction separately.
 
 ## Qualification record for #979
 
-The 2026-12-24 read-only inventory for [#979](https://github.com/jcub-i0/terraform-secure-baseline/issues/979)
+The 2026-12-24 read-only inventory for [#979](https://github.com/jcub-i0/anchorplane/issues/979)
 covered five accounts. All 17 configured current objects and the newest retained
 lock for each used the intended account CMK. All five buckets had versioning,
 the expected encryption defaults and both write denies. No current locks remained.

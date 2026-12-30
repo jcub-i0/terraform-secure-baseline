@@ -668,7 +668,7 @@ The **53 offline cases** cover 13 task-role policy attachment scenarios, 18
 native container health scenarios and 22 endpoint validation scenarios using
 synthetic outputs and API responses. They do not cover every Terraform input
 or exercise a live application. All three steps passed
-[CI run 39368786319](https://github.com/jcub-i0/terraform-secure-baseline/actions/runs/39368786319)
+[CI run 39368786319](https://github.com/jcub-i0/anchorplane/actions/runs/39368786319)
 at `7002a421`. See the [release notes](../../CHANGELOG.md#v1120--application-runtime-extensibility)
 for historical live results and test exceptions. The workload suite still has
 16 top-level scripts.

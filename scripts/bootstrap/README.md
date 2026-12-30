@@ -139,7 +139,7 @@ Locally, supply the same four account inputs through Terraform. Set the three `E
 
 ### After a foundation destroy
 
-Keep the GitHub roles and workload grants available through the final Destroy. [Post-destroy reconciliation](https://github.com/jcub-i0/terraform-secure-baseline/issues/978) leaves the account and state roots in place. It does not delete keys, retire a backend or prove all AWS resources are gone.
+Keep the GitHub roles and workload grants available through the final Destroy. [Post-destroy reconciliation](https://github.com/jcub-i0/anchorplane/issues/978) leaves the account and state roots in place. It does not delete keys, retire a backend or prove all AWS resources are gone.
 
 Use **one** of these paths to generate an account plan.
 

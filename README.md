@@ -58,7 +58,7 @@ a deployable ingress ALB.
 Review the [v1.13.0 release notes](CHANGELOG.md#v1130--recovery-assurance--edge-protection)
 and [upgrade guidance](docs/quickstart.md#v1130-opt-in-configuration-and-upgrade),
 especially the changed dev-root profile default. Consult
-[GitHub Releases](https://github.com/jcub-i0/terraform-secure-baseline/releases)
+[GitHub Releases](https://github.com/jcub-i0/anchorplane/releases)
 for available releases.
 
 ## v1.12.0 upgrade context
