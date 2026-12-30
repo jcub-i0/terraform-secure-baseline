@@ -1,110 +1,35 @@
-# Identity Center Module
+# IAM Identity Center
 
-## Purpose and ownership boundary
+Creates a group and permission set for each enabled role, configures its permissions and assigns the group to one AWS account. The [control-plane root](../../bootstrap/control_plane/identity_center/main.tf) calls this module once per configured workload and once for security operations. Customers manage users, group membership, MFA and identity provider integration.
 
-The `modules/identity_center` module manages IAM Identity Center groups, permission sets and account assignments. A caller enables each required persona, supplies its group display name and selects the target AWS account.
+Use the administrative account and Identity Center Region. [Terraform](main.tf) selects the first returned instance ARN and identity store ID. Verify the intended instance before deployment. The required `account_id` selects the assignment target. The required `environment` supplies the permission set suffix.
 
-**Customer workforce identities and permissions are customer-managed.** This module does not create generic security-analyst or security-engineer groups, permission sets, attachments, or account assignments. Organizations should grant investigative and response access through their own identity governance and access reviews.
+## Access and defaults
 
-The [control-plane root](../../bootstrap/control_plane/identity_center/README.md) creates Operator access for configured workloads and SecOps Administrator access for the dedicated `security-operations` account. It can also enable a separate AccountAdministrator group in each workload account.
+The three [switches](variables.tf) are independent. Supply a nonblank group name for every enabled role. Group names and `secops_event_bus_arn` default to `null`.
 
-## Resources and prerequisites
+| Permission set | Switch and default | Required group input | Session and permissions |
+| --- | --- | --- | --- |
+| `AccountAdministrator-<environment>` | `enable_account_admin = false` | `account_admin_group_name` | 1 hour, account-wide `AdministratorAccess` |
+| `SecOps-Operator-<environment>` | `enable_secops_operator = true` | `secops_operator_group_name` | 2 hours, EventBridge discovery and publication |
+| `SecOps-Administrator-<environment>` | `enable_secops_administrator = false` | `secops_administrator_group_name` | 2 hours, account-wide `AdministratorAccess` |
 
-For enabled personas, this module manages Identity Center groups (`aws_identitystore_group`), permission sets (`aws_ssoadmin_permission_set`), policy attachments/inline policy, and account assignments (`aws_ssoadmin_account_assignment`). It does not manage users, group membership, external IdP/SCIM configuration, the Identity Center instance, Organizations, AWS accounts, workload EventBridge buses, or customer workforce roles.
+**Operator access defaults on.** Supply the workload bus ARN or disable the Operator explicitly for an administrator-only call. The control plane enables Operators in workloads and the SecOps Administrator in the security-operations account.
 
-The module discovers an existing Identity Center instance through `aws_ssoadmin_instances` and selects the first ARN and identity-store ID. It does not provide an instance selector or reject multiple results; verify the administrative account and Identity Center Region before deployment. `account_id` identifies the assignment destination, not an AWS provider role switch.
+### Workload rollback
 
-## Baseline-managed personas
+Operators can list event buses account-wide and call `events:DescribeEventBus` and `events:PutEvents` on `secops_event_bus_arn`. The policy grants no direct EC2 changes or Lambda invocation. The root constructs the ARN for `<cloud_name>-<environment>-secops-bus` using the workload account and Region. The bus can be created later.
 
-| Persona | Default | Session | Managed authority |
-|---|---|---|---|
-| `AccountAdministrator` | Disabled | 1 hour | AWS-managed `AdministratorAccess` across the target account |
-| `SecOps-Operator` | Enabled | 2 hours | EventBridge bus discovery and event publication on the configured workload SecOps bus |
-| `SecOps-Administrator` | Disabled | 2 hours | AWS-managed `AdministratorAccess` for the security-operations account |
+The [workload bus policy](../automation/README.md#approved-rollback) separately restricts `custom.rollback` to the matching Operator role. Check the deployed ARN, membership and publisher permissions. Verify the approver and ticket independently.
 
-### AccountAdministrator
+## Review access changes
 
-Set `enable_account_admin = true` and supply `account_admin_group_name` to create a group, an `AccountAdministrator-${var.environment}` permission set, an `AdministratorAccess` attachment and a group assignment to `account_id`. This grants account-wide administration, including resources outside the bootstrap stacks. Customers control membership. Disabling the option removes all four resources.
+- The root's `enable_account_admin` applies to **all configured workloads**. Omitting it or setting it to `null` or `false` after enablement plans removal of those groups, permission sets, policy attachments and assignments.
+- Older state may still contain `SecOps-Analyst` or `SecOps-Engineer` resources. Their removal revokes access. Inventory affected principals and arrange customer-managed replacements before applying. [Shared log policies](../iam/README.md#shared-log-access) remain available separately.
+- Preserve the shared Identity Center root when retiring one workload. For both administrator roles Terraform orders policy detachment before assignment removal.
 
-For both administrator permission sets, the policy attachment depends on its account assignment. Terraform can then detach the policy and reprovision the permission set before deleting the assignment.
+## Verify assignments
 
-### SecOps-Operator
+[`permission_set_arns`](outputs.tf) contains the enabled keys `account-administrator`, `secops-operator` and `secops-administrator`. For IAM trust, use the provisioned role ARN in the target account.
 
-When enabled, the module creates the supplied Operator group, a `SecOps-Operator-${environment}` permission set, its inline policy, and an account assignment.
-
-The inline policy permits `events:ListEventBuses` with `Resource = "*"` and scopes `events:DescribeEventBus` / `events:PutEvents` to the supplied `secops_event_bus_arn`. The bus ARN is required for Operator access. The module accepts this ARN without verifying its existence or matching the workload bus resource policy.
-
-The control-plane root constructs the bus ARN using the provider's AWS partition, the workload account ID, Region, `cloud_name`, and environment. The workload bus policy separately restricts `custom.rollback` publication to matching Identity Center Operator role ARNs and explicitly denies nonmatching publishers. Neither the Operator policy nor the Lambda independently authenticates caller-supplied approver/ticket metadata. Validate both successful authorized publication and denied unauthorized publication before relying on rollback.
-
-### SecOps-Administrator
-
-When enabled, the module creates the supplied Administrator group, a `SecOps-Administrator-${environment}` permission set, an `AdministratorAccess` attachment, and an account assignment. The control-plane root enables it for the dedicated security-operations account only and sets `enable_secops_operator = false` there.
-
-Administrator access is broad, including delegated-administration consequences. Assignment and group membership must be separately reviewed.
-
-## Inputs
-
-| Input | Type | Default | Meaning |
-|---|---|---|---|
-| `environment` | `string` | required | Permission-set naming suffix |
-| `account_id` | `string` | required | Target account receiving the assignment |
-| `secops_event_bus_arn` | `string` | `null` | Required if Operator is enabled |
-| `enable_account_admin` | `bool` | `false` | Enable account-wide administration |
-| `account_admin_group_name` | `string` | `null` | Required and nonblank when account administration is enabled |
-| `enable_secops_operator` | `bool` | `true` | Manage the workload rollback Operator persona |
-| `secops_operator_group_name` | `string` | `null` | Required, nonblank if Operator is enabled |
-| `enable_secops_administrator` | `bool` | `false` | Manage SecOps Administrator access |
-| `secops_administrator_group_name` | `string` | `null` | Required and nonblank when SecOps Administrator is enabled |
-
-The three flags are independent. For administrator access alone, set `enable_secops_operator = false`. The module validates the dependent group-name and bus-ARN inputs but does not validate the account ID's length, the environment's spelling, or existence/ownership of the event bus. A bare call with only `environment` and `account_id` is insufficient because Operator defaults to enabled.
-
-## Example usage
-
-This workload example explicitly enables account administration.
-
-```hcl
-module "identity_center_workload" {
-  source = "../../../modules/identity_center"
-
-  account_id  = "333333333333"
-  environment = "dev"
-
-  enable_account_admin     = true
-  account_admin_group_name = "Dev-Administrators"
-
-  enable_secops_operator     = true
-  secops_operator_group_name = "SecOps-Operator-Dev"
-  secops_event_bus_arn       = "arn:aws:events:us-east-1:333333333333:event-bus/anchorplane-dev-secops-bus"
-}
-```
-
-A security-operations caller:
-
-```hcl
-module "identity_center_secops" {
-  source = "../../../modules/identity_center"
-
-  account_id  = "222222222222"
-  environment = "secops"
-
-  enable_secops_administrator     = true
-  secops_administrator_group_name = "SecOps-Administrator"
-  enable_secops_operator          = false
-}
-```
-
-## Outputs and validation
-
-`permission_set_arns` contains one entry per enabled persona, keyed by `account-administrator`, `secops-operator` or `secops-administrator`. These are Identity Center permission-set ARNs. For IAM principal inputs, use the provisioned target-account IAM role ARN. The output does not establish group membership or effective access.
-
-The [control-plane validator](../../scripts/validation/validate-control-plane.sh) checks the fixed SecOps group names and looks up permission sets and assignments from the outputs, including enabled `account-administrator` entries. It does not check optional administrator group names, group membership, exact assignment principals, complete effective permissions, user login, or the live bus ARN/policy pairing. `STRICT_IDENTITY_CENTER_ASSIGNMENTS=true` makes absent assignments a failure but is not a full authorization audit.
-
-Workload Operator permission sets can be deployed before the actual workload EventBridge buses because the ARN is used as a policy resource without live lookup. Verify the deployed bus and actual authorized session afterward. Access should not be represented as operationally qualified solely because Terraform provisioned a permission set.
-
-## Breaking-change and migration boundary
-
-Previous module versions optionally managed `SecOps-Analyst` and `SecOps-Engineer` workforce personas. Their Terraform resources, configuration inputs, and output keys have been removed. If those personas were enabled in an existing state, a normal Terraform plan will propose removing their groups, assignments, and permission sets. This is **access revocation**, not a documentation-only change.
-
-Before applying a removal plan, inventory live assignments and principals, arrange replacement customer-owned access if required, and review the complete control-plane plan. Do not destroy the shared Identity Center root when retiring one workload. Workload-created centralized-log read and decrypt IAM policies remain available for separately governed customer access; they are no longer attached here.
-
-This module does not enforce MFA, privileged session approval, conditional access, or membership provisioning. Identity Center configuration does not replace the organization's access-governance procedures.
+Follow the [Identity Center checklist](../../docs/validation-checklist.md#organizations-and-identity-center). With `STRICT_IDENTITY_CENTER_ASSIGNMENTS=true`, the [validator](../../scripts/validation/validate-control-plane.sh) fails on missing assignments. Check the exact assigned group IDs, optional administrator groups, membership and effective access separately.
