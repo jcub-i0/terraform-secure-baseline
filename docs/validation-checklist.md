@@ -1,8 +1,8 @@
-# Validation Checklist - tf-secure-baseline
+# Validation Checklist - Anchorplane
 
 ## Purpose
 
-This checklist describes deployment inspection and separately approved live qualification for `tf-secure-baseline`. Automated results establish selected configuration/health assertions, not exhaustive control effectiveness or completion of every live test.
+This checklist describes deployment inspection and separately approved live qualification for Anchorplane. Automated results establish selected configuration/health assertions, not exhaustive control effectiveness or completion of every live test.
 
 Use this checklist after completing the deployment steps in:
 
@@ -92,7 +92,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="dev"
 export ENVIRONMENT="dev"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<DEV-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -106,7 +106,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="staging"
 export ENVIRONMENT="staging"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<STAGING-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -120,7 +120,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="prod"
 export ENVIRONMENT="prod"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<PROD-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -134,7 +134,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="control-plane"
 export ENVIRONMENT="control-plane"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -148,7 +148,7 @@ export AWS_PAGER=""
 export AWS_PROFILE="security-operations"
 export ENVIRONMENT="security-operations"
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ACCOUNT_ID="<SECURITY-OPERATIONS-ACCOUNT-ID>"
 export EXPECTED_ACCOUNT_ID="${ACCOUNT_ID}"
 export AWS_DEFAULT_REGION="${AWS_REGION}"
@@ -163,7 +163,7 @@ Environment-specific scripts use this pattern:
 
 ```bash
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 ```
 
@@ -946,9 +946,9 @@ aws iam list-roles \
 A workload account with all three capabilities enabled should show roles similar to:
 
 ```text
-tf-secure-baseline-dev-github-plan-role
-tf-secure-baseline-dev-github-apply-role
-tf-secure-baseline-dev-github-image-publisher-role
+anchorplane-dev-github-plan-role
+anchorplane-dev-github-apply-role
+anchorplane-dev-github-image-publisher-role
 ```
 
 The Image Publisher role must use branch-based GitHub OIDC trust for the configured `BRANCHES_IMAGE_PUBLISHER_GITHUB` values. Its AWS policy should be limited to ECR publication/query operations for the intended repositories, except for the registry-wide `ecr:GetAuthorizationToken` action.

@@ -1,8 +1,8 @@
-# Quickstart - tf-secure-baseline
+# Quickstart - Anchorplane
 
 ## Purpose
 
-This guide describes the deployment path for `tf-secure-baseline`.
+This guide describes the deployment path for Anchorplane.
 
 Examples are for an authorized deployment with reviewed account-specific configuration. Public source visibility is not deployment permission; see [LICENSE](../LICENSE). This guide does not change the license or resolve ownership notices.
 
@@ -30,7 +30,7 @@ docs/architecture-overview.md
 
 ## Deployment Model
 
-`tf-secure-baseline` uses a multi-account deployment model.
+Anchorplane uses a multi-account deployment model.
 
 Expected AWS accounts:
 
@@ -1349,7 +1349,7 @@ IDENTITY_CENTER_SECOPS
 ENABLE_ACCOUNT_ADMIN
 ```
 
-For local deployment, create `bootstrap/control_plane/identity_center/terraform.tfvars` from its example only when no local file already exists. Review `cloud_name` (default `tf-secure-baseline`) and set it explicitly if needed to match the workload roots; populate the workload account IDs and Regions and the security-operations account ID. Review rather than overwrite an existing configuration.
+For local deployment, create `bootstrap/control_plane/identity_center/terraform.tfvars` from its example only when no local file already exists. Review `cloud_name` (default `anchorplane`) and set it explicitly if needed to match the workload roots; populate the workload account IDs and Regions and the security-operations account ID. Review rather than overwrite an existing configuration.
 
 Then apply:
 
@@ -1619,7 +1619,7 @@ Review estimated costs before deploying all environments.
 
 ## Summary
 
-This quickstart deploys `tf-secure-baseline` in the intended order:
+This quickstart deploys Anchorplane in the intended order:
 
 - Bootstrap control-plane foundations
 - Bootstrap and configure the centralized security-operations layer

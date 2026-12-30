@@ -8,7 +8,7 @@ The EC2 Rollback Lambda restores an EC2 instance from the `Quarantine` security 
 the handler checks that `approved_by` and `ticket_id` are present, but does not
 authenticate the named approver or consult a ticket/approval system.
 
-This test validates the rollback workflow in the context of the full `tf-secure-baseline` architecture, including:
+This test validates the rollback workflow in the context of the full Anchorplane architecture, including:
 
 - Multi-account environments: `dev`, `staging`, and `prod`
 - Centralized IAM Identity Center access
@@ -142,7 +142,7 @@ credentials, and stop on any preflight failure.
 ```bash
 export AWS_PAGER=""
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export ENVIRONMENT="dev"
 export EXPECTED_ACCOUNT_ID="<TARGET-ACCOUNT-ID>"
 export ACCOUNT_ID="$EXPECTED_ACCOUNT_ID"
@@ -844,7 +844,7 @@ Check:
 
 # Summary
 
-These tests validate the EC2 Rollback Lambda in the context of the full `tf-secure-baseline` platform.
+These tests validate the EC2 Rollback Lambda in the context of the full Anchorplane platform.
 
 Record the results actually observed, including unexecuted or failed cases:
 

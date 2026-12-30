@@ -69,7 +69,7 @@ It then:
 
 The script does **not** run the initial `terraform apply`. Before migration, review the template's bucket, key, and Region and confirm that the caller can determine whether the destination key is already occupied. An access error is not independent proof that the key is unused.
 
-Backups default to `${HOME}/.tf-secure-baseline/state-backups/<target>/<UTC timestamp>`; `BACKUP_DIR` overrides the base directory. The helper refuses to start a new migration when active `backend.tf` already exists. If a migration fails, inspect the printed guidance and determine whether state was copied before changing that file or retrying. It never uses `-force-copy`.
+Backups default to `${HOME}/.anchorplane/state-backups/<target>/<UTC timestamp>`; `BACKUP_DIR` overrides the base directory. The helper refuses to start a new migration when active `backend.tf` already exists. If a migration fails, inspect the printed guidance and determine whether state was copied before changing that file or retrying. It never uses `-force-copy`.
 
 ## Initialize an Existing S3 Backend
 

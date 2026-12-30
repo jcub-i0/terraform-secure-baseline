@@ -6,7 +6,7 @@ This document provides manual tests used to validate the **EC2 Isolation Lambda*
 
 The EC2 Isolation Lambda is responsible for isolating EC2 instances and requesting pre-isolation EBS snapshots when qualifying GuardDuty findings are imported through Security Hub.
 
-It is designed to support the broader `tf-secure-baseline` architecture, including:
+It is designed to support the broader Anchorplane architecture, including:
 
 - Multi-account environments: `dev`, `staging`, and `prod`
 - Centralized control plane
@@ -116,7 +116,7 @@ export AWS_REGION="us-east-1"
 export ENVIRONMENT="dev"
 export EXPECTED_ACCOUNT_ID="<WORKLOAD-ACCOUNT-ID>"
 export ACCOUNT_ID="$EXPECTED_ACCOUNT_ID"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 export NAME_PREFIX="${CLOUD_NAME}-${ENVIRONMENT}"
 export TEST_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 export TEST_RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -1258,7 +1258,7 @@ Check:
 
 # Summary
 
-These tests validate the EC2 Isolation Lambda in the context of the full `tf-secure-baseline` platform.
+These tests validate the EC2 Isolation Lambda in the context of the full Anchorplane platform.
 
 Record which of the following were actually observed, with unexecuted cases marked separately:
 

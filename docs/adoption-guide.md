@@ -1,8 +1,8 @@
-# Adoption Guide - tf-secure-baseline
+# Adoption Guide - Anchorplane
 
 ## Purpose
 
-This guide helps teams determine when and how to adopt `tf-secure-baseline`.
+This guide helps teams determine when and how to adopt Anchorplane.
 
 It explains:
 
@@ -38,7 +38,7 @@ and ownership of client-specific changes in the relevant agreement.
 
 ## Intended Audience
 
-`tf-secure-baseline` is designed for teams that need a secure AWS foundation without building every control from scratch.
+Anchorplane is designed for teams that need a secure AWS foundation without building every control from scratch.
 
 It is especially useful for:
 
@@ -251,7 +251,7 @@ It provides technical cloud security foundations that should be paired with orga
 
 ## Baseline, Not One-Size-Fits-All
 
-`tf-secure-baseline` is intended to be a **secure starting point**, not a universal product that fits every organization without changes.
+Anchorplane is intended to be a **secure starting point**, not a universal product that fits every organization without changes.
 
 It provides opinionated defaults for common SaaS security needs, but every organization should review and adapt the baseline based on:
 
@@ -1257,7 +1257,7 @@ Extensions should preserve the core design principles:
 
 ## Summary
 
-`tf-secure-baseline` is a candidate foundation for authorized teams whose AWS architecture, operating capabilities, and risk requirements fit the implemented model.
+Anchorplane is a candidate foundation for authorized teams whose AWS architecture, operating capabilities, and risk requirements fit the implemented model.
 
 It provides implementation patterns for:
 

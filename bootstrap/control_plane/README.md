@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The control plane is the centralized governance and access layer for `tf-secure-baseline`. It is deployed in the AWS Organizations management account and manages the organization structure, centralized workforce access, control-plane CI/CD roles, and control-plane Terraform state.
+The control plane is the centralized governance and access layer for Anchorplane. It is deployed in the AWS Organizations management account and manages the organization structure, centralized workforce access, control-plane CI/CD roles, and control-plane Terraform state.
 
 It does **not** deploy workload application infrastructure or own the delegated administrator-side configuration of centralized security services.
 
@@ -192,4 +192,4 @@ Full control-plane decommissioning is not an extension of the qualified workload
 
 ## Summary
 
-The control plane provides the stable governance foundation for `tf-secure-baseline`: protected Terraform state, CI/CD identities, AWS Organizations structure, centralized-security prerequisites, and IAM Identity Center access. Workload and security-service implementation remain in their respective accounts so foundational governance is isolated from day-to-day infrastructure changes.
+The control plane provides the stable governance foundation for Anchorplane: protected Terraform state, CI/CD identities, AWS Organizations structure, centralized-security prerequisites, and IAM Identity Center access. Workload and security-service implementation remain in their respective accounts so foundational governance is isolated from day-to-day infrastructure changes.

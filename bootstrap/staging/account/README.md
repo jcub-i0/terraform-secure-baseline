@@ -279,7 +279,7 @@ This root has its own saved state, separate from the infrastructure it manages. 
 
 | Backend setting | Configured value |
 |---|---|
-| Bucket | `tf-secure-baseline-staging-state` |
+| Bucket | `anchorplane-staging-state` |
 | Key | `bootstrap/account/staging.tfstate` |
 | Region | `us-east-1` |
 | Encryption | `true` |

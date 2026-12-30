@@ -341,9 +341,9 @@ Example shape:
 ```hcl
 target_groups = {
   api = {
-    arn        = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/tf-secure-baseline-dev-api/0123456789abcdef"
-    arn_suffix = "targetgroup/tf-secure-baseline-dev-api/0123456789abcdef"
-    name       = "tf-secure-baseline-dev-api"
+    arn        = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/anchorplane-dev-api/0123456789abcdef"
+    arn_suffix = "targetgroup/anchorplane-dev-api/0123456789abcdef"
+    name       = "anchorplane-dev-api"
   }
 }
 ```
@@ -439,7 +439,7 @@ Illustrative two-AZ development module call. Replace all sample resource IDs, ce
 module "application_load_balancer" {
   source = "../modules/application_load_balancer"
 
-  name_prefix = "tf-secure-baseline-dev"
+  name_prefix = "anchorplane-dev"
   environment = "dev"
   vpc_id      = "vpc-0123456789abcdef0"
 

@@ -1,8 +1,8 @@
-# tf-secure-baseline Validation Report Template
+# Anchorplane Validation Report Template
 
 ## Purpose
 
-This template provides a client-facing or internal handoff format for documenting validation results from one generated `tf-secure-baseline` validation evidence package.
+This template provides a client-facing or internal handoff format for documenting validation results from one generated Anchorplane validation evidence package.
 
 Use this template for one of the four validation scopes produced by the project:
 
@@ -92,7 +92,7 @@ Complete the fields that apply to the selected validation scope.
 Environment-specific scripts derive `NAME_PREFIX` from `CLOUD_NAME` and the environment name unless `NAME_PREFIX` is explicitly overridden:
 
 ```bash
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 ```
 

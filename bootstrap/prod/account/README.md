@@ -279,7 +279,7 @@ This root has its own saved state, separate from the infrastructure it manages. 
 
 | Backend setting | Configured value |
 |---|---|
-| Bucket | `tf-secure-baseline-prod-state` |
+| Bucket | `anchorplane-prod-state` |
 | Key | `bootstrap/account/prod.tfstate` |
 | Region | `us-east-1` |
 | Encryption | `true` |

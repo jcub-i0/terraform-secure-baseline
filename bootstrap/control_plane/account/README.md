@@ -261,7 +261,7 @@ This root has its own saved state, separate from the infrastructure it manages. 
 
 | Backend setting | Configured value |
 |---|---|
-| Bucket | `tf-secure-baseline-control-plane-state` |
+| Bucket | `anchorplane-control-plane-state` |
 | Key | `control-plane/account.tfstate` |
 | Region | `us-east-1` |
 | Encryption | `true` |

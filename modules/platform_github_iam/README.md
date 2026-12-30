@@ -39,9 +39,9 @@ This is an illustrative module call from a root that has already selected the co
 module "platform_github_iam" {
   source = "./modules/platform_github_iam"
 
-  cloud_name     = "tf-secure-baseline"
+  cloud_name     = "anchorplane"
   environment    = "dev"
-  name_prefix    = "tf-secure-baseline-dev"
+  name_prefix    = "anchorplane-dev"
   primary_region = "us-east-1"
   account_id     = "123456789012"
 

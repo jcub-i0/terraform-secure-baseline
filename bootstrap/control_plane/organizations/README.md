@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This Terraform root manages the AWS Organizations structure used by `tf-secure-baseline` and the management-account prerequisites required for centralized Security Hub and GuardDuty administration.
+This Terraform root manages the AWS Organizations structure used by Anchorplane and the management-account prerequisites required for centralized Security Hub and GuardDuty administration.
 
 It runs in the AWS Organizations management (`control-plane`) account.
 
@@ -241,7 +241,7 @@ variables; they must be configured separately before this Plan job can proceed.
 The checked-in backend coordinates are:
 
 ```text
-bucket: tf-secure-baseline-control-plane-state
+bucket: anchorplane-control-plane-state
 key:    control-plane/organizations.tfstate
 region: us-east-1
 ```

@@ -84,7 +84,7 @@ Example **non-production** autoscaled ingress service, showing only the `service
 ```hcl
 services = {
   api = {
-    image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/tf-secure-baseline-dev-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/anchorplane-dev-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     container_port = 8080
     cpu            = 512
     memory         = 1024

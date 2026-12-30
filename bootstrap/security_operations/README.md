@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The `security_operations` bootstrap area contains the Terraform roots that establish the dedicated centralized security administration layer for `tf-secure-baseline`.
+The `security_operations` bootstrap area contains the Terraform roots that establish the dedicated centralized security administration layer for Anchorplane.
 
 It is deployed in the `security-operations` AWS account, which is placed in the root-level `Security` OU and registered by the control plane as the delegated administrator for Security Hub CSPM and GuardDuty.
 

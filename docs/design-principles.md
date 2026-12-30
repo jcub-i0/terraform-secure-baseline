@@ -1,8 +1,8 @@
-# Design Principles - tf-secure-baseline
+# Design Principles - Anchorplane
 
 ## Purpose
 
-This document describes the design principles behind `tf-secure-baseline`.
+This document describes the design principles behind Anchorplane.
 
 It explains why the platform is structured the way it is, what tradeoffs were made, and what security outcomes the baseline is intended to support.
 
@@ -24,7 +24,7 @@ docs/architecture-overview.md
 
 ## Target Client Type
 
-`tf-secure-baseline` is designed for early- to mid-stage SaaS companies and engineering teams that:
+Anchorplane is designed for early- to mid-stage SaaS companies and engineering teams that:
 
 - Run workloads in AWS
 - Handle customer PII or other sensitive data
@@ -725,7 +725,7 @@ The repository pins Terraform `1.17.3`, the AWS provider `6.75.0`, and per-root 
 
 ### Purpose
 
-Terraform Secure Baseline shall provide a secure, modular and reusable AWS foundation capable of hosting independently developed SaaS applications.
+Anchorplane shall provide a secure, modular and reusable AWS foundation capable of hosting independently developed SaaS applications.
 
 Demonstrated application requirements shall inform platform capabilities without prescribing their infrastructure implementation. Hosting integration and customization should occur primarily through reusable baseline modules and customer-specific Terraform composition, preserving application business logic, data models, authorization semantics, migrations and operational requirements.
 
@@ -1052,7 +1052,7 @@ The intended outcomes of this baseline are:
 
 ## Summary
 
-`tf-secure-baseline` is designed to be a secure, modular, multi-account AWS baseline for sensitive SaaS workloads.
+Anchorplane is designed to be a secure, modular, multi-account AWS baseline for sensitive SaaS workloads.
 
 Its design favors:
 

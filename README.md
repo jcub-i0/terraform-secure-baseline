@@ -1,4 +1,4 @@
-# terraform-secure-baseline
+# Anchorplane
 
 [![License](https://img.shields.io/badge/License-Proprietary-red.svg)](LICENSE)
 
@@ -8,7 +8,7 @@ Opinionated Terraform foundation for AWS infrastructure, security controls, and 
 
 ## Overview
 
-`tf-secure-baseline` is a Terraform-driven AWS security and application-hosting baseline for organizations running workloads that handle PII or other sensitive data.
+Anchorplane is a Terraform-driven AWS security and application-hosting baseline for organizations running workloads that handle PII or other sensitive data.
 
 The implementation combines account governance, segmented networking, EC2 and
 ECS/Fargate runtimes, an RDS PostgreSQL database, security-service integrations,
@@ -924,7 +924,7 @@ Historical changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ## Summary
 
-`tf-secure-baseline` is a deployable AWS security foundation and generic application-hosting baseline for sensitive workloads.
+Anchorplane is a deployable AWS security foundation and generic application-hosting baseline for sensitive workloads.
 
 It combines separate account/stack ownership, segmented networking, security-service
 integration, EC2 and ECS/Fargate hosting, RDS resilience, backup/restore resources,
@@ -940,8 +940,8 @@ The goal is to provide a secure-by-default foundation that can be adapted and ex
 
 Copyright © 2026 Nano Nexus Holdings LLC. All rights reserved.
 
-Terraform Secure Baseline is proprietary software. No license or permission to use, copy, modify, distribute, sublicense, or deploy the software is granted except as expressly provided in the [LICENSE](LICENSE) file or in a separate written agreement with Nano Nexus Holdings LLC.
+Anchorplane is proprietary software. No license or permission to use, copy, modify, distribute, sublicense, or deploy the software is granted except as expressly provided in the [LICENSE](LICENSE) file or in a separate written agreement with Nano Nexus Holdings LLC.
 
 Revisions of the project that were previously distributed under the Apache License 2.0 remain subject to the license terms that applied when those revisions were distributed. The current proprietary license does not revoke or restrict rights previously and validly granted under Apache License 2.0.
 
-Terraform Secure Baseline is owned and maintained by Nano Nexus Holdings LLC. See [LICENSE](LICENSE) for the complete terms.
+Anchorplane is owned and maintained by Nano Nexus Holdings LLC. See [LICENSE](LICENSE) for the complete terms.

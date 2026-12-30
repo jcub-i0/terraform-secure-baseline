@@ -26,7 +26,7 @@ ${name_prefix}-ecs
 For example:
 
 ```text
-tf-secure-baseline-dev-ecs
+anchorplane-dev-ecs
 ```
 
 ## Inputs
@@ -197,7 +197,7 @@ One cluster still exists when `ecs_services = {}`; an empty service map creates 
 module "ecs_cluster" {
   source = "../modules/ecs_cluster"
 
-  name_prefix = "tf-secure-baseline-dev"
+  name_prefix = "anchorplane-dev"
   environment = "dev"
 
   container_insights                          = "enhanced"

@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `monitoring` module provisions the notification, alert-routing, and selected operational-health monitoring layer for a `tf-secure-baseline` workload environment.
+The `monitoring` module provisions the notification, alert-routing, and selected operational-health monitoring layer for an Anchorplane workload environment.
 
 It creates encrypted SNS and SQS resources for security and compliance notifications, attaches selected EventBridge targets to the security notification path, creates CloudWatch metric filters and alarms for CloudTrail-based detections, and creates Terraform-owned ECS operational alarms for task deficits and unhealthy ALB targets.
 

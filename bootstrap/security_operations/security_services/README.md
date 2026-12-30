@@ -285,7 +285,7 @@ Validation still queries AWS to verify selected live configuration. In particula
 State is stored in the dedicated security-operations S3 backend:
 
 ```text
-bucket: tf-secure-baseline-security-operations-state
+bucket: anchorplane-security-operations-state
 key:    security-operation/security-services.tfstate
 region: us-east-1
 ```

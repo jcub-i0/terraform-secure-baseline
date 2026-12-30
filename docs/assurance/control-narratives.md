@@ -1,8 +1,8 @@
-# Control Narratives - tf-secure-baseline
+# Control Narratives - Anchorplane
 
 ## Purpose
 
-This document describes the operational intent and security impact of the infrastructure controls implemented by `tf-secure-baseline`.
+This document describes the operational intent and security impact of the infrastructure controls implemented by Anchorplane.
 
 Where the SOC 2 control mapping explains **alignment**, this document explains **function**.
 
@@ -23,7 +23,7 @@ This document is not an audit report and does not guarantee SOC 2, ISO 27001, or
 
 ## Platform Control Context
 
-`tf-secure-baseline` is designed as an AWS security baseline for SaaS environments handling PII or other sensitive data.
+Anchorplane is designed as an AWS security baseline for SaaS environments handling PII or other sensitive data.
 
 The platform is built around:
 
@@ -1142,7 +1142,7 @@ These capabilities support infrastructure-level readiness for security-focused a
 
 # Limitations
 
-`tf-secure-baseline` provides infrastructure-level controls.
+Anchorplane provides infrastructure-level controls.
 
 It does not replace:
 
@@ -1172,6 +1172,6 @@ has accepted those risks or that behavioral tests have been rerun.
 
 # Summary
 
-`tf-secure-baseline` implements an AWS infrastructure baseline with controls for identity, networking, logging, centralized threat detection, configurable ECS/Fargate Runtime Monitoring, response, encryption, backup, and operational resilience.
+Anchorplane implements an AWS infrastructure baseline with controls for identity, networking, logging, centralized threat detection, configurable ECS/Fargate Runtime Monitoring, response, encryption, backup, and operational resilience.
 
 The control narratives in this document explain how those controls function and what security outcomes they are intended to support.

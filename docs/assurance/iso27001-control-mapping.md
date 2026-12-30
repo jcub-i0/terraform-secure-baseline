@@ -1,8 +1,8 @@
-# ISO 27001 Control Mapping - tf-secure-baseline
+# ISO 27001 Control Mapping - Anchorplane
 
 ## Purpose
 
-This document describes how `tf-secure-baseline` infrastructure controls align with selected **ISO/IEC 27001:2022 Annex A** control themes.
+This document describes how Anchorplane infrastructure controls align with selected **ISO/IEC 27001:2022 Annex A** control themes.
 
 The baseline is designed to support ISO 27001 readiness by implementing technical safeguards across AWS environments that handle sensitive data, such as PII.
 
@@ -14,7 +14,7 @@ It demonstrates how deployed infrastructure controls can support ISO 27001-align
 
 ## Scope
 
-This document focuses on infrastructure-level technical controls implemented by `tf-secure-baseline`.
+This document focuses on infrastructure-level technical controls implemented by Anchorplane.
 
 Covered areas include:
 
@@ -66,7 +66,7 @@ A.7 Physical controls
 A.8 Technological controls
 ```
 
-`tf-secure-baseline` primarily supports selected **A.5 Organizational** and **A.8 Technological** control themes.
+Anchorplane primarily supports selected **A.5 Organizational** and **A.8 Technological** control themes.
 
 It provides limited or indirect support for people and physical controls because those areas are mostly organizational and procedural rather than Terraform/AWS infrastructure controls.
 
@@ -267,7 +267,7 @@ A.5.23 addresses establishing and managing information security for cloud servic
 
 ### Narrative
 
-`tf-secure-baseline` supports secure AWS usage by providing repeatable Terraform patterns for access, networking, logging, monitoring, encryption, and incident response.
+Anchorplane supports secure AWS usage by providing repeatable Terraform patterns for access, networking, logging, monitoring, encryption, and incident response.
 
 It helps define a secure cloud operating baseline but does not replace cloud governance policies, vendor reviews, or contractual controls.
 
@@ -1292,7 +1292,7 @@ does not establish that a named organization has performed or accepted them.
 
 # Assurance Position
 
-`tf-secure-baseline` implements infrastructure-level controls that support ISO 27001 readiness by helping organizations:
+Anchorplane implements infrastructure-level controls that support ISO 27001 readiness by helping organizations:
 
 - Restrict access to AWS resources
 - Centralize identity management

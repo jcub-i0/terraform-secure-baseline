@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This directory contains the read-only AWS inspection entry points and local evidence exporters for `tf-secure-baseline`. This reference is not proof of completed testing; use the tested commit, effective configuration, and retained evidence for each deployment or historical qualification.
+This directory contains the read-only AWS inspection entry points and local evidence exporters for Anchorplane. This reference is not proof of completed testing; use the tested commit, effective configuration, and retained evidence for each deployment or historical qualification.
 
 The validation scripts are intended to confirm that deployed Terraform stacks and AWS resources match the expected baseline architecture. They are useful for:
 
@@ -25,7 +25,7 @@ scripts/validation/
 
 ## Validation Layers
 
-`tf-secure-baseline` has four validation layers and matching evidence exporters:
+Anchorplane has four validation layers and matching evidence exporters:
 
 ```text
 Workload bootstrap validation  -> validate-bootstrap.sh <dev|staging|prod>
@@ -82,7 +82,7 @@ Most scripts use the following environment variables:
 | Workload positional argument | `dev`, `staging`, or `prod`; scripts assign internal `ENV_NAME` from `$1`. Exporting `ENV_NAME` is not an alternative to that argument. | Required for workload entry points |
 | `EXPECTED_ACCOUNT_ID` | Expected AWS account ID for safety checks | Recommended |
 | `EXPECTED_GITHUB_REPOSITORY` | Expected GitHub repository in `<owner>/<repo>` form for OIDC trust validation. Required for strict Image Publisher repository/branch trust validation. | Bootstrap / control plane |
-| `CLOUD_NAME` | Cloud/project prefix, defaults to `tf-secure-baseline` | Optional |
+| `CLOUD_NAME` | Cloud/project prefix, defaults to `anchorplane` | Optional |
 | `NAME_PREFIX` | Resource name prefix override. Defaults to `${CLOUD_NAME}-${ENV_NAME}` for environment-specific scripts. | Optional |
 | `REQUIRE_STATE_STACK_REMOTE` | Makes migrated state-stack backend findings fail instead of warn. Defaults to `false` in direct script/exporter runs; GitHub evidence workflows default it to `true`. | Optional |
 | `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE` | Requires the workload GitHub Image Publisher role to exist. Defaults to `false`; when the role output is present, the role is still validated even if this flag is `false`. | Workload bootstrap only |
@@ -103,14 +103,14 @@ Example service-region context (replace `us-east-1` with the intended service Re
 ```bash
 export AWS_PAGER=""
 export AWS_REGION="us-east-1"
-export CLOUD_NAME="tf-secure-baseline"
+export CLOUD_NAME="anchorplane"
 ```
 
 Most environment-specific scripts derive naming with this pattern:
 
 ```bash
 ENV_NAME="${1:-}"
-CLOUD_NAME="${CLOUD_NAME:-tf-secure-baseline}"
+CLOUD_NAME="${CLOUD_NAME:-anchorplane}"
 NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 ```
 
@@ -913,7 +913,7 @@ EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true \
 EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES='["main"]' \
-CLOUD_NAME="tf-secure-baseline" \
+CLOUD_NAME="anchorplane" \
 ./scripts/validation/export-bootstrap.sh dev
 ```
 
@@ -933,7 +933,7 @@ validation-results/<environment>/bootstrap/<timestamp>/
 AWS_PROFILE="dev" \
 AWS_REGION="us-east-1" \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
-CLOUD_NAME="tf-secure-baseline" \
+CLOUD_NAME="anchorplane" \
 ./scripts/validation/export-baseline.sh dev
 ```
 
@@ -976,7 +976,7 @@ AWS_REGION="us-east-1" \
 EXPECTED_ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
 REQUIRE_STATE_STACK_REMOTE=true \
-CLOUD_NAME="tf-secure-baseline" \
+CLOUD_NAME="anchorplane" \
 ./scripts/validation/export-control-plane.sh
 ```
 
@@ -992,7 +992,7 @@ validation-results/control-plane/<timestamp>/
 AWS_PROFILE="security-operations" \
 AWS_REGION="us-east-1" \
 EXPECTED_ACCOUNT_ID="<SECURITY-OPERATIONS-ACCOUNT-ID>" \
-CLOUD_NAME="tf-secure-baseline" \
+CLOUD_NAME="anchorplane" \
 ./scripts/validation/export-security-operations.sh
 ```
 
