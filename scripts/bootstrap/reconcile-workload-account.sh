@@ -228,6 +228,16 @@ validate_kms_arn() {
   success "${description} is a valid, enabled customer-managed KMS key"
 }
 
+check_cleanup_state_backend() {
+  local file="$1"
+
+  require_file "$file"
+  [[ "$(get_backend_string_value "$file" bucket)" == "$STATE_BUCKET" &&
+     "$(get_backend_string_value "$file" region)" == "$STATE_REGION" &&
+     "$(get_backend_string_value "$file" key)" == "bootstrap/backend.tfstate" ]] ||
+    fail "Unexpected state-stack bucket, Region or key in $file"
+}
+
 state_version() {
   aws s3api head-object --region "$STATE_REGION" \
     --expected-bucket-owner "$ACTIVE_ACCOUNT_ID" \
@@ -693,10 +703,24 @@ if [[ "$WORKLOAD_STATE" == destroyed ]]; then
 
   require_non_empty "$STATE_BUCKET" "workload state bucket"
 
-  [[ "$STATE_BUCKET" == "$(get_backend_string_value "$ACCOUNT_BACKEND" bucket)" &&
-     "$WORKLOAD_KEY" == "baseline/$TARGET.tfstate" &&
-     "$ACCOUNT_KEY" == "bootstrap/account/$TARGET.tfstate" ]] ||
+  # The bucket now identifies the environment. Local cloud_name may only be
+  # available from the resolved Terraform plan, so check it again below.
+  [[ "$STATE_BUCKET" == ?*"-${TARGET}-state" &&
+     "$STATE_BUCKET" == "$(get_backend_string_value "$ACCOUNT_BACKEND" bucket)" &&
+     "$WORKLOAD_KEY" == "foundation.tfstate" &&
+     "$ACCOUNT_KEY" == "bootstrap/account.tfstate" ]] ||
     fail "Unexpected workload or account backend"
+
+  if [[ -n "${CLOUD_NAME:-}" && "$STATE_BUCKET" != "${CLOUD_NAME}-${TARGET}-state" ]]; then
+    fail "State bucket does not match CLOUD_NAME and the target environment"
+  fi
+
+  # Actions materializes the active state backend only in the Apply job.
+  STATE_DIR="${REPO_ROOT}/bootstrap/${TARGET}/state"
+  check_cleanup_state_backend "$STATE_DIR/backend.tf.migrated.example"
+  if [[ "$APPLY" == true || -f "$STATE_DIR/backend.tf" ]]; then
+    check_cleanup_state_backend "$STATE_DIR/backend.tf"
+  fi
 
   WORKLOAD_VERSION=$(state_version "$WORKLOAD_KEY") ||
     fail "Cannot verify existing workload state"
@@ -934,6 +958,8 @@ if [[ "$RESOLVED_TF_STATE_BUCKET_CMK_ARN" != "$BACKEND_CMK_ARN" ]]; then
 fi
 
 if [[ "$WORKLOAD_STATE" == destroyed ]]; then
+  [[ "$STATE_BUCKET" == "${RESOLVED_CLOUD_NAME}-${TARGET}-state" ]] ||
+    fail "State bucket does not match the planned cloud name and target environment"
   [[ "$RESOLVED_TF_STATE_BUCKET_ARN" == "arn:$PARTITION:s3:::$STATE_BUCKET" ]] ||
     fail "Account IAM and backend buckets differ"
 
@@ -1110,6 +1136,7 @@ else
 
   if [[ "$WORKLOAD_STATE" == destroyed ]]; then
     VALIDATION_ENV+=(
+      "CLOUD_NAME=${RESOLVED_CLOUD_NAME}"
       "REQUIRE_BOOTSTRAP_GITHUB_OIDC=true"
       "REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE=true"
     )

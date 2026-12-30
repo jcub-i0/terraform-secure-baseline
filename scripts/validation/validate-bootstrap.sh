@@ -365,9 +365,12 @@ validate_backend_state_config() {
   fi
 
   if [[ "$EXPECTED_WORKLOAD_STATE" == destroyed ]]; then
-    [[ "$env_backend_key" == "baseline/$ENV_NAME.tfstate" &&
-       "$account_backend_key" == "bootstrap/account/$ENV_NAME.tfstate" ]] ||
+    [[ "$env_backend_bucket" == "${CLOUD_NAME}-${ENV_NAME}-state" ]] ||
+      fail "State bucket does not match CLOUD_NAME and the target environment."
+    [[ "$env_backend_key" == "foundation.tfstate" &&
+       "$account_backend_key" == "bootstrap/account.tfstate" ]] ||
       fail "Unexpected workload or account backend key."
+    WORKLOAD_KEY="$env_backend_key"
   fi
 
   STATE_REGION="$account_backend_region"
@@ -471,6 +474,10 @@ validate_state_stack_remote_backend() {
   info "State stack backend bucket: ${state_backend_bucket}"
   info "State stack backend region: ${state_backend_region}"
   info "State stack backend key: ${state_backend_key}"
+
+  if [[ "$EXPECTED_WORKLOAD_STATE" == destroyed && "$state_backend_key" != "bootstrap/backend.tfstate" ]]; then
+    fail "Unexpected state stack backend key: ${state_backend_key}"
+  fi
 
   if [[ "$state_backend_bucket" == "$account_backend_bucket" &&
         "$state_backend_bucket" == "$env_backend_bucket" ]]; then
@@ -1184,7 +1191,7 @@ get_all_policy_documents_for_role() {
 workload_state_version() {
   aws s3api head-object "${state_aws_args[@]}" \
     --expected-bucket-owner "$ACTIVE_ACCOUNT_ID" \
-    --bucket "$TF_STATE_BUCKET_NAME" --key "baseline/$ENV_NAME.tfstate" \
+    --bucket "$TF_STATE_BUCKET_NAME" --key "$WORKLOAD_KEY" \
     --output json |
     jq -ers --arg key "$TF_STATE_BUCKET_CMK_ARN" '
       select(length == 1) | .[0] |
