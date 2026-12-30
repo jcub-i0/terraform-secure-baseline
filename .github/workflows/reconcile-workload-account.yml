@@ -412,7 +412,6 @@ jobs:
           TF_STATE_BUCKET_ARN: ${{ vars.TF_STATE_BUCKET_ARN }}
           TF_STATE_BUCKET_CMK_ARN: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
           ACCOUNT_ID: ${{ vars.ACCOUNT_ID }}
-          STATE_STACK_BACKEND_KEY: ${{ vars.STATE_STACK_BACKEND_KEY }}
         run: |
           set -euo pipefail
 
@@ -423,7 +422,6 @@ jobs:
             APPLY_ROLE_GITHUB_ARN
             TF_STATE_BUCKET_ARN
             TF_STATE_BUCKET_CMK_ARN
-            STATE_STACK_BACKEND_KEY
           )
 
           for setting_name in "${required_settings[@]}"; do
@@ -546,9 +544,9 @@ jobs:
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
           STATE_BUCKET_ARN: ${{ vars.TF_STATE_BUCKET_ARN }}
           STATE_CMK_ARN: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
-          STATE_BACKEND_KEY: ${{ vars.STATE_STACK_BACKEND_KEY }}
         run: |
           set -euo pipefail
+          source ./scripts/bootstrap/lib/common.sh
 
           STATE_DIR="bootstrap/${TARGET_ENVIRONMENT}/state"
           BACKEND_FILE="${STATE_DIR}/backend.tf"
@@ -558,18 +556,14 @@ jobs:
           [[ -f "${BACKEND_TEMPLATE}" ]] ||
             { echo "::error::State backend template not found: ${BACKEND_TEMPLATE}"; exit 1; }
 
-          STATE_REGION="$(
-            sed -nE \
-              's/^[[:space:]]*region[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' \
-              "${BACKEND_TEMPLATE}" |
-              head -n 1
-          )"
+          STATE_BACKEND_KEY="$(get_backend_string_value "${BACKEND_TEMPLATE}" key)"
+          STATE_REGION="$(get_backend_string_value "${BACKEND_TEMPLATE}" region)"
 
           [[ -n "${STATE_BUCKET}" ]] ||
             { echo "::error::Unable to resolve state bucket name"; exit 1; }
 
-          [[ -n "${STATE_BACKEND_KEY}" ]] ||
-            { echo "::error::STATE_STACK_BACKEND_KEY is required"; exit 1; }
+          [[ -n "${STATE_BACKEND_KEY//[[:space:]]/}" ]] ||
+            { echo "::error::Unable to resolve state backend key from ${BACKEND_TEMPLATE}"; exit 1; }
 
           [[ -n "${STATE_REGION}" ]] ||
             { echo "::error::Unable to resolve state region from ${BACKEND_TEMPLATE}"; exit 1; }
