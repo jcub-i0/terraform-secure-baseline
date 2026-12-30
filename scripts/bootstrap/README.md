@@ -131,6 +131,12 @@ The [reconciliation helper](reconcile-workload-account.sh) plans changes in `boo
 | Successfully destroyed, bootstrap retained | `destroyed` | Remove only obsolete workload key grants. A no-change plan is valid if both policies are already clean. |
 | Failed or partial Destroy, missing state, or uncertain ownership | Stop | Resolve the failed operation or restore verified access to the correct state before selecting a mode. |
 
+### GitHub identity for reconciliation
+
+The [reconciliation workflow](../../.github/workflows/reconcile-workload-account.yml) sets `TF_VAR_owner_github`, `TF_VAR_owner_id_github`, `TF_VAR_repo_github` and `TF_VAR_repo_id_github` from the GitHub context in both jobs. The helper checks the planned repository and both IDs against the runner during Plan and saved-plan Apply. Explicit expectations cannot replace the runner identity.
+
+Locally, supply the same four account inputs through Terraform. Set the three `EXPECTED_GITHUB_REPOSITORY*` values below from independently verified GitHub metadata and keep them exported through Apply. The helper checks each supplied expectation against the resolved plan. Without independent expectations, valid-looking planned values alone cannot establish the intended identity. Post-apply validation uses the repository and IDs from the reviewed plan.
+
 ### After a foundation destroy
 
 Keep the GitHub roles and workload grants available through the final Destroy. [Post-destroy reconciliation](https://github.com/jcub-i0/terraform-secure-baseline/issues/978) leaves the account and state roots in place. It does not delete keys, retire a backend or prove all AWS resources are gone.
@@ -163,6 +169,8 @@ export AWS_PROFILE=dev
 export AWS_REGION=us-east-1
 export EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>"
 export EXPECTED_GITHUB_REPOSITORY="<owner>/<repo>"
+export EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<owner-id>"
+export EXPECTED_GITHUB_REPOSITORY_ID="<repo-id>"
 export TF_VAR_tf_state_bucket_cmk_arn="<DEV-STATE-CMK-ARN>"
 umask 077
 plans="$(mktemp -d)"

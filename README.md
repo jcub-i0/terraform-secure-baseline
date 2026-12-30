@@ -212,7 +212,7 @@ not an automatic transfer of ownership to the central account.
 
 ### No long-lived CI/CD credentials
 
-GitHub Actions authenticates to AWS using OIDC. Plan, Apply, image-publication, and repository-write responsibilities use distinct trust boundaries where required.
+GitHub Actions authenticates to AWS using OIDC. The [IAM trust policies](modules/platform_github_iam/README.md#oidc-trust-selection) match both GitHub names and immutable numeric IDs for the owner and repository, plus the approved Environment or branch. Plan, Apply, image-publication, and repository-write responsibilities use distinct trust boundaries where required.
 
 ### Exact reviewed-plan application
 
@@ -358,7 +358,7 @@ detection and coverage visibility, not a task-level quarantine mechanism.
 
 | Area | Implemented boundary and remaining responsibility |
 | --- | --- |
-| CI/CD privileges | Plan includes broad read access plus custom state-write and selected secret permissions; Apply attaches `AdministratorAccess`. Role separation is not a universal least-privilege ceiling. Review trust, all grants, and GitHub protection settings. |
+| CI/CD privileges | Plan includes broad read access, state lockfile writes and deletions, and selected secret permissions. Apply attaches `AdministratorAccess`. Role separation is not a universal least-privilege ceiling. Review trust, all grants, and GitHub protection settings. |
 | Human recovery access | The Identity Center caller and workload automation derive the same prefixed SecOps bus name. The workload bus policy scopes `custom.rollback` publication to matching `AWSReservedSSO_SecOps-Operator-<env>_*` IAM roles and explicitly denies other publishers; `aws.securityhub` forwarding remains separate. Verify effective grants and group membership in each account; dev testing does not qualify other environments. |
 | Approval and partial response | Rollback approver/ticket fields are event data, not an authenticated approval check. Isolation requests snapshots without waiting, changes groups before writing recovery tags, and can return handled errors. Rollback also sets `IsolationAllowed=true`. Preserve independent pre-state and verify each outcome. |
 | Logs and keys | The workload logs bucket disables Object Lock and permits force destruction only in non-production or approved production retirement; normal production has `force_destroy=false` but no static `prevent_destroy` guard. Workload KMS keys lack production destruction guards. Encryption, versioning, and lifecycle settings do not guarantee preservation or post-destroy recoverability. |

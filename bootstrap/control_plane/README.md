@@ -34,7 +34,7 @@ The control-plane state stack does not use a DynamoDB lock table. Migration is a
 
 ### Account
 
-The `account` substack creates the GitHub OIDC roles used by control-plane automation. Keeping these roles outside the managed-resource graphs avoids including them in a normal workload destroy. It does not prevent an explicit account-root change from removing them. Plan has bucket-wide state-object write/delete grants; Apply attaches `AdministratorAccess`. See the [account reference](account/README.md) rather than inferring permissions from role names.
+The `account` substack creates the GitHub OIDC roles used by control-plane automation. Keeping these roles outside the managed-resource graphs avoids including them in a normal workload destroy. It does not prevent an explicit account-root change from removing them. The example binds the GitHub owner and repository names and IDs to `control-plane-plan` for Plan and `control-plane` for Apply. Plan’s custom policy reads state and limits S3 writes and deletions to `*.tflock` objects. Apply attaches `AdministratorAccess`. See the [account reference](account/README.md) rather than inferring permissions from role names.
 
 ### Organizations
 
@@ -163,13 +163,15 @@ Control-plane validation owns checks for the expected five-account Organizations
 - Security Hub V2 `SECURITYHUB_POLICY` prerequisites;
 - required IAM Identity Center groups, permission sets, and assignments.
 
-Run from the repository root only after the four roots are initialized and applied as required. This local example assumes a selected named profile, service Region, expected account/repository, and the reviewed consolidated Identity Center JSON values. `${VAR:?message}` stops before execution when a required value is missing; it does not check that the value is correct.
+Run from the repository root only after the four roots are initialized and applied as required. This local example assumes a selected named profile, service Region, expected AWS account, GitHub owner and repository names and IDs, and the reviewed consolidated Identity Center JSON values. `${VAR:?message}` stops before execution when a required value is missing; it does not check that the value is correct.
 
 ```bash
 AWS_PROFILE="${AWS_PROFILE:?Set the control-plane profile}" \
 AWS_REGION="${AWS_REGION:?Set the control-plane service Region}" \
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:?Set the management account ID}" \
 EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:?Set owner/repo}" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:?Set numeric GitHub owner ID}" \
+EXPECTED_GITHUB_REPOSITORY_ID="${EXPECTED_GITHUB_REPOSITORY_ID:?Set numeric GitHub repository ID}" \
 IDENTITY_CENTER_WORKLOADS="${IDENTITY_CENTER_WORKLOADS:?Load reviewed workload JSON}" \
 IDENTITY_CENTER_SECOPS="${IDENTITY_CENTER_SECOPS:?Load reviewed security-operations JSON}" \
 REQUIRE_STATE_STACK_REMOTE=true \

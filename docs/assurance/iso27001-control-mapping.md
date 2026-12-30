@@ -143,7 +143,7 @@ A.5.15 expects access to information and associated assets to be controlled base
 The [Identity Center](../../modules/identity_center/main.tf),
 [OIDC](../../modules/platform_github_iam/main.tf), and network-policy resources provide
 access mechanisms, not a uniform least-privilege guarantee. Apply and the central
-administrator attach `AdministratorAccess`; Plan also has custom state-write and
+administrator attach `AdministratorAccess`; Plan also has lockfile write/delete and
 selected secret permissions. The Operator rollback publisher boundary is implemented in the bus resource policy; effective assignments, approval, and positive/negative access still require verification.
 
 Review actual principals, policies, membership, trust subjects, allowed/denied
@@ -232,9 +232,11 @@ A.5.18 expects access rights to be provisioned, reviewed, modified, and removed 
 ### Narrative
 
 Separate Plan, Apply, Publisher, and GitHub-only PR jobs make authority reviewable.
-They do not alone establish approved rights or separation of duties. Plan trusts
-an Environment subject; Apply selects Environment or branch subjects, not both as
-an AND condition. Actual GitHub reviewer/branch protections are separately managed.
+Role separation alone does not establish approved rights or separation of duties.
+Review each OIDC subject against the approved owner and repository names and
+both immutable GitHub IDs. Plan trusts an Environment subject. Apply selects
+an Environment or a list of branches. Publisher trusts exact branch subjects.
+Verify GitHub reviewer and branch protections separately.
 
 The [persona module](../../modules/identity_center/main.tf) includes
 `AdministratorAccess` and an Operator policy for scoped rollback-event publication.
@@ -636,8 +638,8 @@ A.8.2 addresses restricting and managing privileged access rights.
 
 Review actual policies rather than assuming least privilege from environment or
 role names. Apply and central Administrator are broadly privileged; Plan can write
-state and read selected secrets. Lambda response roles grant selected EC2 actions
-on wildcard resources without tag-based IAM restrictions.
+and delete state lockfiles and read selected secrets. Lambda response roles grant
+selected EC2 actions on wildcard resources without tag-based IAM restrictions.
 
 Break-glass has an MFA trust condition and administrator authority. Its alert
 pattern matches a request for the role, not necessarily a successful assumption.

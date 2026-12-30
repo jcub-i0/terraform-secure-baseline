@@ -241,8 +241,8 @@ bootstrap evidence. Keep service `primary_region`, state-resource `state_region`
 and backend `region` distinct. Locking coordinates Terraform operations; it does
 not authorize a change or prevent a separately authorized direct S3 write.
 State, local backups, saved plans, and JSON exports can contain sensitive values.
-Plan-role custom permissions include state-object writes/deletes across the
-configured bucket, not only lockfiles. Migrating a state root away from its own
+The custom Plan policy reads objects across the configured bucket and restricts
+S3 writes and deletions to `*.tflock` keys. Migrating a state root away from its own
 bucket does not remove the state resources' literal destruction guards.
 
 ---
@@ -274,9 +274,10 @@ not a least-privilege role, and Plan is not strictly read-only. The Image
 Publisher's repository prefix is not an IAM restriction to the one service
 selected in a workflow.
 
-Plan trusts the configured GitHub Environment subject. Apply selects an
-Environment subject or configured branch subjects; those are not combined as an
-AND condition. Required reviewers, deployment-branch restrictions, and repository
+Each role binds its subject to the owner login and repository name together with
+their immutable GitHub IDs. Plan trusts the configured GitHub Environment.
+Apply uses either an Environment subject or configured branch subjects.
+Required reviewers, deployment-branch restrictions, and repository
 protections need their own administrative configuration and evidence. A checksum
 binds plan bytes to expected metadata; it is not an independent signature or
 proof of reviewer independence. Retain actual approvals and protect the binary

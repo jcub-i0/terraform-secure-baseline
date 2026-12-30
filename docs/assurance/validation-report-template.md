@@ -88,6 +88,8 @@ Complete the fields that apply to the selected validation scope.
 | Registered / deployable services / running tasks checked | `<counts/not-applicable/not-recorded>` |
 | Selected application digests / effective input record | `<restricted reference/not-applicable/not-recorded>` |
 | Expected GitHub Repository | `<owner/repo/not-set/not-applicable>` |
+| Expected GitHub Owner ID | `<owner-id/not-set/not-applicable>` |
+| Expected GitHub Repository ID | `<repo-id/not-set/not-applicable>` |
 
 Environment-specific scripts derive `NAME_PREFIX` from `CLOUD_NAME` and the environment name unless `NAME_PREFIX` is explicitly overridden:
 
@@ -143,6 +145,8 @@ AWS_PROFILE="<env>" \
 AWS_REGION="<region>" \
 EXPECTED_ACCOUNT_ID="<WORKLOAD-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 CLOUD_NAME="<cloud-name>" \
 ./scripts/validation/export-bootstrap.sh "<env>"
@@ -155,6 +159,8 @@ AWS_PROFILE="<profile>" \
 AWS_REGION="<service-region>" \
 EXPECTED_ACCOUNT_ID="<WORKLOAD-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true \
 EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES='["main"]' \
@@ -186,17 +192,22 @@ Validation scripts failed:  0/1
 
 ### Workload Bootstrap Settings
 
+For bootstrap and control-plane evidence, record the [resolved identity and subjects](validation-evidence-guide.md#github-identity-in-evidence) from each export. Report the validator outcome separately. Exclude raw tokens, credentials, state and plans.
+
 | Setting | Value |
 |---|---|
 | `REQUIRE_BOOTSTRAP_GITHUB_OIDC` | `<true/false>` |
+| `EXPECTED_GITHUB_REPOSITORY` | `<owner/repo/not-set>` |
+| `EXPECTED_GITHUB_REPOSITORY_OWNER_ID` | `<owner-id/not-set>` |
+| `EXPECTED_GITHUB_REPOSITORY_ID` | `<repo-id/not-set>` |
 | `REQUIRE_BOOTSTRAP_GITHUB_APPLY_ROLE` | `<true/false>` |
 | `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE` | `<true/false>` |
 | `EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES` | `<JSON-array/not-applicable>` |
 | `STRICT_WORKLOAD_CMK_POLICY_CHECKS` | `<true/false>` |
 | `REQUIRE_STATE_STACK_REMOTE` | `<true/false>` |
 | `STRICT_GITHUB_SUBJECT_CHECKS` | `<true/false>` |
-| `EXPECTED_GITHUB_PLAN_SUBJECT` | `<value/derived/not-set>` |
-| `EXPECTED_GITHUB_APPLY_SUBJECT` | `<value/derived/not-set>` |
+| `EXPECTED_GITHUB_PLAN_SUBJECT` | `<resolved-subject/not-set>` |
+| `EXPECTED_GITHUB_APPLY_SUBJECT` | `<resolved-subject/not-set>` |
 
 ### Strict Workload CMK Policy Checks
 
@@ -237,7 +248,7 @@ Use this subsection when application image publication is enabled for the worklo
 | `EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES` | `<JSON-array>` |
 | `image_publisher_role_github_arn` output present | `<yes/no/not-reviewed>` |
 | Role belongs to active workload account | `<PASS/WARN/FAIL/Not Reviewed>` |
-| Exact branch-based OIDC trust matches expected repository/branches | `<PASS/WARN/FAIL/Not Reviewed>` |
+| Exact branch-based OIDC trust matches owner and repository names, IDs and branches | `<PASS/WARN/FAIL/Not Reviewed>` |
 | Exact ECR publication/query actions match Terraform | `<PASS/WARN/FAIL/Not Reviewed>` |
 | `ecr:GetAuthorizationToken` is the only registry-wide grant | `<PASS/WARN/FAIL/Not Reviewed>` |
 | Repository permissions are scoped to `<name-prefix>-*` | `<PASS/WARN/FAIL/Not Reviewed>` |
@@ -262,8 +273,8 @@ When the role is present, `validate-bootstrap.sh` validates it even if it is opt
 | Workload GitHub Plan role | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
 | Workload GitHub Apply role | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
 | Workload GitHub Image Publisher role, when enabled or required | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
-| GitHub repository trust conditions | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
-| GitHub Plan/Apply environment subject conditions | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
+| GitHub owner and repository names and immutable IDs | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
+| GitHub Plan/Apply subject conditions | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
 | Image Publisher exact branch subjects, when enabled | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
 | Image Publisher exact ECR publication/query policy and repository scope, when enabled | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
 | GitHub state bucket access | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-bootstrap.log` | `<notes>` |
@@ -476,6 +487,8 @@ AWS_PROFILE="control-plane" \
 AWS_REGION="<region>" \
 EXPECTED_ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 CLOUD_NAME="<cloud-name>" \
 ./scripts/validation/export-control-plane.sh
@@ -503,6 +516,10 @@ validation-results/control-plane/<timestamp>/
 | `CONTROL_PLANE_ENV_NAME` | `<control-plane>` |
 | `REQUIRE_CONTROL_PLANE_GITHUB_OIDC` | `<true/false>` |
 | `EXPECTED_GITHUB_REPOSITORY` | `<owner/repo/not-set>` |
+| `EXPECTED_GITHUB_REPOSITORY_OWNER_ID` | `<owner-id/not-set>` |
+| `EXPECTED_GITHUB_REPOSITORY_ID` | `<repo-id/not-set>` |
+| Derived Plan subject | `<resolved-subject/not-set>` |
+| Derived Apply subject | `<resolved-subject/not-set>` |
 | `STRICT_IDENTITY_CENTER_ASSIGNMENTS` | `<true/false>` |
 | `STRICT_ACCOUNT_OU_CHECKS` | `<true/false>` |
 | `REQUIRE_STATE_STACK_REMOTE` | `<true/false>` |
@@ -517,7 +534,7 @@ validation-results/control-plane/<timestamp>/
 | Control-plane AWS identity and stack structure | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-control-plane.log` | `<notes>` |
 | Control-plane state backend, native locking, and remote-state readability | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-control-plane.log` | `<notes>` |
 | Control-plane state bucket and CMK protections | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-control-plane.log` | `<notes>` |
-| Control-plane GitHub OIDC Plan/Apply roles and repository trust | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-control-plane.log` | `<notes>` |
+| Control-plane GitHub OIDC roles, owner and repository IDs, and exact Plan/Apply Environment subjects | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-control-plane.log` | `<notes>` |
 | AWS Organizations ALL-features mode and root/OU topology | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-control-plane.log` | `<notes>` |
 | Dev, staging, prod, and security-operations account identity and OU placement | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-control-plane.log` | `<notes>` |
 | Security Hub / GuardDuty trusted access and delegated-administrator registration | `<PASS/WARN/FAIL/Not Reviewed>` | `validate-control-plane.log` | `<notes>` |

@@ -675,6 +675,8 @@ GitHub Actions authenticates to AWS with short-lived OIDC credentials. Workload 
 allowed branch -> workload Image Publisher role
 ```
 
+Each [GitHub OIDC trust policy](../modules/platform_github_iam/README.md#oidc-trust-selection) uses the GitHub owner login and repository name together with their immutable numeric IDs. A rename changes the subject even if the IDs remain stable.
+
 The publisher role uses exact branch-based trust. The `publish-image` job therefore does not declare a GitHub Environment; doing so would change the OIDC subject. That job has `id-token: write` and `contents: read`, while the separate release/PR job has repository write permissions but no AWS credentials or OIDC token.
 
 The standalone `Terraform Plan` workflow is informational/review CI. It does not create the binary plan used by Apply. `Terraform Apply` contains its own internal Plan job, which creates the saved binary plan, readable plan, metadata, and checksum. After protected-environment approval, the Apply job verifies and applies that exact artifact without replanning.

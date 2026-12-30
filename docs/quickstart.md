@@ -222,6 +222,19 @@ Configure required reviewers and applicable branch restrictions on the protected
 
 ---
 
+### GitHub OIDC prerequisites
+
+Before enabling OIDC in any `bootstrap/*/account` root, verify that GitHub issues the [immutable subject format](../modules/platform_github_iam/README.md#oidc-trust-selection) for the repository. Use the same verified repository metadata in each OIDC-enabled account root. The [reconciliation workflow](../.github/workflows/reconcile-workload-account.yml) reads the corresponding GitHub context fields automatically. For local bootstrap, replace all four example values.
+
+| Terraform input | GitHub repository metadata | Actions context | Example |
+| --- | --- | --- | --- |
+| `owner_github` | Owner login (organization or user) | `github.repository_owner` | `"example-org"` |
+| `owner_id_github` | Numeric owner ID | `github.repository_owner_id` | `"12345678"` |
+| `repo_github` | Repository name | `github.event.repository.name` | `"anchorplane"` |
+| `repo_id_github` | Numeric repository ID | `github.repository_id` | `"1234567890"` |
+
+Use exact names and quote both positive decimal IDs. The owner ID belongs to the repository owner, irrespective of who runs a workflow. The AWS account ID and `cloud_name` are separate inputs. An owner or repository rename changes the required subject even if the IDs are unchanged. Retain independent administrative access and coordinate IAM trust changes before relying on Actions.
+
 ## Clone Repository
 
 For a new deployment, select the latest official stable release from this repository's [latest release page](https://github.com/jcub-i0/terraform-secure-baseline/releases/latest), review its release notes, and copy its exact tag into `RELEASE_TAG` below. Do not substitute a draft, prerelease, or the tip of `main`. If no official stable release is available, stop rather than silently choosing another revision. Use the source and documentation included in the selected release checkout.
@@ -419,7 +432,7 @@ Keep the migration backups until control-plane validation and the evidence workf
 
 The control-plane `account` stack creates `GitHub OIDC` roles for managing control-plane resources.
 
-By default, the `account` stack's `enable_github_oidc` variable is set to `false` to preserve simplicity during initial deployments. If you wish to enable `GitHub OIDC`, set `enable_github_oidc` to `true`, along with other variables that `enable_github_oidc` depends on.
+The account root defaults `enable_github_oidc` to `false`. To follow the control-plane example, enable OIDC and Apply, supply the [GitHub identity inputs](#github-oidc-prerequisites) and state bucket/CMK ARNs, and use `control-plane-plan` for Plan and `control-plane` for Apply.
 
 For more information regarding the `account` stack and `GitHub OIDC` integration, refer to the `README.md` documents, located at `bootstrap/<env>/account/README.md` and `modules/platform_github_iam/README.md`.
 
@@ -527,7 +540,7 @@ tf_state_bucket_cmk_arn
 
 # Phase 5 - Deploy Security-Operations Account Stack (Skip if not using `GitHub OIDC`)
 
-This stack creates the security-operations GitHub OIDC roles. It remains separate from `security_services` so centralized security changes cannot remove the CI/CD roles used to inspect them.
+With the [GitHub identity inputs](#github-oidc-prerequisites) and `enable_github_oidc = true`, the Security Operations example creates the GitHub OIDC provider and Plan role. Leave `enable_apply_role_github = false`. This root has no Image Publisher role. Keeping the account root separate from `security_services` protects the Plan role from routine service changes.
 
 ```bash
 export AWS_PROFILE=security-operations
@@ -671,13 +684,15 @@ The generated active `bootstrap/<env>/state/backend.tf` files are ignored by Git
 
 Each workload `account` stack creates the GitHub OIDC execution roles used by GitHub Actions for that environment. When image publication is enabled, the stack creates three distinct authorities: a Plan role, an Apply role, and an Image Publisher role.
 
-The roles are intentionally separated:
+Supply the [GitHub identity inputs](#github-oidc-prerequisites) in each workload account root. The standard workflows use these subjects.
 
 | Role | Primary purpose | Trust model |
 | --- | --- | --- |
-| Plan role | Terraform planning and validation/evidence operations | `repo:<owner>/<repo>:environment:<env>-plan` |
-| Apply role | Apply reviewed workload plans | Configure the matching `<env>` GitHub Environment subject for this workflow path; the module also supports branch trust when no Apply environment is supplied |
-| Image Publisher role | Publish/query application images in the environment ECR registry | Exact branch-based GitHub OIDC subjects |
+| Plan role | Terraform planning and validation/evidence operations | `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>-plan` |
+| Apply role | Apply reviewed workload plans | `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>` |
+| Image Publisher role | Publish/query application images in the environment ECR registry | `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/<branch>` |
+
+Configure `environment_apply_github` to match `<env>`. If it is null, the module uses branch subjects instead, which do not match the protected Apply job.
 
 The Image Publisher role is not an application deployment role. It does not receive broad ECS, IAM, Terraform state, or administrator permissions.
 
@@ -765,7 +780,7 @@ BRANCHES_IMAGE_PUBLISHER_GITHUB
 ["main"]
 ```
 
-The `Deploy Application` publisher job deliberately does **not** declare a GitHub `environment:`. The Image Publisher IAM trust policy uses branch-based OIDC subjects such as `repo:<owner>/<repo>:ref:refs/heads/main`; attaching a GitHub Environment to that job would change the OIDC subject and break the trust contract.
+The `Deploy Application` publisher job deliberately does **not** declare a GitHub `environment:`. The Image Publisher IAM trust policy uses branch-based OIDC subjects such as `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/main`; attaching a GitHub Environment to that job would change the OIDC subject and break the trust contract.
 
 The release/PR job is a separate authority. It receives GitHub repository write permissions (`contents: write` and `pull-requests: write`) but no AWS credentials and no `id-token`. The repository must allow GitHub Actions to create pull requests if automatic release-PR creation is desired.
 
@@ -1252,6 +1267,14 @@ Both reconciliation commands initialize the workload and account backends with t
 The helper uses Terraform's normal variable-loading behavior for the account stack, including `terraform.tfvars`, `*.auto.tfvars`, exported `TF_VAR_*` variables, defaults, and optional `--var` or `--var-file` arguments. In deployed mode it overrides only `lambda_cmk_arn` and `secrets_manager_cmk_arn` with the current workload outputs.
 
 For an exact plan review across two local invocations, save the plan explicitly with `--plan-file`, then apply that same file with `--apply-plan`. `AWS_REGION` is required and must match the planned service `primary_region`; it need not match the separately resolved state backend region.
+
+For [workload account reconciliation](../scripts/bootstrap/README.md#github-identity-for-reconciliation), Actions provides the four GitHub identity inputs and checks the saved plan against the runner. Locally, keep the account Terraform inputs in place and export these independent checks before both commands for your environment.
+
+```bash
+export EXPECTED_GITHUB_REPOSITORY="<owner>/<repo>"
+export EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<owner-id>"
+export EXPECTED_GITHUB_REPOSITORY_ID="<repo-id>"
+```
 
 Preserve the account’s existing role enablement and branch inputs, especially `enable_image_publisher_role_github` and `branches_image_publisher_github`. The GitHub reconciliation workflow supplies publisher settings explicitly; a local run uses the actual local Terraform inputs. It must not accidentally disable the publisher role. The strict bootstrap validator checks publisher trust and ECR policy when the role is present; the old manual-only limitation no longer applies.
 

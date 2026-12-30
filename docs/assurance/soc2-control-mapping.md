@@ -430,13 +430,14 @@ GitHub Actions authenticates to AWS using OIDC rather than long-lived AWS access
 
 Short-lived OIDC sessions reduce reliance on static AWS keys. The
 [platform GitHub IAM module](../../modules/platform_github_iam/main.tf) still grants Apply
-`AdministratorAccess`; Plan combines `ReadOnlyAccess` with custom state-object
+`AdministratorAccess`; Plan combines `ReadOnlyAccess` with custom state lockfile
 writes/deletes and selected secret/KMS permissions. Role separation does not
 make every role least-privilege. Publisher ECR scope is the workload naming
 prefix, not an IAM restriction to the selected application service.
 
-Retain exact OIDC subjects and policies plus actual GitHub Environment reviewers,
-branch restrictions, and repository protections. Those external protections are
+Retain the exact OIDC subjects, including both names and immutable IDs for the
+owner and repository. Record the policies, GitHub Environment reviewers,
+branch restrictions and repository protections. Those external protections are
 not established merely by a workflow referencing an Environment.
 
 ## Separation of Plan and Apply Roles

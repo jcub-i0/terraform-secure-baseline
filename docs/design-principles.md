@@ -184,6 +184,8 @@ Image Publisher    -> ECR publication/query from approved branches
 
 The publisher job intentionally has `id-token: write` and `contents: read` only. A separate release/PR job receives repository write permissions but no AWS credentials and no `id-token`. This reduces the chance that one compromised CI job can both publish an AWS artifact and rewrite the deployment declaration that selects it.
 
+Bind OIDC trust to the intended owner and repository using their names and immutable numeric IDs. Scope each role to the required Environment or approved branches. Review trust whenever a name or ID changes.
+
 The Image Publisher role uses exact branch-based OIDC subjects. Its job must not use a GitHub Environment because that would change the subject from `ref:refs/heads/<branch>` to an environment subject.
 
 Workload deployment follows plan-before-approval semantics. The standalone Terraform Plan workflow is informational; the Terraform Apply workflow creates its own binary plan, readable plan, metadata, and checksum, then applies that exact artifact after protected approval without replanning. `DEPLOYMENT_PROFILE` and other critical Plan inputs are validated before planning.
@@ -517,7 +519,7 @@ Examples:
 
 This reduces the chance that one compromised credential can perform every action.
 
-Least privilege is a design goal, not a uniform property of every role. The baseline's Terraform Apply role attaches `AdministratorAccess`, and its Plan role can write state objects and use relevant KMS/secret permissions. Reviewer protection, role trust, account scope, and actual permissions must all be assessed. A read-only validation operation does not prove a read-only credential.
+Least privilege is a design goal, not a uniform property of every role. The baseline's Terraform Apply role attaches `AdministratorAccess`, and its Plan role can read state, write and delete lockfiles, and use relevant KMS/secret permissions. Reviewer protection, role trust, account scope, and actual permissions must all be assessed. A read-only validation operation does not prove a read-only credential.
 
 ---
 

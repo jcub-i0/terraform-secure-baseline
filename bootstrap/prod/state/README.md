@@ -394,6 +394,8 @@ AWS_PROFILE="${AWS_PROFILE}" \
 AWS_REGION="<workload-service-region>" \
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID}" \
 EXPECTED_GITHUB_REPOSITORY="<owner>/<repo>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<owner-id>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<repo-id>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh "${ENV_NAME}"
 ```

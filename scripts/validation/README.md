@@ -81,13 +81,15 @@ Most scripts use the following environment variables:
 | `AWS_REGION` | Workload: optional equality assertion against applied `primary_region`; administrative layers: explicit service Region | Required for bootstrap/control plane/security operations |
 | Workload positional argument | `dev`, `staging`, or `prod`; scripts assign internal `ENV_NAME` from `$1`. Exporting `ENV_NAME` is not an alternative to that argument. | Required for workload entry points |
 | `EXPECTED_ACCOUNT_ID` | Expected AWS account ID for safety checks | Recommended |
-| `EXPECTED_GITHUB_REPOSITORY` | Expected GitHub repository in `<owner>/<repo>` form for OIDC trust validation. Required for strict Image Publisher repository/branch trust validation. | Bootstrap / control plane |
+| `EXPECTED_GITHUB_REPOSITORY` | Exact `<owner>/<repo>` spelling, without IDs. | Bootstrap / control plane OIDC |
+| `EXPECTED_GITHUB_REPOSITORY_OWNER_ID` | Positive decimal GitHub ID of the owning organization or user. | Bootstrap / control plane OIDC |
+| `EXPECTED_GITHUB_REPOSITORY_ID` | Positive decimal GitHub ID of the repository. | Bootstrap / control plane OIDC |
 | `CLOUD_NAME` | Cloud/project prefix, defaults to `anchorplane` | Optional |
 | `NAME_PREFIX` | Resource name prefix override. Defaults to `${CLOUD_NAME}-${ENV_NAME}` for environment-specific scripts. | Optional |
 | `REQUIRE_STATE_STACK_REMOTE` | Makes migrated state-stack backend findings fail instead of warn. Defaults to `false` in direct script/exporter runs; GitHub evidence workflows default it to `true`. | Optional |
 | `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE` | Requires the workload GitHub Image Publisher role to exist. Defaults to `false`; when the role output is present, the role is still validated even if this flag is `false`. | Workload bootstrap only |
 | `EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES` | Non-empty JSON array of branches expected in Image Publisher OIDC trust. Falls back to `BRANCHES_IMAGE_PUBLISHER_GITHUB`, then `["main"]`. | Workload bootstrap only |
-| `STRICT_GITHUB_SUBJECT_CHECKS` | Workload-bootstrap Plan/Apply subject checks; defaults to `true`. This is not a control-plane strictness input. | Workload bootstrap only |
+| `STRICT_GITHUB_SUBJECT_CHECKS` | Defaults to `true` for Plan, Apply and Image Publisher. Controls subject-set mismatches within the expected repository. | Workload bootstrap only |
 | `IDENTITY_CENTER_WORKLOADS` | JSON map containing the `dev`, `staging`, and `prod` Identity Center workload configurations. Required by the control-plane validator and exporter. | Control plane only |
 | `IDENTITY_CENTER_SECOPS` | JSON object containing the security-operations Identity Center configuration. Required by the control-plane validator and exporter. | Control plane only |
 | `WORKLOADS_OU_NAME` | Workloads OU name used by centralized-security validation. Defaults to `Workloads`. | Security operations / control plane |
@@ -115,6 +117,20 @@ NAME_PREFIX="${NAME_PREFIX:-${CLOUD_NAME}-${ENV_NAME}}"
 ```
 
 This allows client or custom deployments to override `CLOUD_NAME` without editing script internals. Set `NAME_PREFIX` directly only when validating resources that intentionally do not follow the default `${CLOUD_NAME}-${ENV_NAME}` naming convention.
+
+### GitHub OIDC identity
+
+For local bootstrap and control-plane validation or export, supply all three `EXPECTED_GITHUB_REPOSITORY*` values above. Verify them against the [IAM module’s repository identity](../../modules/platform_github_iam/README.md#oidc-trust-selection). Use decimal IDs without leading zeros. The owner ID identifies the organization or user that owns the repository, even if someone else starts the run.
+
+In Actions, [the shared resolver](lib/common.sh) defaults to `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_OWNER_ID` and `GITHUB_REPOSITORY_ID`. Explicit expectations must agree with the runner. These IDs need no additional GitHub Environment variables.
+
+The validators build `repo:<owner>@<owner-id>/<repo>@<repo-id>` and check each trusted subject against that identity. Every checked Allow must bind the account's GitHub OIDC provider, `sts:AssumeRoleWithWebIdentity`, the `sts.amazonaws.com` audience and a subject together.
+
+- Workload Plan and Apply default to `:environment:<env>-plan` and `:environment:<env>`. Workload-only overrides `EXPECTED_GITHUB_PLAN_SUBJECT` and `EXPECTED_GITHUB_APPLY_SUBJECT` each accept one full subject with the same identity and no `*` or `?`.
+- Image Publisher uses `:ref:refs/heads/<branch>` for each approved branch. Keep `STRICT_GITHUB_SUBJECT_CHECKS=true` for evidence. Setting it to `false` warns on a different subject set within the same repository. A missing identity, an unexpected repository prefix or an Allow missing the required provider, action, audience or subject still fails validation.
+- Control-plane checks always compare exact Plan and Apply subjects derived from `CONTROL_PLANE_ENV_NAME` (default `control-plane`). The workload overrides and strictness switch do not apply.
+
+OIDC checks default to required. With `REQUIRE_BOOTSTRAP_GITHUB_OIDC=false`, workload role checks are skipped. With `REQUIRE_CONTROL_PLANE_GITHUB_OIDC=false`, missing role outputs are tolerated, but a complete Plan/Apply pair still requires identity checks. Security Operations evidence covers the service root separately.
 
 ### Region authority and execution context
 
@@ -163,7 +179,7 @@ This script validates:
 - the state CMK exists, is enabled, and is customer-managed
 - GitHub OIDC provider exists
 - GitHub Plan and Apply roles exist
-- GitHub trust policies reference the expected repository and subjects
+- GitHub trust policies match the expected owner and repository names, both IDs and the role-specific subjects
 - each required GitHub role has its Terraform-managed policy attached, with the expected state bucket, object, lockfile and state CMK permissions
 - workload grants in the default Plan and Apply policy versions match `EXPECTED_WORKLOAD_STATE`
 - the optional GitHub Image Publisher role is validated whenever `image_publisher_role_github_arn` is present, and is required when `REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true`
@@ -254,6 +270,8 @@ AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<owner>/<repo>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<owner-id>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<repo-id>" \
 EXPECTED_WORKLOAD_STATE=destroyed \
 REQUIRE_STATE_STACK_REMOTE=true \
 REQUIRE_BOOTSTRAP_GITHUB_OIDC=true \
@@ -287,13 +305,13 @@ For an enabled Image Publisher role, the validator requires:
 - the exact workload-account GitHub OIDC federated principal and no additional principal types
 - only `StringEquals` trust conditions for `token.actions.githubusercontent.com:aud` and `token.actions.githubusercontent.com:sub`
 - the exact audience `sts.amazonaws.com`
-- exact branch-based subjects of the form `repo:<owner>/<repo>:ref:refs/heads/<branch>` for the configured branch set
+- exact branch-based subjects of the form `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/<branch>` for the configured branch set
 - the exact Terraform-defined ECR publication/query action set: `ecr:GetAuthorizationToken`, `ecr:BatchCheckLayerAvailability`, `ecr:BatchGetImage`, `ecr:CompleteLayerUpload`, `ecr:DescribeImages`, `ecr:DescribeRepositories`, `ecr:InitiateLayerUpload`, `ecr:PutImage`, and `ecr:UploadLayerPart`
 - exactly one `ecr:GetAuthorizationToken` grant with `Resource = "*"`
 - all repository-scoped permissions using exactly `arn:<partition>:ecr:<region>:<account-id>:repository/<name-prefix>-*`
 - only unconditional `Allow` statements using `Action` and `Resource`, with no additional state, ECS, IAM, or general administrative authority
 
-When strict publisher validation is required, `EXPECTED_GITHUB_REPOSITORY` must also be set so the exact repository and branch subjects can be constructed and compared.
+Publisher checks use the same [GitHub OIDC identity](#github-oidc-identity) as Plan and Apply. The branch list selects the subject suffixes.
 
 ### Strict Publisher-Enabled Release Validation
 
@@ -304,6 +322,8 @@ AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true \
 EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES='["main"]' \
@@ -319,6 +339,8 @@ AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh dev
 ```
@@ -330,6 +352,8 @@ AWS_PROFILE=staging \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<STAGING-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh staging
 ```
@@ -341,6 +365,8 @@ AWS_PROFILE=prod \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<PROD-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh prod
 ```
@@ -357,6 +383,8 @@ AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh dev
 ```
@@ -389,6 +417,8 @@ AWS_PROFILE=dev \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-bootstrap.sh dev
 ```
@@ -722,7 +752,7 @@ This script validates:
 - control-plane state bucket, CMK, and lock configuration
 - GitHub OIDC provider
 - control-plane GitHub Plan and Apply roles
-- GitHub OIDC trust conditions
+- immutable GitHub owner and repository identity with distinct Plan and Apply Environment subjects
 - AWS Organizations root and expected OU structure
 - workload account placement under the expected `NonProd` and `Prod` OUs
 - IAM Identity Center instance
@@ -780,6 +810,8 @@ AWS_PROFILE=control-plane \
 AWS_REGION=us-east-1 \
 EXPECTED_ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 ./scripts/validation/validate-control-plane.sh
 ```
@@ -910,6 +942,8 @@ AWS_PROFILE="dev" \
 AWS_REGION="us-east-1" \
 EXPECTED_ACCOUNT_ID="<DEV-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true \
 EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES='["main"]' \
@@ -975,6 +1009,8 @@ AWS_PROFILE="control-plane" \
 AWS_REGION="us-east-1" \
 EXPECTED_ACCOUNT_ID="<CONTROL-PLANE-ACCOUNT-ID>" \
 EXPECTED_GITHUB_REPOSITORY="<GITHUB-OWNER>/<GITHUB-REPO>" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="<GITHUB-OWNER-ID>" \
+EXPECTED_GITHUB_REPOSITORY_ID="<GITHUB-REPO-ID>" \
 REQUIRE_STATE_STACK_REMOTE=true \
 CLOUD_NAME="anchorplane" \
 ./scripts/validation/export-control-plane.sh
@@ -1197,6 +1233,8 @@ AWS_PROFILE="${AWS_PROFILE:?Set the workload profile}" \
 AWS_REGION="${AWS_REGION:?Set the service Region}" \
 EXPECTED_ACCOUNT_ID="${EXPECTED_ACCOUNT_ID:?Set the workload account ID}" \
 EXPECTED_GITHUB_REPOSITORY="${EXPECTED_GITHUB_REPOSITORY:?Set owner/repo}" \
+EXPECTED_GITHUB_REPOSITORY_OWNER_ID="${EXPECTED_GITHUB_REPOSITORY_OWNER_ID:?Set numeric GitHub owner ID}" \
+EXPECTED_GITHUB_REPOSITORY_ID="${EXPECTED_GITHUB_REPOSITORY_ID:?Set numeric GitHub repository ID}" \
 REQUIRE_STATE_STACK_REMOTE=true \
 REQUIRE_BOOTSTRAP_GITHUB_IMAGE_PUBLISHER_ROLE=true \
 EXPECTED_GITHUB_IMAGE_PUBLISHER_BRANCHES='["main"]' \
