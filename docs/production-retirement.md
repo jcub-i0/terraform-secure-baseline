@@ -13,7 +13,7 @@ Use the [exit criteria](#production-retirement-exit-criteria) to record what hap
 Normal production uses `production_retirement_mode = false`. The reviewed Stage 1 Apply sets it to `true` for the selected foundation.
 
 | Control | Normal production | Retirement preparation |
-|---|---|---|
+| --- | --- | --- |
 | RDS deletion protection | Enabled | Disabled |
 | ALB deletion protection, when present | Enabled | Disabled |
 | Network Firewall delete protection, when present | Enabled | Disabled |
