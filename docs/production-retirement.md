@@ -2,56 +2,53 @@
 
 ## Purpose and Supported Scope
 
-This runbook covers retirement of `environments/{dev,staging,prod}` when the selected workload has `deployment_profile = "production"`, including production-profile staging. It is an operator procedure, not evidence of a live retirement qualification.
+Use this runbook to retire a foundation in `environments/dev`, `environments/staging` or `environments/prod` when its **applied** `deployment_profile` is `production`. For `development` and `minimal`, follow the [ordinary teardown procedure](quickstart.md#development-and-minimal-profiles).
 
-Production retirement differs from ordinary development/minimal teardown. It separates a reviewed Terraform retirement preparation from explicitly authorized durable-data deletion, separately coordinated Identity Center dependencies, and the final reviewed workload destroy.
+**Retire dependent applications first.** The workload Apply and Destroy workflows operate on the foundation state. Application owners must remove their workloads while the shared cluster, networking, images, database and keys are still available. The account and state backends remain in place after foundation destruction. See the [state ownership boundaries](architecture-overview.md#remote-state-layout).
 
-**Scope:** Retirement eligibility follows the *applied* `deployment_profile`, not the directory name. The existing workflows and cleanup helper accept `dev`, `staging`, or `prod` when the deployed profile is `production` and the retirement checks pass. The matching `<env>-plan` and `<env>` GitHub Environments must have their intended access controls and required reviewers configured; merely naming an environment in workflow YAML does not enforce approval.
-
-Workload destruction does not destroy the account or self-managed state roots. Those are separate, later operations with their own dependencies and protection decisions.
+Use the [exit criteria](#production-retirement-exit-criteria) to record what happened in each deployment. The procedure alone provides no evidence of a successful retirement.
 
 ## Safety Model
 
-Normal production uses:
-
-```hcl
-production_retirement_mode = false
-```
+Normal production uses `production_retirement_mode = false`. The reviewed Stage 1 Apply sets it to `true` for the selected foundation.
 
 | Control | Normal production | Retirement preparation |
-|---|---|---|
+| --- | --- | --- |
 | RDS deletion protection | Enabled | Disabled |
 | ALB deletion protection, when present | Enabled | Disabled |
 | Network Firewall delete protection, when present | Enabled | Disabled |
 | ECR `force_delete` | `false` | Remains `false` |
-| ECS service `force_delete` | `false` | Remains `false` |
+| Foundation ECS service `force_delete` | `false` | Remains `false` |
 | Backup vault `force_destroy` | `false` | Remains `false` |
 | Centralized logs S3 `force_destroy` | `false` | `true` after Stage-1 Apply |
 | ALB access-log S3 `force_destroy`, when logging is enabled | `false` | `true` after Stage-1 Apply |
 | RDS `skip_final_snapshot` | `false` | Remains `false` |
 | RDS `delete_automated_backups` | `false` | Remains `false` |
-| Effective ECS desired capacity | Normal configured capacity | `0` |
-| Effective ECS autoscaling bounds, when configured | Normal min/max | `0` / `0` |
+| Foundation ECS desired count in configuration | Normal configured capacity | `0` |
+| Foundation ECS autoscaling bounds, when configured | Normal min/max | `0` / `0` |
 
-Set `production_retirement_mode = true` through the retirement Apply. Do not switch `deployment_profile` to `development` or `minimal` to bypass production controls. When an ingress ALB and its access-log bucket exist, Stage 1 keeps logging enabled and changes that bucket's `force_destroy` setting; it does not delete the bucket.
+Keep the production profile and existing logging configuration. Stage 1 changes the logging buckets' `force_destroy` settings. The buckets remain available until final Destroy. ECR images and AWS Backup recovery points are subject to a separate cleanup approval.
 
-Retirement mode derives zero-capacity runtime inputs; it does not require editing the canonical service's ordinary `desired_count` or scaling limits. It also does not delete ECR images or AWS Backup recovery points. Those are handled by a separate approved cleanup operation.
-
-Do not set a deployed service's `image_digest` to `null` as a quiescence mechanism. That removes it from the deployable service map and can plan resource deletions; the Stage-1 guard rejects delete/create/replacement actions. Keep the deployed service registered with its selected digest throughout retirement preparation.
+Keep each deployed foundation service's `image_digest`, ordinary `desired_count` and scaling limits intact. [Retirement mode derives zero capacity](ecs-runtime-design.md#production-availability-and-retirement) for those services. Clearing a digest can plan resource deletions that the Stage 1 guard rejects. Retirement mode leaves application-owned services, jobs and schedules unchanged.
 
 ## Actual Workflow and Approval Order
 
-The implementation uses the following sequence:
+Before dispatch, verify the access controls and required reviewers on the selected `<env>-plan` and `<env>` GitHub Environments. The workflows reference these environments. Repository settings determine whether a human review is enforced.
 
 ```text
-Terraform Apply: production_retirement_mode=true
+Stage 0 — outside the foundation workflows
+  preserve required assets and evidence
+    -> application owners drain workloads, remove them and verify removal
+    -> resolve any remaining dependencies on foundation resources
+
+Terraform Apply (production_retirement_mode=true, reconcile_workload_account=false)
   internal saved retirement plan
     -> Stage-1 plan validation
     -> workload-environment approval
     -> verify and apply exact saved plan
     -> read-only durable-data inventory
 
-Terraform Destroy: confirm=DESTROY, delete_durable_retirement_data=true
+Terraform Destroy (use all Stage 2 authorization inputs)
   preflight: identity, inputs, retirement no-change plan, inventory
     -> workload-environment approval for durable cleanup
     -> inventory again and delete scoped durable data
@@ -61,59 +58,84 @@ Terraform Destroy: confirm=DESTROY, delete_durable_retirement_data=true
     -> workload-environment approval for final destroy
     -> verify saved destroy artifact and recheck readiness
     -> apply exact saved workload destroy plan
-    -> if requested, plan account IAM cleanup after successful destroy
+
+Optional account reconciliation after successful Destroy
+  review account IAM cleanup plan
     -> separate workload-environment approval, saved account Apply and validation
 ```
 
-The workflows reference protected environments, but repository administrators must actually configure the required reviewer/deployment protection rules in GitHub. Declaring an `environment:` in YAML is not itself evidence that a human approval rule is configured.
-
-**Earlier steps are not rolled back by rejecting a later approval.** Durable-data deletion happens before creation of the final destroy plan. The final workload-destroy approval is distinct; declining it does not restore images or recovery points that were deleted earlier.
+**Durable cleanup deletes data before the final destroy plan exists.** Rejecting the final plan cannot restore deleted images or recovery points.
 
 ## Stage 0 — Decide Durable Asset Disposition
 
-Before approving deletion, identify required application images, recovery points, audit logs, and retention obligations. Preserve required assets outside the repositories, Backup vault, centralized logs bucket, and (when present) dedicated ALB access-log bucket that will be destroyed, or stop retirement. The workflow does not archive or copy assets. **Final approved Terraform Destroy may permanently purge objects and versions from both logging buckets after Stage 1 sets `force_destroy=true`.** Preserve needed log evidence and, for the SSE-KMS centralized logs bucket, its decrypt-key access independently before advancing. The ALB access-log bucket uses SSE-S3.
+### Decide what to retain
 
-Record a human-reviewed log/key disposition decision in an externally retained ticket or evidence record. For logs that must survive, identify **each applicable logging bucket**, its object-version scope, the out-of-workload archive destination, integrity/completeness checks, and any necessary KMS key/decrypt-access plan. If approved deletion without preservation is permissible, record the applicable authority and rationale instead. The Destroy workflow's initial preflight checks the acknowledgment and non-secret record reference in its existing request-validation step; **it does not independently verify the record, archive copies, or KMS recoverability**. GitHub Environment reviewers must check the evidence before approving destructive steps.
+Identify retention obligations with the application, backup and security owners. Preserve required assets outside the resources being retired. The workflows do not archive or copy them. **Stop if required data or the keys needed to read it would be lost.**
 
-Production ECR repositories use `force_delete = false`, and the Backup vault uses `force_destroy = false`. Terraform therefore does not implicitly purge their contents to make deletion succeed. The explicit cleanup script inventories **all image digests in Terraform-listed ECR repositories and all recovery points in the Terraform-listed Backup vault**, not only the sample service's active image or one RDS recovery point. Treat that entire scope as the deletion authorization boundary.
+| Asset | What retirement does | What to verify before approval |
+| --- | --- | --- |
+| ECR images | Durable cleanup deletes **every digest** in every repository listed by the foundation, including images used by independent applications. | Preserve required images and check for other consumers of each repository. |
+| AWS Backup recovery points | Durable cleanup deletes **all recovery points** in the foundation's Backup vault. | Preserve required recovery points elsewhere and verify continued key access. |
+| Centralized logs and optional ALB access logs | Final Terraform Destroy can permanently purge objects and versions in both buckets after Stage 1 enables `force_destroy`. The ECR/Backup helper leaves both buckets alone. | Check each bucket separately. Centralized logs use SSE-KMS and require decrypt access. ALB access logs use SSE-S3. |
+| RDS final snapshot and automated backups | RDS requires a final snapshot and retains automated backups on deletion. These are separate from the AWS Backup vault. | Assign responsibility for retention and access to the encryption keys. `delete_automated_backups = false` does not provide indefinite retention. |
 
-The scoped ECR/Backup cleanup does not enumerate, archive, or delete either S3 logging bucket. Both are subject to final Terraform Destroy when permitted by their policies and provider behavior. The `delete_durable_retirement_data=true` input and protected final-destroy approval must be understood to authorize this outcome, not merely ECR/Backup cleanup.
+Record the reviewed audit-log and key disposition in a ticket or evidence record that survives retirement. For each logging bucket, identify the versions to retain, archive destination, integrity and completeness checks, and any required KMS access. For approved disposal without preservation, document the authority and rationale.
 
-The final RDS snapshot requirement and retention of RDS automated backups are separate from AWS Backup vault cleanup. `delete_automated_backups = false` is not indefinite archival retention. Decide how retained snapshots, backups, and their necessary encryption keys will be managed after workload deletion. The cleanup script does not implement that retention program.
+The Destroy preflight checks the acknowledgment and record reference. Reviewers must independently verify the record, archive copies and key access. The `delete_durable_retirement_data=true` authorization covers ECR and Backup cleanup **and** the potential deletion of both logging buckets during the separately approved final Destroy.
 
-Coordinate with image publishers, operators, and scheduled jobs. The workload Apply/Destroy concurrency group does not prevent external AWS changes, local Terraform commands, or a separately scoped image-publishing workflow from creating new data during retirement. Do not disable mandatory production backup policy merely to make a check pass.
+### Retire dependent applications
+
+Work with application owners to inventory every consumer of the foundation. Include independently managed services, scheduled and on-demand jobs, and consumers of shared repositories, databases, secrets and keys. The foundation's `ecs_services` output can be empty while these workloads are running.
+
+For each dependent application, use its own deployment and approval process. The linked steps show the synthetic dev application as an example.
+
+1. Pause manual launches and image publication. [Disable schedules and drain running jobs](../applications/synthetic/dev/README.md#disable-schedules-and-drain-tasks). [Scale down services and verify drainage](../applications/synthetic/dev/SERVICE.md#retire-the-service).
+2. Preserve required application logs and dead-letter messages before removing log groups and queues. Confirm that retained secrets and data will remain readable after foundation keys are retired.
+3. Review and apply the [application removal plan](../applications/synthetic/dev/README.md#remove-the-complete-application) against the owning application state. Verify removal in that state and [check the live service inventory](../applications/synthetic/dev/SERVICE.md#verify-service-removal). Confirm no dependent jobs are running or scheduled.
+4. Record the owner's verification for each application. Keep launches and publication paused. **Stop before Stage 1 if any dependency is unresolved.**
+
+### Resolve external dependencies
+
+There is no Identity Center cleanup job or approval in the foundation workflows. If a legacy Analyst or Engineer permission set or a customer-managed permission set still references a workload IAM policy, have its owner review and migrate or remove that attachment separately before retirement. Leave unrelated access assignments in place.
+
+Coordinate with backup operators. Retirement mode leaves Backup and Restore Testing schedules in place. Review active jobs and preserve required recovery assets. Do not disable mandatory production backup policy to make a check pass.
 
 ## Stage 1 — Prepare Production for Retirement
 
 ### 1. Verify the configuration used for the deployment
 
-Use the reviewed source revision and the same effective workload configuration that owns the live resources. Preserve the service digest and normal canonical capacity settings while enabling retirement mode.
+Use the reviewed source revision and the effective configuration of the deployed foundation. Confirm the account, service Region, state bucket, backend Region, state CMK and `foundation.tfstate` key against the [deployed backend](terraform-state-encryption.md#verify-an-existing-backend). Check that the applied `deployment_profile` and `DEPLOYMENT_PROFILE` in `<env>-plan` both say `production`.
 
-Confirm the selected `<env>-plan` and `<env>` GitHub Environment settings and required reviewer rules. Relevant inputs include `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME`, Plan/Apply role ARNs, `DEPLOYMENT_PROFILE`, and the workload's other state and infrastructure settings. Keep `MAIN_VPC_CIDR`, `RDS_INSTANCE_CLASS`, ALB certificate/ingress settings, optional `ALB_ACCESS_LOGS_ENABLED` / `ALB_ACCESS_LOGS_RETENTION_DAYS`, and WAF enablement/mode/rate/sampling settings consistent with the deployed workload. When unset, ALB logging uses profile defaults. Local `TF_VAR_*` overrides are not automatically present in Actions.
+Verify `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME`, the Plan and Apply role ARNs and the other settings in the `<env>-plan` and `<env>` environments. Preserve the deployed values for `MAIN_VPC_CIDR`, `ADDITIONAL_INTERFACE_ENDPOINT_SERVICES`, `RDS_INSTANCE_CLASS`, ALB certificate and ingress settings, optional `ALB_ACCESS_LOGS_ENABLED` and `ALB_ACCESS_LOGS_RETENTION_DAYS`, and WAF settings. Local `TF_VAR_*` overrides do not carry over to Actions.
 
 Preserve any [`RDS_ENGINE_VERSION` override](quickstart.md#postgresql-version-override) in `<env>-plan` through retirement preparation, Destroy preflight, and the final Destroy plan. For example, if the deployment requested `16`, keep `16` even when `rds_configuration.engine_version_actual` reports a specific minor release.
 
-The workflows pin Terraform `1.17.3`; use the committed provider lockfiles and root requirements. This procedure does not authorize provider upgrades or topology changes.
+**Check Backup and restore inputs before starting.** [Apply](../.github/workflows/terraform-apply.yml) accepts `BACKUP_ENABLED`, `RESTORE_TESTING_ENABLED`, the `restore_validation_enabled` dispatch input and `RESTORE_VALIDATION_SECRET_ARN`. [Destroy](../.github/workflows/terraform-destroy.yml) does not pass those settings to Terraform. A deployment that depends on these overrides can fail the required no-change plan. If the workflows would resolve different configurations, stop and resolve the mismatch separately. Do not disable recovery controls or bypass convergence to proceed.
+
+The workflows pin Terraform `1.17.3`. Use the committed provider lockfiles and root requirements. This procedure does not authorize provider upgrades or topology changes.
 
 ### 2. Start Terraform Apply with retirement enabled
 
-Dispatch **Terraform Apply** with:
+For a production-profile staging foundation with SQL restore validation disabled, dispatch **Terraform Apply** with these inputs.
 
 ```text
 environment                = staging
-# Example: select the workload root whose applied profile is production
 production_retirement_mode = true
+reconcile_workload_account = false
+restore_validation_enabled = false
 ```
+
+Select the actual workload environment and preserve its deployed restore validation setting. Apply rejects `reconcile_workload_account = true` during retirement preparation. Optional account reconciliation belongs after successful Destroy.
 
 The workflow creates a saved plan using `terraform-plan-artifact.sh` and runs `validate-production-retirement-plan.sh` against that same binary plan before the protected Apply job.
 
 ### 3. Review the Stage-1 plan and guard result
 
-The Stage-1 guard permits only resource actions `read`, `no-op`, and `update`. It rejects create/delete/replacement actions and requires production profile, retirement mode, centralized **and ALB** logging `force_destroy=true` lifecycle outputs, other deletion-protection/force-delete safeguards, and zero effective ECS capacity. It does **not** inspect individual ALB bucket-policy statements or validate every in-place change. Stage 1 must persist the enabled ALB bucket's `force_destroy=true` in Terraform state before final Destroy; later retirement-readiness checks verify applied ALB bucket state and live logging attributes.
+The [Stage 1 guard](../scripts/deployment/validate-production-retirement-plan.sh) permits only `read`, `no-op` and `update` resource actions. It checks the production profile, retirement mode, native deletion protections, ECR/ECS/Backup force-deletion flags and zero capacity in the planned foundation `ecs_service_configuration` output. It checks both logging `force_destroy` lifecycle outputs, even if the optional ALB log bucket is absent. When that bucket exists, the later readiness check verifies its applied state and live ALB logging settings.
 
-Review the full readable plan for unrelated updates, credential or security-policy changes, and values deferred until Apply. A passing Stage-1 guard does not authorize them. Verify that RDS final-snapshot and automated-backup behavior remain intact.
+Review the full readable plan for unrelated updates, credential or security-policy changes, individual ALB bucket-policy statements and values deferred until Apply. The guard does not validate every in-place change. Verify that RDS final-snapshot and automated-backup behavior remain intact.
 
-For a separately generated saved Stage-1 plan, the guard's actual invocation is:
+To inspect a separately generated saved Stage 1 plan, run the guard from the repository root.
 
 ```bash
 bash scripts/deployment/validate-production-retirement-plan.sh \
@@ -121,13 +143,13 @@ bash scripts/deployment/validate-production-retirement-plan.sh \
   --plan-file /absolute/path/to/reviewed-stage1.tfplan
 ```
 
-Replace `staging` with the selected workload root (`dev`, `staging`, or `prod`). Both validators read the plan and never apply it. Do not fabricate a placeholder plan file or substitute a new plan after approval.
+Replace `staging` with the selected workload root (`dev`, `staging` or `prod`). The guard reads the saved plan without applying it. Do not substitute a new plan after approval.
 
 ### 4. Approve and apply that exact plan
 
 Review before approving the workload environment. The Apply job verifies artifact checksums, metadata, workflow context, and Terraform version, then applies the saved binary plan without replanning.
 
-The retirement Apply's subsequent inventory job is read-only. It does not empty ECR repositories or the Backup vault.
+The retirement Apply skips normal ECS release acceptance because the foundation is draining. Its subsequent inventory job reads the ECR repositories and Backup vault without emptying them.
 
 ### 5. Establish retirement convergence
 
@@ -139,26 +161,30 @@ A normal plan with the same inputs and `production_retirement_mode=true` must re
 other nonzero -> Terraform failure; stop
 ```
 
-Also require actual ECS service quiescence, not only zero planned capacity. For every deployed service, readiness requires an active service whose live `desiredCount`, `runningCount`, and `pendingCount` are all zero. Autoscaling target membership must match Terraform, live and Terraform min/max must be zero, and scheduled scaling actions must not be present for those targets.
+Before authorizing cleanup, confirm that the foundation services have drained. Terraform ignores changes to `desired_count` on existing autoscaled services, so a no-change plan alone cannot establish live capacity.
 
-A readiness failure caused only by remaining ECR images or recovery points is expected before approved cleanup. Do not make a successful full readiness result a prerequisite to the very cleanup that empties those assets.
+- Each service in the foundation `ecs_services` output must be `ACTIVE` with live `desiredCount`, `runningCount` and `pendingCount` all zero.
+- The cluster's live ECS scalable targets must exactly match the foundation inventory. Terraform and live minimum and maximum capacities must be zero, with no scheduled scaling actions on those targets.
+- Reconfirm the Stage 0 application evidence. The [readiness script](../scripts/deployment/validate-retirement-readiness.sh) checks service counts only for foundation service ARNs. It does not inventory standalone tasks or EventBridge Scheduler schedules. An empty foundation service map skips the service-count checks.
+
+The full readiness check also requires empty repositories and an empty vault. The workflow runs it after approved cleanup. Review any other readiness failure before proceeding.
 
 ## Stage 2 — Reviewed Production Destroy
 
 ### 1. Supply explicit destroy and cleanup authorization
 
-Dispatch **Terraform Destroy** with:
+Use the same production-profile foundation as Stage 1. Replace the example record ID with the approved audit-log disposition reference when dispatching **Terraform Destroy**.
 
 ```text
-environment                   = staging
-# Use the same production-profile workload selected in Stage 1
-confirm                       = DESTROY
-delete_durable_retirement_data = true
-confirm_audit_log_disposition  = true
+environment                     = staging
+confirm                         = DESTROY
+delete_durable_retirement_data  = true
+confirm_audit_log_disposition   = true
 audit_log_disposition_reference = CHG-123456
+reconcile_workload_account      = false
 ```
 
-`delete_durable_retirement_data=true` is mandatory for a production-profile destroy **even when the repositories and vault are already empty**. Its workflow input defaults to false, so set it deliberately. Non-production-profile destruction requires this flag to remain false. Production also requires `confirm_audit_log_disposition=true` and a non-placeholder, non-secret `audit_log_disposition_reference` (4-200 characters; letters/digits and `._:/#-`). For development and minimal profiles, leave the audit-log acknowledgment false and its reference empty. The reference is an approval/evidence pointer, not a verification of S3 archival.
+`delete_durable_retirement_data=true` is mandatory for a production-profile destroy **even when the repositories and vault are already empty**. Production also requires `confirm_audit_log_disposition=true` and a non-secret `audit_log_disposition_reference`. Use a real record ID of 4–200 characters starting with a letter or digit and containing only letters, digits and `._:/#-`. For development and minimal profiles, keep both flags false and the reference empty.
 
 Set `reconcile_workload_account=true` only if you want a separate IAM cleanup plan after successful destruction. It defaults to `false` and grants no permission to delete durable data. Leave the Plan and Apply policies intact through all retirement checks and the final destroy-plan Apply.
 
@@ -168,13 +194,13 @@ The Destroy workflow evaluates retirement mode as true for production and checks
 
 `terraform-destroy-preflight` uses the workload Plan environment. It validates identity/input context, **fails closed on missing audit-log disposition acknowledgment/reference**, initializes and validates Terraform, requires a no-change retirement plan, and calls the cleanup helper in `--mode plan`.
 
-Review all listed repositories, image digests, vault recovery points, and active backup jobs against the approved disposition decision. The inventory is not a saved Terraform plan.
+Review all listed repositories, image digests, vault recovery points and active backup jobs against the approved disposition decision. Check for images used by applications that share a foundation repository. Stop if any consumer still needs those images or if the application removal evidence is incomplete. The workflow does not check application state before deleting data.
 
 ### 3. Approve durable-data cleanup
 
 `production-durable-cleanup` uses the selected workload Apply environment and its Apply role. Before any ECR/Backup deletions, the cleanup helper verifies the current assumed-role caller and checks the live `DenyBucketPolicyChanges` Apply-role exception and `DenyDeleteLogs` on **the centralized logs bucket and the ALB access-log bucket when present**. This also guards direct script invocations. The exception must use `ArnNotEquals`, not the obsolete `ForAnyValue:ArnNotEquals` form.
 
-Terraform normally schedules bucket-policy removal before its owning S3 bucket, but the preflight **does not prove** effective `s3:DeleteBucketPolicy` permission (IAM/SCP/boundary denies can still apply), nor deletion ordering or success for every object version in either bucket. Review the saved Destroy plan and qualify ordering against a disposable versioned bucket; the offline tests are not a live regression.
+The policy check cannot guarantee effective `s3:DeleteBucketPolicy` permission, deletion order or successful deletion of every object version. IAM policies, service control policies and permissions boundaries can still deny the request. Account for this risk before approving cleanup. The saved destroy plan becomes available only after cleanup.
 
 The cleanup job runs the following command; the helper performs its policy check before deleting durable data:
 
@@ -190,7 +216,7 @@ cleanup-retirement-durable-data.sh
 
 The helper re-reads Terraform outputs, checks the production retirement posture and AWS identity, and re-inventories the scoped repositories/vault. It refuses mutation while active Backup jobs are present, deletes the inventoried image digests and recovery points, verifies emptiness, and checks again for active Backup jobs.
 
-**The apply-mode inventory is fresh.** The cleanup helper does not accept and replay a checksummed saved inventory from preflight. Approval authorizes the scoped cleanup operation, not an immutable item list equivalent to the Terraform saved-plan contract. Coordinate writers and inspect the cleanup job's actual inventory. Do not claim stronger approval binding than the implementation provides.
+**Approval covers the entire cleanup scope.** The helper inventories again at execution time. An image or recovery point added after preflight can be deleted. Keep writers coordinated and retain the cleanup job's actual inventory.
 
 The workflow then runs `validate-retirement-readiness.sh`.
 
@@ -205,8 +231,8 @@ Readiness checks include:
 - resource-backed RDS final-snapshot/automated-backup intent;
 - live RDS, ALB, and Network Firewall deletion protection, as applicable;
 - availability of the selected final RDS snapshot identifier;
-- zero live ECS desired/running/pending capacity and zero scaling bounds;
-- exact scalable-target membership and absence of scheduled scaling actions;
+- zero desired, running and pending task counts for foundation-managed ECS services;
+- exact cluster scalable-target membership, zero scaling bounds and no scheduled scaling actions on those targets;
 - empty Terraform-owned ECR repositories and Backup vault; and
 - absence of active Backup jobs.
 
@@ -237,9 +263,9 @@ Destroy-mode validation permits only delete/no-op/read resource actions and requ
 
 ### 5. Approve and apply the workload destroy plan
 
-When `terraform-destroy-plan` succeeds, `terraform-destroy-apply` becomes eligible for its own protected workload-environment approval. It downloads the reviewed destroy artifact, verifies checksums and exact context, rechecks the live centralized/conditional ALB bucket-policy Apply-role exceptions, rechecks production readiness, and applies the saved `.tfplan` without generating a new plan. The initial destroy preflight already validated the workflow-dispatch disposition inputs; the final protected-environment reviewer must independently review the referenced evidence. The pre-destroy role check cannot guarantee the eventual S3 API operations succeed.
+When `terraform-destroy-plan` succeeds, review the saved plan and the referenced audit-log and key disposition evidence before separately approving `terraform-destroy-apply`. Confirm the intended foundation resources, including any logging buckets and keys that will be deleted. Verify that retained assets will remain accessible.
 
-There is no additional Identity Center cleanup stage in this workflow. The baseline no longer creates optional customer Analyst/Engineer permission sets or policy attachments, so workload teardown no longer needs to detach those personas from workload-created IAM policies. If upgrading an older deployed Identity Center state with those personas enabled, review and apply their removal separately **before** destroying the workload that owns any referenced IAM policies. Plan and perform any additional customer-owned identity cleanup under its own governance.
+The job downloads the artifact, rechecks the live Apply-role exceptions on the centralized and applicable ALB log buckets, verifies the saved plan checksums and context, rechecks readiness and applies the exact `.tfplan` without replanning.
 
 Do not replace the approved saved-plan step with `terraform destroy -auto-approve` or a newly generated unreviewed plan. If state or resources change and the saved plan becomes unusable, investigate and obtain a new reviewed plan; do not bypass verification.
 
@@ -259,11 +285,13 @@ concurrency:
   cancel-in-progress: false
 ```
 
-Standalone `Reconcile Workload Account` uses this same group. When called from `Terraform Apply` or `Terraform Destroy`, the parent keeps the workload group while the child uses `reconcile-workload-account-<env>`. Keep the caller names in sync with the [concurrency expression](../.github/workflows/reconcile-workload-account.yml). Coordinate local operators, other workflows and external changes separately.
+Standalone `Reconcile Workload Account` uses this same group. When called from `Terraform Apply` or `Terraform Destroy`, the parent keeps the workload group while the child uses [`reconcile-workload-account-<env>`](../.github/workflows/reconcile-workload-account.yml).
+
+Application and foundation states have independent locks. Neither the foundation lock nor the workflow group prevents application deployments, manual task launches, image publication or external changes. Coordinate those writers through final destruction.
 
 ## Post-Destroy Steps
 
-Record the workflow run, source commit, plan artifacts, readiness result, deletion result, and disposition of retained recovery assets and audit logs. A successful workload root destroy is not evidence that all account resources, historical snapshots, or state backends are gone.
+Record application removal evidence separately from the foundation workflow runs, source commit, plan artifacts, readiness results and actual deletions. Confirm the disposition of retained snapshots, backups, audit logs and key access with their owners. A successful foundation destroy leaves the bootstrap roots and state backends in place.
 
 If requested, review the [post-destroy account plan](../scripts/bootstrap/README.md#after-a-foundation-destroy) before its separate approval. Allow only removal of the two obsolete workload CMK grants from the Plan and Apply policies or a no-change result. Preserve state access and the bootstrap roles. Record strict `destroyed` validation separately from durable cleanup, workload destruction and retained-asset checks.
 
@@ -273,9 +301,11 @@ See the matching workload state procedure (for example, [prod state](../bootstra
 
 ## Abort / Recovery
 
-If only Stage 1 has been applied, cancel retirement through a reviewed Apply with `production_retirement_mode=false`. The canonical normal service configuration is the source for capacity; verify actual live capacity, especially for autoscaled services, and restore normal protection/validation before treating the environment as operational.
+If Stage 1 has been applied and durable cleanup has **not started**, cancel foundation retirement through a reviewed Apply with `production_retirement_mode=false`. Verify normal deletion protections and actual foundation service capacity, especially for autoscaled services.
 
-After durable cleanup has executed, changing retirement mode back does not recreate deleted images or recovery points. Confirm that the required image and recovery assets still exist in an approved location before attempting service recovery. Customer-managed access assignments and any earlier Identity Center migration remain separate administrative responsibilities.
+If cleanup started, inspect the actual deletions even when the job failed. Changing retirement mode cannot recreate deleted images or recovery points. Confirm the remaining assets and key access before attempting recovery.
+
+Restoring the foundation does not redeploy applications removed in Stage 0. Once the foundation is ready, application owners refresh their foundation references, verify images, data and credentials, and review redeployment in their own state. Verify service health and job behavior before resuming schedules or manual launches. Recover any separately changed identity assignments through their owner.
 
 If final destruction fails part-way, inspect the failed resource and Terraform state, preserve evidence, and generate/review a new plan for the remaining work. Do not enable force-delete flags or manually remove unrelated resources simply to turn the workflow green. Previously applied cleanup is not rolled back by a failed or rejected final destroy.
 
@@ -283,9 +313,12 @@ If workload destruction succeeded but reconciliation was skipped, rejected or fa
 
 ## Production Retirement Exit Criteria
 
-Stage 1 is complete when the reviewed saved plan passes both retirement/ALB guards and applies, the retirement inputs converge to no change, applied log-bucket state reflects the retirement posture, and actual ECS/scaling capacity is quiescent. Remaining durable data is inventoried but has not been implicitly deleted.
-
-Final retirement is complete when scoped durable deletion has been explicitly approved and verified, audit-log/key preservation or disposal has an independently reviewed disposition record, readiness has passed, the exact reviewed workload destroy plan has applied, and retained assets/state/account responsibilities are recorded. Account/state deletion is not a prerequisite to calling the workload root destroyed.
+| Stage | Evidence to retain |
+| --- | --- |
+| 0 — Dependencies and retention | Application owners verified removal or confirmed no dependencies. Any legacy or customer-managed policy dependencies are resolved. Reviewers accepted the asset, audit-log and key disposition record. |
+| 1 — Foundation preparation | The saved plan passed the Stage 1 guard and was approved and applied. The retirement plan now shows no changes. Logging lifecycle settings are in state, foundation services have drained, scaling bounds are zero and the read-only inventory is recorded. |
+| 2 — Cleanup and destruction | Reviewers separately approved durable cleanup and final destruction. Retain the execution-time inventory, verified cleanup result, readiness results, exact saved destroy plan and successful Apply. Record retained assets and ownership of remaining state and account resources. |
+| Optional account reconciliation | Record the separate account plan, approval and strict `destroyed` result, or document outstanding grants and their owner if deferred. |
 
 ## Implementation References
 

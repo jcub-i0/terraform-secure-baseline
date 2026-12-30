@@ -1,154 +1,41 @@
-# State Module
+# Terraform State Storage
 
-## Overview
+Creates one versioned S3 bucket and a dedicated KMS key per account. The control plane, security operations, dev, staging and prod each have a [state root](../../docs/architecture-overview.md#terraform-state-architecture). Each consuming root configures its own backend, distinct object key and native S3 locking with `use_lockfile = true`.
 
-The `state` module provisions the S3/KMS resources used by a Terraform remote-state backend in one AWS account. The repository calls it from five separate state roots: control-plane, security-operations, dev, staging, and prod. It does not create one bucket containing all five accounts' state.
+**Protect active state.** The bucket and key both set `prevent_destroy = true`. Workload retirement leaves these guards in place. Before any separately approved state retirement, move every dependent root, including the state root itself, to independent storage. Preserve recoverable backups and key access. Moving state does not remove the guards.
 
-The module owns the state bucket, its dedicated customer-managed KMS key and alias, and the bucket's access, encryption, versioning, ownership, and policy resources. It does not create a DynamoDB lock table or configure a caller's Terraform backend.
+## Inputs and outputs
 
-Each consuming root enables native S3 locking in its own backend:
+The [state roots](../../bootstrap/dev/state/main.tf) supply the [module inputs](variables.tf) and configure their AWS provider with `state_region`. Changing that Region does not migrate an existing backend.
 
-```hcl
-use_lockfile = true
-```
+| Input | Use |
+| --- | --- |
+| `name_prefix` | Required. Roots derive `<cloud_name>-<environment>` for the bucket `<name_prefix>-state` and alias `alias/<name_prefix>/state-cmk`. |
+| `cloud_name`, `environment` | Module defaults are `"anchorplane"` and `"dev"`. Resources use the supplied prefix for names and `environment` for tags. |
+| `account_id` | Required by the key policy. Roots use `data.aws_caller_identity.current.account_id`. |
+| `bucket_admin_principals` | Required list of IAM principal ARNs. The roots require at least one. |
+| `noncurrent_version_retention_days` | Defaults to `null`. Set a positive whole number to expire older versions. |
 
-## Critical State Safety
+[Outputs](outputs.tf) are `tf_state_bucket_name`, `tf_state_bucket_arn` and `tf_state_bucket_cmk_arn`. The roots also export `account_id`.
 
-The bucket and CMK each have a literal Terraform `prevent_destroy = true` guard. Treat these resources as critical infrastructure, not ordinary disposable workload resources.
+## Storage safeguards
 
-Never destroy a bucket containing a root's active state. A state root that has migrated into its own bucket must move to an independent backend or local state before any approved state-resource retirement. That move does not remove the literal destruction guards. The state module exposes no retirement toggle, and workload `production_retirement_mode` does not alter this module.
-
-Retain external state backups. Bucket versioning can support recovery, but neither versioning nor a separate bootstrap directory guarantees recovery from every deletion, corruption, or key-loss scenario.
-
-## Resources Created
-
-| Resource | Responsibility |
-|---|---|
-| `aws_kms_key.state` | Dedicated state CMK; rotation enabled, 30-day deletion window, `prevent_destroy = true` |
-| `aws_kms_alias.state` | `alias/<name_prefix>/state-cmk` |
-| `aws_s3_bucket.state` | `<name_prefix>-state`; `prevent_destroy = true` |
-| `aws_s3_bucket_public_access_block.state` | Enables all four public-access-block settings |
-| `aws_s3_bucket_server_side_encryption_configuration.state` | Default SSE-KMS using the state CMK, with bucket keys enabled |
-| `aws_s3_bucket_versioning.state` | Enables bucket versioning |
-| `aws_s3_bucket_lifecycle_configuration.state` | Aborts incomplete multipart uploads after seven days. Optionally expires noncurrent versions and removes expired delete markers. |
-| `aws_s3_bucket_ownership_controls.state` | Sets `BucketOwnerEnforced` |
-| `aws_s3_bucket_policy.state` | Applies the generated state-bucket policy |
-
-The module also reads `data.aws_region.current` and builds `data.aws_iam_policy_document.state_bucket`. There is no module-managed lock table.
-
-### KMS key policy
-
-The key policy grants the configured account-root principal `kms:*` and includes an S3 service statement constrained by the caller account and the provider-derived regional `kms:ViaService` value. The Region is read from the supplied AWS provider, not from a module `primary_region` or `state_region` input.
-
-An account-root principal in a key policy is not a recommendation to run routine operations using root credentials.
+[Terraform](main.tf) enables all four public access blocks, `BucketOwnerEnforced` ownership, SSE-KMS and S3 Bucket Keys. The key rotates automatically and has a 30-day deletion window. Its policy grants the account principal `kms:*` and restricts the S3 service grant by caller account and regional `kms:ViaService`.
 
 ### Bucket policy controls
 
-The policy denies selected operations unless the request principal is in `bucket_admin_principals`:
+The bucket policy restricts changes to the policy itself, versioning and default encryption. `bucket_admin_principals` exempts listed principals from those denies without granting access.
 
-| Statement | Operations covered |
-|---|---|
-| `DenyBucketPolicyChanges` | `s3:PutBucketPolicy`, `s3:DeleteBucketPolicy` |
-| `DenyVersioningChanges` | `s3:PutBucketVersioning` |
-| `DenyEncryptionConfigChanges` | `s3:PutEncryptionConfiguration` |
-
-This list exempts principals from those denies; it does not itself grant state read/write access or all S3 administration rights. Consumer IAM roles require their own appropriate permissions. Do not describe this policy as an exhaustive state-access policy or a guarantee that no authorized operator can weaken protections.
-
-Two additional denies cover `s3:PutObject` on **every object** in the bucket, including `.tfstate` and `.tflock` files. They apply to every principal, including bucket administrators.
-
-| Statement | Request denied |
-| --- | --- |
-| `DenyNonKmsObjectWrites` | The encryption header is missing or differs from `aws:kms`. |
-| `DenyIncorrectStateKmsKey` | The key ID header is missing or differs from the full ARN of this bucket's state CMK. |
-
-The bucket default cannot supply a missing request header for these checks. Update all local and CI writers before applying the policy. Existing versions retain their encryption. See [verification and recovery](../../docs/terraform-state-encryption.md) for the rollout sequence and the separate permissions needed for in-place updates.
-
-## Inputs
-
-| Input | Type | Default | Purpose |
-|---|---|---|---|
-| `name_prefix` | Not explicitly constrained in `variables.tf` | Required | Used directly in resource names and aliases; roots construct `<cloud_name>-<environment>` |
-| `cloud_name` | `string` | `"anchorplane"` | Declared interface input; resource naming uses the supplied `name_prefix` |
-| `environment` | `string` | `"dev"` | Environment tag |
-| `account_id` | `string` | Required | Account ID used by the key policy |
-| `bucket_admin_principals` | `list(string)` | Required | Principals exempted from the selected bucket-control denies |
-| `noncurrent_version_retention_days` | `number` | `null` | Days to keep noncurrent versions of every object in the state bucket |
-
-The reusable module does not accept `primary_region` or `state_region`. The five state roots accept `state_region` and configure their provider with it. They derive `account_id` from `aws_caller_identity` instead of exposing it as a root input. Those root-level behaviors are distinct from this module's inputs.
+**Every object write**, including state and `.tflock` files, must request `aws:kms` and the full ARN of this bucket's state key. These denies also apply to administrators. Bucket defaults and `encrypt = true` alone are insufficient. [Prepare every writer](../../docs/terraform-state-encryption.md#prepare-the-writers) before enforcing the policy. Existing versions retain their original encryption.
 
 ### Noncurrent version retention
 
-Omit `noncurrent_version_retention_days` or set it to `null` to keep only the multipart upload rule. A positive whole number adds a second rule that applies to the entire bucket, including state and `.tflock` versions at current and former backend paths.
+The bucket always aborts incomplete multipart uploads after seven days. With `noncurrent_version_retention_days = null`, completed versions have no lifecycle expiration.
 
-S3 permanently deletes eligible noncurrent versions and removes a delete marker when it is the only version left for a key. Neither rule expires current state or active locks by age. The bucket and CMK destruction guards do not prevent version expiration.
+Enabling retention permanently deletes eligible noncurrent versions across **all keys**, including application state, locks and former paths. It also removes expired delete markers. These rules leave current state and active locks intact. Older versions can qualify immediately when you enable or shorten the window. Review [recovery needs](../../docs/terraform-state-encryption.md#state-version-retention) for every root first.
 
-Choose a window that meets the recovery needs of every root sharing the bucket. Review [retention and recovery](../../docs/terraform-state-encryption.md#state-version-retention) before enabling or shortening the window.
+## Bootstrap and verification
 
-## Outputs
-
-| Output | Description |
-|---|---|
-| `tf_state_bucket_name` | S3 state bucket name |
-| `tf_state_bucket_arn` | S3 state bucket ARN |
-| `tf_state_bucket_cmk_arn` | Dedicated key ARN for bucket defaults, write enforcement and the S3 backend's `kms_key_id` |
-
-The state roots additionally expose their resolved `account_id`; that is not an output of this reusable module.
-
-## Usage Example
-
-This excerpt follows the calling pattern in `bootstrap/dev/state/main.tf`; it is not a separate standalone root:
-
-```hcl
-locals {
-  name_prefix = "${var.cloud_name}-${var.environment}"
-}
-
-data "aws_caller_identity" "current" {}
-
-module "state" {
-  source = "../../../modules/state"
-
-  name_prefix                       = local.name_prefix
-  cloud_name                        = var.cloud_name
-  environment                       = var.environment
-  account_id                        = data.aws_caller_identity.current.account_id
-  bucket_admin_principals           = var.bucket_admin_principals
-  noncurrent_version_retention_days = var.noncurrent_version_retention_days
-}
-```
-
-The calling state root supplies its provider separately:
-
-```hcl
-provider "aws" {
-  region = var.state_region
-}
-```
-
-Changing this provider input does not rewrite an existing S3 backend configuration or migrate state to a new location.
-
-## Bootstrap and Backend Ownership
-
-Create the state bucket and key with an initial local-state apply, then migrate the state root using `scripts/bootstrap/migrate-state-stack.sh`. The helper reads the root's tracked `backend.tf.migrated.example`, creates the ignored active `backend.tf`, and verifies the remote state.
-
-The helper reads `tf_state_bucket_cmk_arn` from local state for migration. For [subsequent local initialization](../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend), supply that verified ARN as the S3 backend's `kms_key_id`. Export it as `TF_VAR_tf_state_bucket_cmk_arn` for `--verify-only` and workload-account reconciliation.
-
-Each dependent root must use the correct account's backend resources, its actual state Region, a distinct object key, and `use_lockfile = true`. The backend is configured in those roots, not in this module.
-
-The migration helper's `AWS_REGION` is the state-backend Region. Workload/control-plane validators use `AWS_REGION` for their service Region and resolve state operations separately. Do not interchange those execution contexts.
-
-## Validation and Operational Boundaries
-
-The migration helper's `--verify-only` mode verifies the existing migration without migrating again; it still initializes Terraform locally. Workload bootstrap validation and control-plane validation provide their respective additional backend, bucket, CMK, identity, and role checks when the surrounding roots are ready.
-
-Do not describe a successful migration verification as a complete platform or least-privilege validation. Do not add DynamoDB settings to a backend to match obsolete documentation.
-
-The module does not implement cross-Region state replication, a general recovery orchestrator, or an automated state-retirement path. Any approved retirement must separately address dependent roots, independent state/backups, retained object versions, key retention, and the literal destruction guards.
-
-## Implementation References
-
-- [Resources and policies](main.tf), [inputs](variables.tf), and [outputs](outputs.tf)
-- [Workload state-root procedure](../../bootstrap/dev/state/README.md)
-- [Control-plane state-root procedure](../../bootstrap/control_plane/state/README.md)
-- [Security-operations state-root procedure](../../bootstrap/security_operations/state/README.md)
-- [Bootstrap scripts](../../scripts/bootstrap/README.md)
+1. **New state root** — Start with local state. After creating the bucket and key, follow the [migration procedure](../../scripts/bootstrap/README.md#state-stack-migration). The helper reads the key ARN from local state and generates the ignored `backend.tf` from the tracked template.
+2. **Existing backend** — [Initialize each root](../../scripts/bootstrap/README.md#initialize-an-existing-s3-backend) with the verified state key ARN as `kms_key_id`. Confirm the account, bucket, object key, workspace and backend Region before initialization.
+3. **Verification** — The migration helper's [`--verify-only` mode](../../scripts/bootstrap/README.md#verify-an-existing-migration) uses the backend Region for `AWS_REGION` and requires `TF_VAR_tf_state_bucket_cmk_arn`. It initializes Terraform locally. Check [object encryption and lock handling](../../docs/terraform-state-encryption.md#verify-an-existing-backend) separately.

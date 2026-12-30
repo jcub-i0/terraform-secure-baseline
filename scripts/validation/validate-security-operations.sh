@@ -118,7 +118,6 @@ REQUIRED_OUTPUTS=(
   securityhub_cspm_configuration_policy_ids
   securityhub_cspm_policy_association_target_ids
   guardduty_detector_id
-  securityhub_v2_organization_policy_id
   guardduty_organization_features
 )
 
@@ -146,11 +145,6 @@ GUARDDUTY_DETECTOR_ID="$(
   get_terraform_output_value "$OUTPUTS_JSON" guardduty_detector_id
 )"
 
-SECURITYHUB_V2_ORGANIZATION_POLICY_ID="$(
-  echo "$OUTPUTS_JSON" |
-    jq -r '.securityhub_v2_organization_policy_id.value // empty'
-)"
-
 CENTRAL_SECURITY_FEATURES_JSON="$(
   echo "$OUTPUTS_JSON" |
     jq -c '.central_security_features_enabled.value // {}'
@@ -168,7 +162,7 @@ GUARDDUTY_ORGANIZATION_ENABLED="$(
 
 SECURITYHUB_V2_POLICY_ENABLED="$(
   echo "$CENTRAL_SECURITY_FEATURES_JSON" |
-    jq -r '.securityhub_v2 // false'
+    jq -r '.securityhub_v2 | booleans'
 )"
 
 GUARDDUTY_ORGANIZATION_FEATURES_OUTPUT_JSON="$(
@@ -179,6 +173,14 @@ GUARDDUTY_ORGANIZATION_FEATURES_OUTPUT_JSON="$(
 require_value_in_list "$SECURITYHUB_CSPM_ENABLED" "true false" "central_security_features_enabled.securityhub_cspm"
 require_value_in_list "$GUARDDUTY_ORGANIZATION_ENABLED" "true false" "central_security_features_enabled.guardduty"
 require_value_in_list "$SECURITYHUB_V2_POLICY_ENABLED" "true false" "central_security_features_enabled.securityhub_v2"
+
+# Terraform omits the null policy ID when organization policy management is off.
+SECURITYHUB_V2_ORGANIZATION_POLICY_ID=""
+if [[ "$SECURITYHUB_V2_POLICY_ENABLED" == "true" ]]; then
+  SECURITYHUB_V2_ORGANIZATION_POLICY_ID="$(
+    jq -er '.securityhub_v2_organization_policy_id.value | strings | select(test("\\S"))' <<< "$OUTPUTS_JSON"
+  )" || fail "Security Hub V2 organization policy is enabled but Terraform output securityhub_v2_organization_policy_id is missing or empty."
+fi
 
 if [[ "$SECURITYHUB_HOME_REGION" != "$AWS_REGION" ]]; then
   fail "AWS_REGION (${AWS_REGION}) does not match the Security Hub home Region from Terraform (${SECURITYHUB_HOME_REGION})."
@@ -507,10 +509,12 @@ resolve_unique_ou_id() {
     jq -r --arg name "$ou_name" '.OrganizationalUnits[] | select(.Name == $name) | .Id'
 }
 
-WORKLOADS_OU_ID="$(resolve_unique_ou_id "$ROOT_ID" "$WORKLOADS_OU_NAME")"
-
-success "Resolved ${WORKLOADS_OU_NAME} OU for Security Hub V2 policy validation"
-info "${WORKLOADS_OU_NAME} OU ID: ${WORKLOADS_OU_ID}"
+WORKLOADS_OU_ID="<not managed>"
+if [[ "$SECURITYHUB_V2_POLICY_ENABLED" == "true" ]]; then
+  WORKLOADS_OU_ID="$(resolve_unique_ou_id "$ROOT_ID" "$WORKLOADS_OU_NAME")"
+  success "Resolved ${WORKLOADS_OU_NAME} OU for Security Hub V2 policy validation"
+  info "${WORKLOADS_OU_NAME} OU ID: ${WORKLOADS_OU_ID}"
+fi
 
 ORGANIZATION_ACCOUNTS_JSON="$(
   aws organizations list-accounts \
@@ -1130,10 +1134,6 @@ success "Security Hub V2 is enabled in the security-operations account"
 info "Security Hub V2 ARN: $SECURITY_HUB_V2_ARN"
 
 if [[ "$SECURITYHUB_V2_POLICY_ENABLED" == "true" ]]; then
-  if [[ -z "$SECURITYHUB_V2_ORGANIZATION_POLICY_ID" ]]; then
-    fail "Security Hub V2 organization policy is enabled, but Terraform output securityhub_v2_organization_policy_id is null."
-  fi
-
   SECURITYHUB_POLICIES_JSON="$(
     aws organizations list-policies \
       "${aws_profile_args[@]}" \

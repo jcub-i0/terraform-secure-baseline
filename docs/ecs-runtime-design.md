@@ -161,7 +161,7 @@ Baseline derives `deployable_ecs_services` by filtering the canonical map to ent
 
 Therefore a registered-but-unreleased service preserves/creates its primary and configured sidecar ECR repositories without creating a task definition or ECS service. Selecting valid digests later materializes the runtime from the same service entry. Registered-but-unreleased services also create no Application Auto Scaling targets or policies and no ECS operational alarms.
 
-The sample `test` services use `image_digest = null`. The shared cluster and its Container Insights log group (when enabled) can exist with no running services. Publishing a standalone job image leaves those service registrations unchanged.
+The `dev`, `staging` and `prod` samples register `test` with `image_digest = null` and `desired_count = 3`. The count takes effect only after a digest is selected and the service is deployed. Even when the foundation's `ecs_services` output is empty, [application-owned services](#application-owned-long-running-services) and [standalone jobs](#standalone-jobs-and-state-ownership) can run on the shared cluster.
 
 ### Fixed versus autoscaled desired-count ownership
 
@@ -173,7 +173,7 @@ A non-null `scaling` object means the service is autoscaled. The configured `des
 
 Existing fixed-count services retain the original `aws_ecs_service.services` address when they do not opt into scaling.
 
-Changing an existing service between fixed and autoscaled classes changes the Terraform resource address. The module does not provide an automatic state migration for that transition; review its plan and disruption implications. Similarly, changing a deployed service's digest to `null` removes its deployable declaration; it is not the production retirement procedure.
+Changing an existing service between fixed and autoscaled classes changes the Terraform resource address. The module does not provide an automatic state migration for that transition. Review its plan and disruption implications. Clearing a deployed service's digest removes it from the deployable map and can plan resource deletion. Keep the digest in place during [production retirement](#production-availability-and-retirement).
 
 ## Image and repository lifecycle
 
@@ -271,15 +271,23 @@ The existing deployment circuit breaker remains enabled with automatic rollback.
 
 ## Production availability and retirement
 
-Production explicitly sets service `availability_zone_rebalancing="ENABLED"`; lower-cost profiles pass `null` rather than explicitly forcing `DISABLED`. Outside retirement, the canonical baseline requires at least two fixed tasks or a scaling minimum of two for each deployable production service. The tracked production sample chooses three. Enabled rebalancing and a three-AZ subnet list do not prove one running task in each AZ; record live placement separately when required.
+The [production retirement procedure](production-retirement.md) applies to `dev`, `staging` or `prod` when the foundation's applied `deployment_profile` is `production`.
 
-The normal runtime validator additionally requires production deployment minimum healthy percent `100` and maximum percent at least `200`. Those are validator acceptance rules; general Terraform deployment-field validation is less restrictive. Service resource outputs expose rebalancing and deployment settings for live comparison.
+### Normal operation
 
-`production_retirement_mode=true` derives `desired_count=0` for deployable services and sets both scaling bounds to zero for autoscaled services. Canonical image registrations remain intact. ECR/ECS `force_delete` and Backup-vault `force_destroy` stay `false` for production, including retirement; non-production resolves those booleans to `true`.
+For each deployable foundation service, the `production` profile requires a fixed `desired_count >= 2` or an autoscaling `min_capacity >= 2`. It sets `availability_zone_rebalancing = "ENABLED"`. The other profiles pass `null`, leaving rebalancing unspecified.
 
-The autoscaled resource still ignores `desired_count` changes. Derived zero intent alone is therefore not proof that AWS has reached zero capacity. `validate-retirement-readiness.sh` requires actual desired/running/pending counts of zero and exact live zero scaling bounds, and checks that scheduled actions cannot restore capacity. The normal production availability validator is not the retirement validator.
+The [runtime validator](../scripts/validation/lib/ecs-runtime/services.sh) also requires `minimum_healthy_percent = 100` and `maximum_percent >= 200` for production. The [baseline input checks](../baseline/variables.tf) accept a wider range. If the deployment requires one running task in each of three AZs, verify live task placement even when rebalancing is enabled.
 
-Retirement uses the separate reviewed Apply, durable cleanup, and saved-destroy-plan sequence in the [runbook](production-retirement.md). The full durable cleanup is `prod`-only and requires explicit deletion authorization even for empty scoped data. Setting a digest to `null`, downgrading the deployment profile, or enabling force deletion is not a substitute.
+### Retirement order
+
+1. **Retire dependent applications first.** Application owners [disable schedules and drain jobs](../applications/synthetic/dev/README.md#disable-schedules-and-drain-tasks), [drain services](../applications/synthetic/dev/SERVICE.md#retire-the-service) and preserve required logs and dead-letter messages. Remove the dependent resources through their [application state](../applications/synthetic/dev/README.md#remove-the-complete-application) and verify removal before retiring the foundation.
+2. **Prepare the foundation.** Keep the production profile, image digests and normal capacity settings in place. Review and apply the plan with `production_retirement_mode = true`. The [baseline](../baseline/locals.tf) derives a desired count of zero for deployable foundation services and sets both autoscaling bounds to zero. It leaves application-owned services, jobs and schedules unchanged.
+3. **Verify live capacity.** Terraform ignores subsequent `desired_count` changes for autoscaled services. Confirm zero desired, running and pending tasks for every foundation service. Check that live scaling bounds are zero and that no scheduled scaling actions remain on those targets.
+4. **Authorize durable cleanup.** The [Destroy workflow](../.github/workflows/terraform-destroy.yml) requires `delete_durable_retirement_data = true` even when the ECR repositories and Backup vault are empty. Follow the [runbook](production-retirement.md#actual-workflow-and-approval-order) for audit-log disposition and separate cleanup and destroy approvals.
+5. **Review the saved foundation destroy plan.** After cleanup, the workflow [checks readiness](../scripts/deployment/validate-retirement-readiness.sh) before generating the plan and again before applying it. The ECS checks cover foundation services only. Application owners verify their own workloads have stopped.
+
+ECR and ECS `force_delete` and Backup vault `force_destroy` remain `false` throughout production retirement. The `development` and `minimal` profiles set these flags to `true`.
 
 ## Application Auto Scaling
 
