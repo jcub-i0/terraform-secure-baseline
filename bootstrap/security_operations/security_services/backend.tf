@@ -1,7 +1,7 @@
 terraform {
   backend "s3" {
     bucket       = "anchorplane-security-operations-state"
-    key          = "security-operation/security-services.tfstate"
+    key          = "bootstrap/security-services.tfstate"
     region       = "us-east-1"
     encrypt      = true
     use_lockfile = true
