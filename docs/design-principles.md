@@ -1,727 +1,292 @@
-# Design Principles - Anchorplane
+# Anchorplane design principles
 
 ## Purpose
 
-This document describes the design principles behind Anchorplane.
+Anchorplane provides a shared AWS foundation on which teams can deploy, recover and retire SaaS applications independently. Teams can provision the foundation before the first application image exists and keep it running after the last application is removed.
 
-It explains why the platform is structured the way it is, what tradeoffs were made, and what security outcomes the baseline is intended to support.
+The dependency order is **Bootstrap → Foundation → Application**. Each Terraform resource has one authoritative state owner. [Principle 27](#27-application-agnostic-saas-hosting) explains how ownership, operating responsibility and deployment permissions can differ.
 
-Principles express design intent; the implementation boundaries below qualify what the code actually provides. These principles are not evidence of a completed deployment or successful live qualification.
-
-This document is not a deployment guide. For deployment instructions, see:
-
-```text
-docs/quickstart.md
-```
-
-For system structure, see:
-
-```text
-docs/architecture-overview.md
-```
-
----
+See the [architecture overview](architecture-overview.md) for component relationships, the [quickstart](quickstart.md) for deployment and the [evidence guide](assurance/validation-evidence-guide.md) for how to document what a deployment has demonstrated.
 
 ## Target Client Type
 
-Anchorplane is designed for early- to mid-stage SaaS companies and engineering teams that:
-
-- Run workloads in AWS
-- Handle customer PII or other sensitive data
-- Need stronger cloud security defaults
-- Want a reusable AWS foundation
-- Are preparing for SOC 2, ISO 27001, or similar assurance efforts
-- Need security architecture that is understandable and operable by a small team
-
-The baseline is opinionated, but it is intended to be adaptable.
-
-It provides a secure starting point rather than a one-size-fits-all production platform.
-
----
+Anchorplane is designed for early- to mid-stage SaaS companies and small engineering teams handling personal or other sensitive customer data in AWS. These teams need to operate and adapt their own infrastructure and explain its controls during SOC 2 or ISO 27001 assessments.
 
 ## Primary Design Goals
 
-The baseline is designed to provide:
-
-- Secure-by-default AWS infrastructure
-- Multi-account environment isolation
-- Centralized identity and access management
-- No long-lived CI/CD credentials
-- Private-first networking
-- Controlled outbound access
-- Configurable deployment profiles
-- Configurable egress modes
-- Dedicated private subnets for Interface VPC Endpoints
-- Centralized logging and monitoring
-- Automated detection and response
-- Explicit runtime ownership between Terraform and managed autoscaling
-- Human-approved recovery workflows
-- Encrypted and tamper-resistant operational evidence
-- A structure that is understandable enough to be adopted by small teams
-
----
+- Isolate environments and separate organization governance from workload administration.
+- Keep workloads private by default and make external access explicit.
+- Give each application a clear deployment and recovery path without transferring ownership of shared infrastructure.
+- Protect state and operational evidence, including the keys needed to recover them.
+- Automate narrowly defined responses and reserve recovery and destructive decisions for authorized operators.
+- Make the security, availability and cost consequences of each deployment profile visible.
 
 ## Core Principles
 
+| Principles | Focus |
+| --- | --- |
+| [1–5](#1-multi-account-isolation) | Account boundaries, bootstrap and access |
+| [6–10](#6-private-first-infrastructure) | Network paths and deployment profiles |
+| [11–17](#11-centralized-security-governance-logging-and-evidence-preservation) | Security operations, permissions and state protection |
+| [18–24](#18-modular-but-opinionated) | Workload ownership, defaults, recovery and topology |
+| [25–27](#25-retirement-is-a-separate-authorization-boundary) | Retirement, evidence and independent SaaS hosting |
+
 ## 1. Multi-Account Isolation
 
-Each major environment is deployed into a dedicated AWS account.
+The reference deployment uses five AWS accounts. The `control-plane` and `security-operations` accounts administer shared controls. Each of `dev`, `staging` and `prod` has its own workload account, deployment roles, state bucket and state encryption key.
 
-```text
-control-plane
-security-operations
-dev
-staging
-prod
-```
-
-This reduces blast radius and creates cleaner separation between:
-
-- Development workloads
-- Staging workloads
-- Production workloads
-- Control-plane governance resources
-- Centralized security administration
-- Human access management
-- CI/CD execution roles
-
-A compromise or misconfiguration in one workload account should not automatically compromise every environment.
-
----
+Account boundaries limit the impact of a compromised workload or mistaken deployment. Review cross-account trust and delegated administration separately because those permissions can affect multiple environments.
 
 ## 2. Control Plane Separation
 
-Control-plane resources are separated from workload infrastructure.
+Keep organization-wide decisions outside the lifecycle of any one workload.
 
-The control plane manages:
+| Owner | Responsibility |
+| --- | --- |
+| Control plane | AWS Organizations and organizational units (OUs), IAM Identity Center, trusted service access, delegated administration and Security Hub V2 policy prerequisites |
+| Security operations | Centralized Security Hub CSPM configuration, GuardDuty organization settings and protection plans, and Security Hub V2 workload policy |
+| Account bootstrap | Each account's state bucket, state encryption key and configured GitHub OIDC identities |
+| Workload foundation | Networking, compute, shared application infrastructure, storage, logging, workload-local Config and Inspector, response automation, backup and patching |
+| Application | Its own service or job resources, application-specific grants, release order and operational procedures |
 
-- AWS Organizations/OU structure and delegated-security prerequisites; existing member-account placement is checked rather than automatically performed
-- IAM Identity Center access
-- Organization-level trusted-service and delegated-administrator prerequisites
-- Security Hub V2 organization-policy prerequisites
-- Control-plane Terraform state
-- GitHub OIDC roles for control-plane automation
+Existing member accounts must already be in the intended OUs. The platform checks their placement. The three workload roots default to deferring Security Hub CSPM, GuardDuty and Security Hub V2 administration to security operations. **Configure and verify the central controls separately.** The [security services root](../bootstrap/security_operations/security_services/variables.tf) requires explicit enablement of each organization configuration or policy.
 
-The security-operations layer manages:
-
-- its own Terraform state and GitHub OIDC roles
-- delegated Security Hub CSPM administration
-- delegated GuardDuty administration and organization protection plans
-- Security Hub V2 administrator-side organization policy management
-
-Environment bootstrap stacks manage:
-
-- Environment-specific Terraform state resources
-- Environment-specific GitHub OIDC roles for CI/CD
-
-Workload baseline stacks manage:
-
-- Networking
-- Compute
-- Logging
-- workload-local AWS Config and Inspector
-- deterministic remediation and response automation
-- Storage
-- Backup
-- Patch management
-
-In the centralized deployment, workload Terraform explicitly defers local Security Hub CSPM, GuardDuty, and Security Hub V2 ownership to the security-operations layer.
-
-This separation reduces accidental lifecycle coupling; it is not a guarantee that permissions or cross-root dependencies cannot affect another layer. Workload teardown still needs Identity Center dependency cleanup. State bucket/CMK `prevent_destroy` guards and explicit backend migration provide separate protections; root separation alone cannot make self-managed infrastructure undeletable.
-
----
+A workload teardown leaves the account, state and central administration stacks in place. Review any customer-managed dependencies before removing resources they reference.
 
 ## 3. Bootstrap Before Automation
 
-Some resources must exist before automation can safely manage the rest of the platform.
+Each account's `state` root starts with local state because its S3 bucket and customer-managed KMS key (CMK) do not yet exist. Once they exist, the [migration helper](../scripts/bootstrap/migrate-state-stack.sh) creates the Git-ignored `backend.tf` from the tracked `backend.tf.migrated.example` and migrates that root's own state.
 
-Each `state` substack follows a two-phase lifecycle:
+Verify the expected AWS account, backend Region, bucket and destination key before migration. The helper backs up local state and refuses a destination it identifies as occupied. A denied or failed lookup cannot establish that a key is unused. After migration, verify that the remote object is readable, `terraform state pull` succeeds, the bucket matches `tf_state_bucket_name` and the resource addresses match the original state.
 
-1. It is initialized and applied locally without an active `backend.tf`.
-2. After it creates the S3 state bucket and state CMK, its local state is migrated into the new S3 backend.
-
-The repository tracks the intended post-migration configuration as:
-
-```text
-backend.tf.migrated.example
-```
-
-The active runtime file is:
-
-```text
-backend.tf
-```
-
-The active file is generated only after the backend resources exist and is ignored by Git. The guarded migration helper:
-
-```text
-scripts/bootstrap/migrate-state-stack.sh
-```
-
-checks the AWS account, validates the backend template against the state-stack output, backs up local state, refuses a destination object identified as existing, runs `terraform init -migrate-state`, and verifies the resulting remote state. Operators still need to distinguish an unused key from a failed/denied object lookup.
-
-State locking uses Terraform S3 native lockfiles with:
-
-```hcl
-use_lockfile = true
-```
-
-After the state stack has been migrated and the account stack has created GitHub OIDC roles, GitHub Actions can safely initialize the remote backends and manage supported stacks.
-
-This preserves the required bootstrap sequence without leaving long-lived Terraform state only on an operator workstation.
-
----
+The account root can then provision the GitHub identities needed for automation. See the [bootstrap procedure](../scripts/bootstrap/README.md#state-stack-migration) and [state safeguards](#17-immutable-and-encrypted-state).
 
 ## 4. No Long-Lived CI/CD Credentials
 
-GitHub Actions uses short-lived OIDC credentials instead of static AWS access keys. Workload infrastructure separates Plan and Apply authorities, and application image publication adds a third narrow Image Publisher role.
+GitHub Actions obtains temporary AWS credentials through OpenID Connect (OIDC). Bind trust to the GitHub owner and repository names and their immutable numeric IDs. Review the trust policies after any rename or transfer.
 
-```text
-Plan role          -> Terraform planning / read paths
-Apply role         -> protected exact-plan application
-Image Publisher    -> ECR publication/query from approved branches
-```
+Account roots default to GitHub OIDC disabled. When enabled, the [GitHub IAM module](../modules/platform_github_iam/README.md#oidc-trust-selection) creates the Plan role. Workload operators enable Apply and Image Publisher separately.
 
-The publisher job intentionally has `id-token: write` and `contents: read` only. A separate release/PR job receives repository write permissions but no AWS credentials and no `id-token`. This reduces the chance that one compromised CI job can both publish an AWS artifact and rewrite the deployment declaration that selects it.
+| Role | Trust and use in the workload workflows |
+| --- | --- |
+| Plan | The `<env>-plan` GitHub Environment can plan and inspect the workload. |
+| Apply | The protected `<env>` Environment applies a reviewed saved plan. Configure environment trust for this workflow. The module also supports branch trust when no Apply environment is set. |
+| Image Publisher | Approved branches can publish and query ECR images. The job omits a GitHub Environment to preserve the branch-based subject. |
 
-Bind OIDC trust to the intended owner and repository using their names and immutable numeric IDs. Scope each role to the required Environment or approved branches. Review trust whenever a name or ID changes.
+The standalone Terraform Plan workflow is informational. Terraform Apply validates the workload inputs, creates its own binary plan, readable plan, metadata and checksum, then verifies and applies that saved artifact after approval. Configure required reviewers and deployment restrictions in GitHub for the protection to take effect.
 
-The Image Publisher role uses exact branch-based OIDC subjects. Its job must not use a GitHub Environment because that would change the subject from `ref:refs/heads/<branch>` to an environment subject.
-
-Workload deployment follows plan-before-approval semantics. The standalone Terraform Plan workflow is informational; the Terraform Apply workflow creates its own binary plan, readable plan, metadata, and checksum, then applies that exact artifact after protected approval without replanning. `DEPLOYMENT_PROFILE` and other critical Plan inputs are validated before planning.
-
-Static AWS keys are not part of the intended CI/CD model.
-
-The image publisher uses the ECR Docker Credential Helper with temporary push-only configuration and helper token-file caching disabled. That removes this script's explicit `docker login` storage path, not every possible credential exposure on a runner. Likewise, an `environment:` declaration only identifies the GitHub environment; required reviewers and deployment restrictions need separate configuration and evidence.
+For foundation-managed services, the publisher job has `id-token: write` and `contents: read`. It uses the ECR Docker Credential Helper with temporary push configuration and token-file caching disabled. A separate job with repository write access opens the digest-selection PR without AWS credentials or OIDC access. This separates image publication from the decision to deploy it.
 
 ## 5. Human Access Through IAM Identity Center
 
-Human access is managed through IAM Identity Center instead of long-lived IAM users.
+The [control-plane root](../bootstrap/control_plane/identity_center/main.tf) assigns permissions to groups. Customers manage users, group membership, identity-provider integration and any additional investigative or engineering access.
 
-The design favors:
+| Persona | Scope and authority | Session |
+| --- | --- | --- |
+| `SecOps-Operator` | The `SecOps-Operator-Dev`, `SecOps-Operator-Staging` and `SecOps-Operator-Prod` groups are created for their respective configured workloads. Operators can discover buses and submit events to their workload's SecOps bus. | 2 hours |
+| `SecOps-Administrator` | The dedicated security-operations group receives `AdministratorAccess` in that account. | 2 hours |
+| `AccountAdministrator` | Optional `Dev-Administrators`, `Staging-Administrators` and `Prod-Administrators` groups receive account-wide `AdministratorAccess` in their respective configured workloads. | 1 hour |
 
-- Group-based access
-- Permission sets
-- Account assignments
-- Environment-specific roles
-- Least-privilege operational workflows
+Workload administration defaults to disabled. Setting `enable_account_admin = true` enables it for **every configured workload account**, including resources outside Anchorplane. Clearing the flag requests removal of the corresponding groups, permission sets, policy attachments and assignments. Review membership and the planned changes together.
 
-Required Identity Center groups include:
-
-```text
-SecOps-Operator-Dev
-SecOps-Operator-Staging
-SecOps-Operator-Prod
-SecOps-Administrator
-```
-
-Investigative, engineering, and other customer workforce access is configured by the customer outside the baseline-managed Identity Center personas.
-
-The access model is designed so that humans receive only the access needed for their function. Workload `SecOps-Operator` access is intended for rollback-event submission, while `SecOps-Administrator` provides centralized security-operations administrative access. The workload bus policy restricts `custom.rollback` publication to matching permission-set-derived Operator role ARNs and explicitly denies other publishers. Human approval remains an operational requirement rather than an independently authenticated Lambda check.
-
----
+The [break-glass role](../modules/iam/break_glass.tf) provides a separate emergency path for explicitly trusted principals using MFA. EventBridge routes role-assumption alerts to SecOps.
 
 ## 6. Private-First Infrastructure
 
-Workloads are placed in private subnets by default.
+EC2 instances and Fargate tasks use compute-private subnets without public IP addresses. RDS uses private data subnets. An internet-facing Application Load Balancer (ALB) uses separate ingress-public subnets and reaches approved targets through VPC-local routes. Its HTTPS listener terminates TLS. Target traffic and health checks use HTTP, so applications requiring end-to-end encryption must account for that boundary.
 
-Compute resources should not receive public IP addresses.
-
-Inbound exposure is minimized, and outbound traffic is controlled through explicit network paths.
-
-The exact outbound path depends on the selected `deployment_profile` and effective `egress_mode`.
-
-Production-style inspected egress keeps the firewall/NAT path same-AZ:
-
-```text
-Compute-private subnet
-    |
-    v
-same-AZ AWS Network Firewall endpoint
-    |
-    v
-Firewall-private route table
-    |
-    v
-same-AZ NAT Gateway in egress-public
-    |
-    v
-Internet Gateway
-    |
-    v
-Internet
-```
-
-The internet-facing ALB uses a separate `ingress_public` subnet/route-table role. Its path to private workload targets remains VPC-local and is not redirected through the stateful Network Firewall egress path.
-
-Lower-cost NAT-only egress:
-
-```text
-Compute-private subnet
-    |
-    v
-same-AZ NAT Gateway in egress-public
-    |
-    v
-Internet Gateway
-    |
-    v
-Internet
-```
-
-Private AWS-only egress:
-
-```text
-Private Compute Subnets
-    |
-    v
-VPC Endpoints for supported AWS services
-```
-
-This makes private networking the default and public exposure the exception.
-
-The optional ALB has an HTTPS frontend but HTTP target groups and health checks; private placement is not end-to-end transport encryption. The mandatory endpoint set, approved opt-in endpoints, and security groups supply network paths, not application authorization or custom endpoint-policy isolation.
-
----
+**IP enrichment is an intentional exception.** The [enrichment Lambda](../modules/automation/main.tf) runs outside the customer VPC. With a configured API key, it can send selected public IP addresses from findings to [AbuseIPDB over HTTPS](../modules/automation/lambda/ip_enrichment.py). Review this third-party disclosure even when the workload uses `vpc_endpoints_only`. The workload's NAT and firewall routes do not govern that call.
 
 ## 7. Controlled Egress
 
-Outbound access is treated as a security boundary.
+The effective `egress_mode` determines how compute-private subnets reach destinations outside the VPC. With `auto`, the [deployment profile](#8-deployment-profiles-should-provide-safe-defaults) selects the mode.
 
-The baseline uses controls such as:
+| Mode | Compute internet path | Security boundary |
+| --- | --- | --- |
+| `network_firewall` | Same-AZ Network Firewall endpoint → same-AZ NAT Gateway → Internet Gateway | The return path crosses the same firewall endpoint. HTTP host and TLS SNI rules filter domains without decrypting TLS. |
+| `nat_only` | Same-AZ NAT Gateway → Internet Gateway | Security groups still restrict traffic. NAT supplies address translation without domain filtering. |
+| `vpc_endpoints_only` | No compute default internet route, NAT Gateway or Network Firewall | Workloads rely on supported private paths. Public package repositories and third-party APIs need another access arrangement. |
 
-- AWS Network Firewall
-- NAT Gateway
-- Route table segmentation, including separate ingress-public and egress-public roles
-- VPC endpoints
-- Security groups
-- Explicit service access paths
-- Egress mode selection
-
-The goal is to reduce unmonitored outbound communication and create a central location for inspection and restriction.
-
-This is especially important for workloads that process sensitive data.
-
-The supported egress modes are:
-
-| `egress_mode` | Network Firewall | NAT Gateway | Compute private default route | Intended use |
-|---|---:|---:|---|---|
-| `network_firewall` | Yes | Yes | Network Firewall endpoint | Production / sensitive workloads |
-| `nat_only` | No | Yes | NAT Gateway | Lower-cost dev/staging |
-| `vpc_endpoints_only` | No | No | No default route | Private AWS-only / minimal testing |
-
-When `egress_mode = "auto"`, the effective egress mode is selected from the `deployment_profile`.
-
----
+Separate ingress-public and egress-public route tables keep ALB traffic off the inspected NAT return path. VPC-local and endpoint traffic follow their own routes. A route alone grants no application access.
 
 ## 8. Deployment Profiles Should Provide Safe Defaults
 
-Deployment profiles provide a practical way to balance security, cost, and operational needs across environments.
+Profiles set defaults for a workload. The environment name identifies its account and deployment target. The shipped dev root defaults to `development`, while staging and prod default to `production`. Check the applied profile and explicit overrides when assessing a deployment.
 
-The baseline supports profiles such as:
+| Profile | Egress with `auto` | AWS Config | AWS Backup | Inspector | GuardDuty Fargate Runtime Monitoring | CloudWatch retention |
+| --- | --- | --- | --- | --- | --- | --- |
+| `production` | `network_firewall` | Enabled | Enabled | Enabled | Enabled | 90 days |
+| `development` | `nat_only` | Enabled | Disabled | Enabled | Enabled | 30 days |
+| `minimal` | `vpc_endpoints_only` | Disabled | Disabled | Disabled | Disabled | 14 days |
 
-| `deployment_profile` | Default `egress_mode` | AWS Config | Backup | Inspector | CloudWatch retention | Intended use |
-|---|---|---:|---:|---:|---:|---|
-| `production` | `network_firewall` | Enabled | Enabled | Enabled | 90 days | Full security baseline for sensitive workloads |
-| `development` | `nat_only` | Enabled | Disabled | Enabled | 30 days | Lower-cost development and testing |
-| `minimal` | `vpc_endpoints_only` | Disabled | Disabled | Disabled | 14 days | Lowest-cost/private AWS-only testing |
+Callers can override these defaults through the inputs their root exposes. For example, a development workload can select `network_firewall`. The `enable_fargate_runtime_monitoring` override applies to the shared ECS cluster. Security operations retains control of the organization policy and EC2 agent management.
 
-Profiles combine defaults with policy. Supported inputs can override egress, Config, Backup, Inspector, and retention where exposed by the caller. Production RDS Multi-AZ, minimum production availability, profile-derived force-deletion behavior, and the retirement boundary are not unrestricted cost toggles.
-
-GuardDuty Fargate Runtime Monitoring defaults to enabled for `production` and `development` and disabled for `minimal`. The foundation can override either default for the shared cluster with `enable_fargate_runtime_monitoring`. The security-operations stack retains control of organization policy.
-
-For example, a development environment can still use Network Firewall by setting:
-
-```hcl
-deployment_profile = "development"
-egress_mode        = "network_firewall"
-```
-
-This keeps the baseline adaptable while preserving clear default behavior.
-
----
+Production RDS Multi-AZ, minimum capacity for deployable foundation services and [retirement safeguards](#25-retirement-is-a-separate-authorization-boundary) remain enforced independently of these cost choices.
 
 ## 9. Prefer Private AWS Service Access
 
-Where practical, AWS service access should use VPC endpoints instead of public internet paths.
+Use VPC endpoints for supported AWS APIs so that essential operations can continue without a public internet route. For example, Fargate pulls images through the ECR API and registry Interface Endpoints and retrieves image layers through the S3 Gateway Endpoint.
 
-This improves:
+The [endpoint module](../modules/vpc_endpoints/main.tf) creates 16 mandatory Interface Endpoints across all profiles, including `guardduty-data`. The optional `additional_interface_endpoint_services` input defaults to `[]` and currently accepts only `bedrock-runtime`. It reuses the endpoint subnets and security group and adds endpoint charges.
 
-- Network privacy
-- Egress control
-- Reliability
-- Auditability
-- Dependency reduction on public internet routes
-
-The current endpoint set supports private access to services including:
-
-- S3 through a Gateway Endpoint
-- STS
-- SQS
-- CloudWatch Logs
-- Systems Manager and SSM Messages
-- Secrets Manager
-- KMS
-- AWS Config
-- SNS
-- EC2
-- Amazon ECR API (`ecr.api`)
-- Amazon ECR Docker Registry (`ecr.dkr`)
-- EventBridge
-- Security Hub
-- Lambda
-- GuardDuty Runtime Monitoring (`guardduty-data`)
-- Optional Bedrock Runtime (`bedrock-runtime`) in v1.12.0, enabled through `additional_interface_endpoint_services` (default `[]`)
-
-Interface VPC Endpoints are deployed into dedicated private endpoint subnets.
-
-This keeps endpoint ENIs separate from compute, data, serverless, firewall, ingress-public, and egress-public subnet families. The Terraform-managed `guardduty-data` endpoint is also created before workload EC2 so GuardDuty Runtime Monitoring can use the existing endpoint instead of introducing an endpoint outside the Terraform dependency graph.
-
-The S3 Gateway Endpoint is associated with the private route tables that need S3 access.
-
-Private ECR image pulls for the implemented Fargate runtime use the `ecr.api` and `ecr.dkr` Interface Endpoints, while ECR image layers use the existing S3 Gateway Endpoint.
-
----
+The S3 Gateway Endpoint serves compute-private, serverless-private and endpoint-private route tables. The baseline leaves endpoint policies at their service defaults. Check network reachability, security group admission and IAM authorization separately.
 
 ## 10. Endpoint Subnets Should Be Dedicated
 
-Interface Endpoint ENIs should not compete with workload ENIs in compute subnets when the architecture can avoid it.
-
-The baseline uses dedicated private subnets for Interface VPC Endpoints.
-
-This provides:
-
-- Cleaner subnet segmentation
-- Reduced private IP pressure in compute subnets
-- Easier endpoint inventory and troubleshooting
-- Clearer route table ownership
-- Better separation between workload placement and AWS service access infrastructure
-
-Endpoint private subnets do not require a default internet route.
-
-Workloads reach Interface Endpoints through normal VPC-local routing and security group rules.
-
----
+Dedicated endpoint-private subnets reserve address space for Interface Endpoint network interfaces. They keep endpoint growth separate from compute and data capacity and give operators a predictable location for troubleshooting. Workloads reach the endpoints through VPC-local routing and security group rules. These subnets need no default internet route.
 
 ## 11. Centralized Security Governance, Logging, and Evidence Preservation
 
-Organization-wide security controls should have explicit ownership rather than being independently configured in every workload account.
+Central security administration and log storage have different scopes. The control plane delegates security administration to `security-operations`. Each workload account retains its own logs bucket, encryption keys and local response capabilities.
 
-The control plane owns AWS Organizations prerequisites such as trusted service access, delegated-administrator registration, and Security Hub V2 policy enablement. The dedicated security-operations account owns centralized Security Hub CSPM configuration, GuardDuty organization governance and Runtime Monitoring, and Security Hub V2 workload policy management. Workload accounts retain local Config, Inspector, logging, remediation, and response responsibilities.
+CloudTrail, Config, VPC Flow Logs, CloudWatch Logs, Lambda, ECS and Network Firewall supply evidence according to the enabled services. The [workload logs bucket](../modules/storage/main.tf) uses KMS encryption, versioning and restricted bucket policies. Optional ALB access logs use a [separate SSE-S3 bucket](../modules/application_load_balancer/access_logs.tf).
 
-This split reduces per-account drift while keeping management-account privileges separate from delegated security administration.
+The workload logs bucket has a 2,555-day lifecycle policy, with Object Lock and `prevent_destroy` disabled. Normal production keeps `force_destroy = false` so Terraform cannot automatically empty a nonempty bucket. Development, minimal and approved production retirement allow forced deletion. The ALB logs bucket follows the same force-deletion rule when present.
 
-Security and operational logs should also be centralized, encrypted, and protected from tampering.
-
-The baseline captures data from services such as:
-
-- CloudTrail
-- AWS Config
-- VPC Flow Logs
-- CloudWatch Logs
-- Lambda logs
-- Network Firewall logs, when Network Firewall is deployed
-
-The logging design emphasizes:
-
-- KMS encryption
-- Versioning
-- Restricted bucket policies
-- Explicitly documented Object Lock limitations: the workload logs bucket does not enable it
-- Lifecycle retention
-- Profile-aware CloudWatch retention
-- Long-term forensic usefulness
-
-Logs are treated as security evidence, not just operational telemetry.
-
-In the implementation, each workload owns its logs bucket. Object Lock remains disabled and Terraform `prevent_destroy=false` is static, but `force_destroy` is now `false` in normal production and `true` only for development/minimal or after the reviewed production retirement Apply. This prevents Terraform from silently purging a nonempty normal-production bucket; it is not WORM retention and does not prevent destruction of an empty bucket. During approved retirement, automatic log deletion becomes possible. The 2555-day lifecycle policy is not immutable retention; required external evidence preservation and key continuity remain operator responsibilities.
-
----
+Preserve required evidence and access to its encryption keys outside the resources scheduled for removal. Lifecycle expiration, versioning and protections on a nonempty bucket provide no immutable retention guarantee.
 
 ## 12. Detection Integrity
 
-Detection systems must be protected from tampering.
+Monitor changes to the controls that generate and protect security evidence. The [tamper detection rule](../modules/security/tamper_detection/main.tf) matches selected CloudTrail, GuardDuty, Security Hub, KMS and Config API events. Examples include stopping a trail, disabling a key and changing a Config delivery channel.
 
-The baseline monitors for attempts to disable or modify security services such as:
-
-- CloudTrail
-- GuardDuty
-- Security Hub
-- AWS Config
-- KMS
-- Logging destinations
-
-Tamper-related events are routed through EventBridge and surfaced through SNS notifications.
-
-A security platform should detect attempts to weaken the security platform itself.
-
----
+EventBridge forwards matching events directly to the SecOps SNS topic. Review the configured event list before claiming coverage for a specific action. Bucket policies that restrict deletion or policy changes provide a separate preventive control.
 
 ## 13. Event-Driven Security Automation
 
-The baseline uses EventBridge and Lambda for security automation.
+Route each event to the least powerful action that meets the response need. EventBridge invokes separate Lambda functions for EC2 isolation, rollback and IP enrichment. Tamper alerts, break-glass role assumptions and changes in GuardDuty ECS coverage health go directly to SNS.
 
-Security events are routed into controlled workflows that can:
-
-- Isolate and snapshot EC2 instances
-- Restore EC2 security groups after approval
-- Enrich IP addresses from findings
-- Alert on tampering
-- Alert on break-glass role usage
-
-This enables rapid response without requiring humans to manually execute every action.
-
----
+An alert about unhealthy GuardDuty coverage calls for investigation. Automatic containment applies to eligible EC2 instances only. When AWS Config is enabled, a separate [automatic remediation](../modules/security/config_baseline/remediations.tf) configures S3 Block Public Access for noncompliant buckets. Verify the resulting resource state before closing an incident.
 
 ## 14. Automated Containment, Human-Approved Recovery
 
-Containment can happen automatically when a high-confidence security condition is detected, but authorization fails closed. The EC2 isolation EventBridge path is limited to `HIGH`/`CRITICAL`, `NEW`, `ACTIVE` GuardDuty findings for `AwsEc2Instance`. The Lambda independently revalidates the GuardDuty product and the canonical `ec2_auto_isolation_severities` set, which defaults to `CRITICAL`, and still requires the instance to have `IsolationAllowed=true`.
+The [isolation rule](../modules/automation/main.tf) selects `HIGH` or `CRITICAL` GuardDuty findings imported through Security Hub for `AwsEc2Instance` resources with workflow status `NEW` and record state `ACTIVE`. The [isolation handler](../modules/automation/lambda/ec2_isolation.py) rechecks eligibility, including the configured `ec2_auto_isolation_severities` policy, which defaults to `CRITICAL`, and the instance tag `IsolationAllowed=true`.
 
-The reusable baseline default is `false`, but root and CI settings must be inspected independently: the production root declares `isolation_allowed=true` as its default. Do not assume an environment name guarantees opt-out. Align explicit local and GitHub inputs with the approved response policy. Attached EBS snapshots are requested before quarantine; a request is not evidence that snapshot creation completed. Recovery requires an authorized human to review the restoration decision and submit a rollback request. This is an operational requirement; `approved_by` and `ticket_id` are supplied metadata, not approval evidence independently verified by the handler.
+**Check the caller before assuming automatic isolation is disabled.** The reusable [baseline](../baseline/variables.tf) defaults `isolation_allowed` to `false`. The [dev](../environments/dev/variables.tf), [staging](../environments/staging/variables.tf) and [prod](../environments/prod/variables.tf) roots all default it to `true`. The GitHub workload planning paths require an explicit `ISOLATION_ALLOWED` value. Review that value alongside local inputs and the effective instance tag.
 
-For example:
+The handler requests snapshots of attached EBS volumes before replacing security groups with the quarantine group. Verify snapshot completion separately. Terraform [preserves the isolation changes](../modules/compute/main.tf) during routine reconciliation.
 
-```text
-GuardDuty EC2 finding
-(imported through Security Hub)
-    |
-    v
-EC2 Isolation Lambda
-    |
-    v
-Instance quarantine
-    |
-    v
-Human review
-    |
-    v
-SecOps-Operator rollback event
-    |
-    v
-EC2 Rollback Lambda
-```
-
-The diagram illustrates the intended procedure: EventBridge invokes Lambda, which performs the EC2 mutation using its execution role. Separating event submission from those permissions does not independently enforce separation between the approver and submitter or guarantee prevention of uncontrolled restoration.
-
----
+Recovery requires human review. The SecOps bus policy restricts `custom.rollback` publication to the matching Identity Center Operator roles. EventBridge invokes the rollback Lambda, whose execution role restores the security groups. The handler treats `approved_by` and `ticket_id` as supplied metadata. Operators must verify approval, any required separation between approver and submitter, and the recovery outcome.
 
 ## 15. Least Privilege by Workflow
 
-Permissions are designed around workflows rather than broad job titles.
+Separate access according to what each workflow must do. For example, an Operator submits a rollback event while the Lambda execution role changes EC2 security groups. An ECS execution role pulls images, writes logs and obtains approved startup secrets. Application code uses the task role for its own AWS calls.
 
-Examples:
+Review the broad privileges in the [GitHub IAM policies](../modules/platform_github_iam/main.tf) explicitly.
 
-- CI/CD roles can manage Terraform resources for a specific environment.
-- Lambda execution roles receive only the permissions needed by their automation.
-- The SecOps Operator persona separates event submission from direct EC2 mutation, with a bus-policy restriction for `custom.rollback` publication. An accepted event is not proof of authenticated approval or successful recovery.
-- Analysts can be granted visibility without response permissions.
-- Engineers can be granted limited response actions where required.
+- Plan has the AWS-managed `ReadOnlyAccess` policy plus permissions to read objects throughout the account's state bucket, write and delete native lockfiles, use the state CMK and access configured workload secrets and keys.
+- Apply has `AdministratorAccess` when enabled. A protected workflow controls entry to that role. Its AWS authority extends beyond the reviewed plan.
+- Image Publisher has separate ECR permissions. Repository access for changing a service declaration belongs to the release job.
 
-This reduces the chance that one compromised credential can perform every action.
-
-Least privilege is a design goal, not a uniform property of every role. The baseline's Terraform Apply role attaches `AdministratorAccess`, and its Plan role can read state, write and delete lockfiles, and use relevant KMS/secret permissions. Reviewer protection, role trust, account scope, and actual permissions must all be assessed. A read-only validation operation does not prove a read-only credential.
-
----
+A successful read-only validation describes what that operation did. Inspect the role policies and trust relationships to establish what the caller could do.
 
 ## 16. Environment-Specific Permissions
 
-Many resources are environment-specific, including:
+Scope permissions to the intended account, Region, keys, repositories, secrets and event buses. Centralized human access still resolves to permissions in each target account.
 
-- KMS keys
-- Cloudwatch and CloudTrail Logs
-- S3 buckets
-- RDS instances
-- IAM policies
-- EventBridge buses
-- Lambda functions
-- SNS topics
-
-The design avoids assuming that one environment's policies or keys apply to another environment.
-
-Identity Center can assign access centrally, but the actual resource permissions are created in the target workload accounts.
-
-This avoids circular dependencies and preserves environment isolation.
-
----
+Within dev, the foundation and synthetic application use separate state keys and locks in the same bucket under the same CMK. The current Plan policy can therefore read both states. Teams that require independent deployment authorization must also scope deployment identities, S3 and KMS permissions, and approvals. [Principle 27](#27-application-agnostic-saas-hosting) separates those decisions from resource ownership.
 
 ## 17. Immutable and Encrypted State
 
-The heading describes the integrity objective, not a WORM implementation. Terraform state is necessarily updated; the baseline uses encryption, versioning, locking, and restricted administration rather than S3 Object Lock. Do not treat version history as an undeletable or independent backup.
+The integrity goal is to prevent unauthorized changes and preserve recovery options as Terraform updates state. Each remote root has its own S3 object key and native lockfile (`use_lockfile = true`). The [state module](../modules/state/main.tf) enables versioning, blocks public access and protects the bucket and CMK with `prevent_destroy`. State remains mutable and S3 Object Lock is absent.
 
-Terraform state is sensitive because it can contain resource identifiers, outputs, and sometimes secrets or references to sensitive infrastructure.
+Supply the full ARN of the account's dedicated state CMK as `kms_key_id` during backend initialization. The bucket policy requires explicit SSE-KMS with that key for **both state and lock writes**. The bucket encryption default and `encrypt = true` alone are insufficient. Existing object versions retain their original encryption until separately updated.
 
-The baseline treats Terraform state as a protected asset.
+Choose a [version retention window](terraform-state-encryption.md#state-version-retention) for each account based on its recovery requirements. The default `noncurrent_version_retention_days = null` leaves completed versions in place. Enabling expiration affects **every key in the bucket**, including application state, former backend paths and lock history. Older noncurrent versions can become eligible immediately. The rule also cleans up expired delete markers and leaves current state and active locks intact.
 
-State resources use:
-
-- S3 storage
-- KMS encryption
-- S3 native lockfiles
-- Versioning
-- Restricted administrative access
-- Separate state object keys per Terraform root
-
-The state stacks are a controlled bootstrap exception: they initially use local state only long enough to create their backend resources, then migrate their own state into those protected S3 backends.
-
-A tracked `backend.tf.migrated.example` documents the intended remote configuration, while the active `backend.tf` is created only after the backend exists and is ignored by Git.
-
-Migration is not considered complete merely because `backend.tf` exists. Validation also confirms that:
-
-- The remote S3 state object exists and is readable.
-- `terraform state pull` succeeds through the configured backend.
-- The backend bucket matches the state stack's `tf_state_bucket_name` output.
-- State, account, and workload roots use distinct state object keys.
-
----
+Keep independent recovery copies where required. Before changing a backend, verify the account, Region, bucket, key, workspace and state lineage using the [state encryption guide](terraform-state-encryption.md).
 
 ## 18. Modular but Opinionated
 
-The repository is modular but intentionally opinionated. Modules have resource-ownership boundaries rather than being generalized merely for abstraction.
+Keep application-specific choices in the root that owns the application. Reusable modules enforce the security and architectural requirements common to their callers. Composition roots enforce relationships across modules and environment policy. Leave ordinary service constraints to the AWS provider.
 
-EC2 and ECS/Fargate are sibling workload patterns. `modules/compute` remains EC2-only; the preferred modern application runtime is split across `modules/ecr`, `modules/ecs_cluster`, `modules/application_load_balancer`, and `modules/ecs_service` according to resource lifecycle and ownership.
+EC2 and Fargate are independent compute options. The foundation supplies a shared ECS cluster, private subnets and ECR repositories. It exports selected references through `ecs_service_foundations` and `ecs_job_foundations` so a separate application can deploy without reading foundation state.
 
-Operators maintain one canonical `ecs_services` map for foundation-managed services. Registering a service with `image_digest = null` lets the foundation provision its ECR repository before an image exists. Selecting an immutable digest adds the service runtime to foundation state.
+| Deployment pattern | Foundation owns | Application owns |
+| --- | --- | --- |
+| [Foundation-managed service](ecs-runtime-design.md#application-publication-and-release-lifecycle) | The `ecs_services` entry, service runtime, IAM, log group, task security group, connectivity and optional ALB routing | Image contents and release decisions |
+| [Application-owned service](ecs-runtime-design.md#application-owned-long-running-services) | Shared cluster, repository, endpoints and endpoint security group | Service, task definition, roles, logs, task security group and service connectivity rules |
+| [Standalone job](ecs-runtime-design.md#standalone-jobs-and-state-ownership) | Dedicated job security group, endpoint access and optional database rules | Task definition, roles, logs, on-demand launch and optional schedule |
 
-For [application-owned services](ecs-runtime-design.md#application-owned-long-running-services), the application root consumes selected foundation references and manages the service in its own state. Keep these services out of the foundation's `ecs_services` map. Each service has one authoritative state owner, as described in [Principle 27](#27-application-agnostic-saas-hosting).
+Registering a foundation service with `image_digest = null` lets the repository exist before publication. Selecting a reviewed image digest creates the runtime. With `scaling = null`, Terraform owns `desired_count`. With scaling configured, that count sets initial capacity and Application Auto Scaling subsequently manages it within bounds.
 
-For foundation-managed services, the `ecs_services` map also defines ECS capacity ownership. `scaling = null` means Terraform owns `desired_count`. A non-null scaling object means the configured count is bootstrap capacity and Application Auto Scaling owns subsequent runtime count within explicit bounds. The module keeps fixed and autoscaled ECS resources separate so Terraform lifecycle behavior cannot accidentally undo a legitimate scale event. The runtime retains the target-tracking-only model: CPU, memory, and conditional ALB requests per target.
+Target tracking supports CPU, memory and, with ingress, ALB requests per target. AWS manages target-tracking alarms. Terraform manages separate operational alarms for task deficits and unhealthy targets where applicable. Each service's deployment settings control minimum healthy capacity, maximum capacity and the startup health-check grace period.
 
-v1.12.0 extends this same interface with opt-in managed-policy attachments on the
-application task role and ECS-native container health checks. Empty policy sets
-and null health settings preserve opt-out behavior. Application owners retain
-policy-document and health-command responsibility; exact policy inventory,
-container health, ALB health, and GuardDuty status are separate assertions.
-Optional private endpoints retain the 16 mandatory services and allow only
-`bedrock-runtime`, reuse shared network controls, and incur costs when enabled.
-Private transport does not establish application authorization.
+The [synthetic application](../applications/synthetic/dev/main.tf) composes `ecs_workload_iam`, `ecs_service`, `ecs_task` and `ecs_schedule`. Its [service network](../applications/synthetic/dev/service_network/README.md) owns three rules, including one ingress rule on the shared endpoint group. The application deployer needs permission to manage that rule. The foundation retains the group and its other rules.
 
-Deployment health is likewise explicit in the canonical contract through minimum healthy percentage, maximum percentage, and task-startup health-check grace period. AWS-managed target-tracking alarms remain AWS-managed; Terraform-owned task-deficit and ingress unhealthy-target alarms are separate operational notification controls.
+Keep application-owned services out of the foundation's `ecs_services` map. Build and publish images outside Terraform, then select immutable digests in the owning configuration. Application owners choose task-role policies and container health commands. Verify policy contents, container health, ALB health and GuardDuty coverage independently.
 
-Terraform owns runtime infrastructure, not application artifacts. Builds, tests, image publication, and digest selection happen outside Terraform. A deployable task uses the resource-backed ECR repository URL plus the reviewed immutable `sha256` digest.
-
-For foundation-managed services, the release pipeline separates image publication from digest selection. The publisher uses the AWS Image Publisher role. The release PR job changes only the selected service digest using GitHub repository authority and no AWS credentials.
-
-When a validator needs to compare what Terraform actually configured, prefer resource-backed outputs over reconstructing names/policy in Bash. Examples include ECR CMK identity, ECS service platform version, Container Insights/log-group metadata, ALB listener and ARN-suffix metadata, Application Auto Scaling targets/policies, operational alarm identities, S3 prefix-list ID, and the workload logs CMK.
+The synthetic application leaves each [EventBridge schedule](../modules/ecs_schedule/README.md) disabled by default. Each schedule has a dedicated group, invocation role and encrypted dead-letter queue. The role can launch the selected task revision on the designated cluster and pass the job's execution and task roles to ECS. Check invocation, task startup and container exit separately.
 
 ## 19. Secure Defaults Over Maximum Flexibility
 
-The baseline favors secure defaults even if they require more setup.
+Use defaults for routine choices and enforce the invariants that must survive an override. For example, a production workload can choose its egress mode while its database must still use Multi-AZ. A job receives database network access only when requested. The application must separately obtain an authorized database identity.
 
-Examples include:
-
-- Private subnets for compute
-- KMS encryption
-- Centralized logging
-- Centralized Security Hub CSPM and GuardDuty governance
-- Security Hub V2 workload policy governance
-- Event-driven alerting
-- Identity Center access
-- GitHub OIDC instead of static credentials
-- Profile defaults that keep production security controls enabled
-- Egress defaults that route production workloads through Network Firewall
-- An explicit EC2 isolation authorization tag and severity policy; root defaults and CI overrides must be reviewed rather than inferred from environment names
-- Strict first-boot failure when package metadata cannot be refreshed safely
-
-The platform can be customized, but defaults should guide users toward safer outcomes.
-
----
+Review defaults at the layer being deployed. A reusable module, an environment root and a workflow can supply different inputs. Inspect the resulting plan and validate the effective controls after deployment.
 
 ## 20. Cost Controls Should Be Explicit
 
-Security controls have cost implications.
+Choose a profile based on the workload's exposure, availability and recovery needs. Review the effect of each override. Disabling a backup schedule leaves the vault in place. Registering an unreleased ECS service avoids its runtime and routing costs while the cluster, repositories and shared network remain.
 
-The baseline makes major cost/security tradeoffs explicit through deployment profiles and egress modes rather than hiding them inside ad hoc environment differences.
-
-Examples:
-
-- `production` keeps the full baseline enabled by default.
-- `development` lowers cost by using NAT-only egress and disabling backup by default.
-- `minimal` removes Network Firewall and NAT Gateway by default and relies on VPC endpoints for supported AWS services.
-
-This helps teams understand why an environment costs what it costs and what security tradeoffs are being made.
-
----
+Account for per-AZ networking, Interface Endpoints, firewall and NAT usage, security services, logging, backup storage and temporary restore resources. A lower-cost profile can still incur charges with no running application tasks.
 
 ## 21. Operational Recoverability
 
-Security architecture must support recovery, not just prevention.
+Design recovery around the failure being addressed. EC2 security group rollback restores network access. Recovering database contents requires a usable recovery point, continued key access and application-level verification.
 
-The baseline includes controls such as:
+| Recovery control | Behavior |
+| --- | --- |
+| RDS-native automated backups | The [PostgreSQL instance](../modules/database/main.tf) retains 14 days of automated backups independently of AWS Backup. |
+| AWS Backup | Scheduling defaults on for production and off for development and minimal. The encrypted vault remains when scheduling is disabled. |
+| [RDS Restore Testing](../modules/backup/README.md) | Requires effective AWS Backup. With Backup enabled, `restore_testing_enabled = null` follows the profile default, on for production and off otherwise. Any profile can explicitly opt in or out. Test restores are private and Single-AZ. |
+| SQL validation | A separate opt-in worker checks configured synthetic PostgreSQL canaries with read-only credentials. Application owners verify their own recovery requirements. |
 
-- AWS Backup
-- Backup vault encryption
-- Retention policies
-- EC2 rollback workflow
-- Patch management support
-- Centralized logs for investigation
+Production defaults to three Availability Zones (AZs), requires Multi-AZ for its RDS instance and enables ECS AZ rebalancing. Outside retirement, a deployable foundation service needs at least two fixed tasks or an autoscaling minimum of two. Verify actual task placement separately.
 
-Backup defaults are profile-aware.
-
-Production enables backup by default, while lower-cost profiles can disable backup unless explicitly overridden.
-
-This supports operational resilience after incidents, mistakes, or misconfigurations while keeping development costs manageable.
-
-The baseline makes resilience and intentional retirement explicit. Production defaults to three AZs, enforces Multi-AZ on the single RDS DB instance, enables ECS AZ rebalancing, and requires at least two fixed tasks or an autoscaling minimum of two for deployable services outside retirement. The production example chooses three; actual per-AZ placement still needs live evidence.
-
-RDS-native 14-day automated backups, the AWS Backup plan, and scheduled RDS Restore Testing are separate controls. Restore Testing is enabled when the profile is production and AWS Backup is enabled; the temporary test restore is private and Single-AZ. Configuration equality does not prove application data recovery or cleanup. No cross-Region/cross-account recovery or achieved recovery objective is implied.
-
----
+Record restore execution, application validation and cleanup as separate outcomes. A configured schedule alone cannot establish an achieved recovery time or recovery point. Cross-account and cross-Region recovery require additional design.
 
 ## 22. Audit and Assurance Readiness
 
-The baseline is designed to support security assurance efforts, but it does not guarantee certification.
+Record who authorized a change, which resources it affected, what ran and what the operator verified. Preserve the artifacts and key access needed to support later review. Use the [validation evidence guide](assurance/validation-evidence-guide.md) to distinguish configuration, live observations and recovery exercises.
 
-It can help produce evidence for areas such as:
-
-- Least privilege access control
-- Logging and monitoring
-- Change management
-- Encryption
-- Incident response
-- Vulnerability management
-- Backup and recovery
-- Network segmentation
-- Controlled egress
-
-However, SOC 2 and ISO 27001 also require business processes, policies, risk management, vendor management, and human operational controls.
-
-Infrastructure alone is not a certification.
-
----
+Anchorplane can support SOC 2 and ISO 27001 evidence collection. Customers remain responsible for access reviews, risk management, operating procedures and independent assessment.
 
 ## 23. Dependency-Safe and Deterministic First Boot
 
-New instances should not enter service with stale package metadata, before required security-group policy exists, or before required Interface VPC Endpoints have been created.
+Delay EC2 creation until the required security group rules and Interface Endpoints exist. The `security_policy` module exports rule IDs to one `terraform_data` readiness resource. The Interface Endpoint IDs feed a second one. The [EC2 instance](../modules/compute/main.tf) depends on both, so Terraform creates `guardduty-data` in the dedicated endpoint subnets before eligible instances launch.
 
-The standalone `security_policy` module exports the rule IDs required by compute. Those IDs feed a `terraform_data` readiness checkpoint. A second readiness checkpoint consumes the Terraform-managed Interface Endpoint IDs. EC2 depends on both checkpoints, which delays instance creation without introducing a module cycle.
-
-This ordering is especially important for GuardDuty Runtime Monitoring: Terraform creates `guardduty-data` in the dedicated endpoint subnets before eligible EC2 instances appear, keeping the endpoint and its security-group relationships inside the Terraform graph.
-
-These dependencies do not prove route, NAT Gateway, firewall, DNS, or repository health. The Ubuntu bootstrap separately forces APT over IPv4, retries transient failures, treats any repository-refresh error as fatal, performs a distribution upgrade, and records package and reboot state. Changes to user data replace the instance so the revised bootstrap runs from first boot.
-
----
+Creation order alone cannot guarantee working routes, DNS or package repositories. The [Ubuntu bootstrap](../modules/compute/user_data/bootstrap.sh) forces APT over IPv4, retries transient failures, fails on repository refresh errors, performs a distribution upgrade and records package and reboot state. User data changes replace the instance. Plan for package access in endpoints-only deployments.
 
 ## 24. One Authority for Region and Topology
 
-Service/provider `primary_region`, state-resource `state_region`, and explicit S3 backend `region` are distinct responsibilities. Workload validation reads the deployed service Region and rejects a conflicting `AWS_REGION`; administrative-layer entry points require their service Region explicitly. The backend-centric migration helper instead checks the backend Region. Changing an input is not a migration of state or data.
+The service provider uses `primary_region`. The state root uses `state_region` for the bucket and CMK. The S3 backend has its own explicit `region`. Changing one of these values does not migrate state or data.
 
-The baseline accepts a canonical IPv4 `/16` and derives the seven `/24` subnet families from it. Eligible AZs are discovered in the provider Region; production defaults to three and lower-cost profiles to two. Explicit larger AZ sets require matching explicit subnet maps. This eliminates hard-coded default-address assumptions without promising a disruption-free topology change or multi-Region disaster recovery.
+Workload validation reads the deployed service Region and rejects a conflicting `AWS_REGION`. Administrative validation entry points require the service Region explicitly. The state migration helper checks the backend Region.
+
+The baseline accepts a canonical IPv4 `/16` and derives seven families of `/24` subnets. It discovers eligible AZs in the provider Region and defaults to three for production and two for development and minimal. Larger AZ sets require matching explicit subnet maps. Review the effects of topology changes on existing resources and data before deployment.
 
 ## 25. Retirement Is a Separate Authorization Boundary
 
-Normal production protects RDS, ALB, and Network Firewall deletion and keeps ECR/ECS force deletion and Backup-vault force destruction disabled. Retirement mode derives zero runtime capacity and relaxes the necessary native deletion protections without weakening RDS final-snapshot or automated-backup intent.
+**Retire dependent applications before the foundation.** Disable schedules, drain jobs and services, and verify application removal while shared networks, images, databases and keys are still available. Foundation retirement controls only the ECS services in foundation state.
 
-The workflow separately reviews Stage-1 preparation, durable ECR/Backup deletion, Identity Center dependency cleanup, and the exact workload destroy plan. Protected retirement and durable cleanup support `dev`, `staging`, and `prod` when the deployed profile is `production` and all guards and approvals are satisfied. The helper re-inventories during apply and does not replay a frozen item manifest. Earlier cleanup is not rolled back by rejecting final destruction. The Stage-1 guard rejects create/delete/replacement actions but is not an attribute-level whitelist of every permitted in-place change.
+The [production retirement procedure](production-retirement.md) applies to `dev`, `staging` or `prod` when the **applied profile** is `production`. Record the approved disposition of audit logs and encryption keys, and preserve required evidence, images and recovery points before authorizing deletion.
 
-Autoscaled services retain `ignore_changes=[desired_count]`; only live readiness proves they reached zero desired/running/pending tasks and zero scaling bounds. State-resource teardown remains outside workload retirement, and moving active state does not remove literal `prevent_destroy` guards. Follow the [retirement runbook](production-retirement.md), not a generic force-destroy recipe.
+1. **Prepare the foundation.** Review and approve the saved retirement plan. It sets foundation service capacity and scaling bounds to zero, relaxes native deletion protection for RDS, ALB and Network Firewall, and allows log buckets to be emptied during final destruction. ECR and ECS force deletion and Backup vault force destruction remain disabled. RDS final-snapshot and automated-backup retention settings remain in force.
+2. **Authorize durable-data cleanup.** The Destroy workflow requires explicit authorization for ECR and Backup cleanup and final log deletion, confirmation of the audit-log disposition and a record reference. The cleanup helper takes a fresh inventory at execution time. Rejecting a later step cannot restore previously deleted images or recovery points.
+3. **Verify readiness and approve destruction.** Confirm zero desired, running and pending tasks and zero scaling bounds. Autoscaled services ignore subsequent Terraform changes to `desired_count`, so inspect live capacity. Review the exact saved destroy plan separately. The workflow rechecks readiness before applying it.
+4. **Reconcile account IAM if requested.** After a successful destroy, [account reconciliation](../scripts/bootstrap/README.md#after-a-foundation-destroy) can plan removal of obsolete workload key grants. Applying that plan requires separate approval.
+
+The preparation guard rejects creates, deletes and replacements. Reviewers still need to inspect every in-place change. The current baseline requires no Identity Center cleanup stage. Coordinate any customer-owned or legacy policy dependencies separately. Account and state teardown also require separate decisions. Moving state leaves the bucket and key `prevent_destroy` guards in force.
 
 ## 26. Evidence Must Match the Claim
 
-Use resource-backed outputs and exact live checks where implemented, but retain their limits. `16/16` counts successful top-level workload scripts, not universal control coverage, zero warnings, proven application behavior, or a fresh recovery exercise. An empty registered runtime can pass without testing task instrumentation. RDS lifecycle flags stored in Terraform are deletion-time intent, not proof a final snapshot already exists.
+Use resource-backed outputs and compare them with observations from the intended account and Region. The deployment roots pin Terraform and provider versions and commit provider lockfiles. Record the versions actually used alongside the source commit, effective inputs, image digests, caller identity and run artifacts. See the [toolchain prerequisites](quickstart.md#prerequisites).
 
-Record the source commit, effective inputs, selected image digests, target account/Region, caller identity, and each run's artifacts. Keep historical behavioral qualification distinct from later configuration regressions. A tag does not retroactively move evidence to its commit. The [evidence guide](assurance/validation-evidence-guide.md) and [report template](assurance/validation-report-template.md) provide the recording boundary.
+- A `16/16` result counts successful top-level workload validation scripts. Review warnings, skips and services that had no running tasks.
+- The foundation [checks shared-cluster membership](../scripts/validation/lib/ecs-runtime/cluster.sh) against its own services and independently supplied application service ARNs. Its [GuardDuty task checks](../scripts/validation/lib/ecs-runtime/guardduty.sh) cover foundation-managed services. Application operators [verify their own deployments](../applications/synthetic/dev/SERVICE.md#verify-the-running-service), including task health, logging and agent instrumentation when enabled.
+- Successful Plan authentication establishes only the Plan identity used for that run. Apply and Image Publisher use separate trust relationships.
+- RDS lifecycle settings record the intended behavior at deletion. Verify that the final snapshot exists and remains usable before relying on it.
 
-The repository pins Terraform `1.17.3`, the AWS provider `6.75.0`, and per-root provider lockfiles. These improve repeatability without freezing every dependency or proving a run used the pinned configuration. Retain the actual version and lockfile evidence with the run.
+Use the [report template](assurance/validation-report-template.md) to record limitations alongside successful results. Carry earlier evidence forward only with its original scope and commit.
 
 ## 27. Application-Agnostic SaaS Hosting
 
@@ -777,300 +342,45 @@ Application business logic, data models, authorization semantics, tenant isolati
 
 ## Threat Model Assumptions
 
-The baseline is designed to reduce risk from common cloud security threats.
-
-### Primary Threats
-
-- Unauthorized access to customer PII
-- Credential compromise
-- Over-permissive IAM access
-- Misconfigured public exposure
-- Data exfiltration from workloads
-- Disabling or weakening logging
-- Disabling or weakening detection services
-- Compromise of EC2 workloads
-- Lack of visibility into malicious activity
-- Accidental data loss
-- Operator mistakes
-- Weak CI/CD credential handling
-- Unrestricted outbound internet access from private workloads
-- Excessive cloud security cost causing teams to disable controls informally
-
----
+The baseline assumes that workload credentials can be compromised, operators can make mistakes and a deployment can fail partway through. An incident can also affect the logs, keys or state needed to investigate and recover. Review which identities can change those controls, which systems depend on them and who can restore access.
 
 ## Key Security Controls
 
-### Data Protection
-
-The baseline supports data protection through:
-
-- S3 encryption
-- S3 versioning
-- Explicit log-retention policy, with S3 Object Lock absent
-- KMS-backed encryption
-- Restricted bucket policies
-- Backup vault encryption
-- Secrets Manager encryption
-
----
-
-### Detection and Visibility
-
-Detection and visibility are provided through:
-
-- CloudTrail
-- centrally governed GuardDuty and Runtime Monitoring
-- centrally governed Security Hub CSPM
-- Security Hub V2 workload organization policy
-- workload-local AWS Config
-- workload-local Inspector
-- CloudWatch
-- EventBridge
-- VPC Flow Logs
-- Lambda automation logs
-- Network Firewall logs, when deployed
-
----
-
-### Access Control
-
-Access control is implemented through:
-
-- IAM Identity Center
-- Workload-specific groups and a dedicated security-operations administrator group
-- Permission sets
-- GitHub OIDC roles
-- Least-privilege IAM policies
-- Break-glass monitoring
-- No long-lived CI/CD credentials
-
----
-
-### Network Control
-
-Network control is implemented through:
-
-- Private subnet placement
-- Ingress-public and egress-public subnet public IP auto-assignment disabled
-- Configurable egress modes
-- AWS Network Firewall, when enabled
-- NAT Gateway, when required
-- Dedicated endpoint private subnets
-- Terraform-managed Interface VPC Endpoints, including `guardduty-data`
-- S3 Gateway Endpoint
-- Security group-to-security group rules
-
----
-
-### Response Automation
-
-Response automation includes:
-
-- EC2 isolation
-- EC2 rollback
-- IP enrichment
-- Tamper detection alerts
-- Break-glass role usage alerts
-- Config Auto-Remediation
-- SNS notifications
-
----
-
-### Recovery and Resilience
-
-Recovery and resilience are supported through:
-
-- AWS Backup, when enabled
-- Backup vaults
-- Retention policies
-- Pre-EC2 isolation snapshots
-- EC2 rollback
-- Patch management
-- Encrypted/versioned logs with known deletion and administrative limits
-- Terraform state separation
-
----
+| Risk | Baseline controls | What the operator still needs to establish |
+| --- | --- | --- |
+| Unauthorized access to customer data | Account isolation, private subnets, IAM roles and encryption | Application authorization, tenant isolation and access reviews |
+| Credential compromise or unintended deployment | Short-lived OIDC credentials, workflow-specific roles and saved plans | Trusted branches, protected environments, reviewer assignments and actual role permissions |
+| Public exposure or data exfiltration | Segmented routing, security groups, endpoints and optional inspection | Approved ingress, permitted destinations and third-party data use |
+| Compromised compute | First-boot patching, SSM Patch Manager, runtime monitoring and EC2 isolation | Patch outcomes, actual coverage, response authorization and recovery |
+| Lost or altered evidence | Versioned storage, KMS, restricted policies and tamper alerts | Retention periods, independent evidence copies and continued key access |
+| Accidental deletion or failed deployment | Separate state, reviewed retirement, backups and restore testing | Recovery exercises, application consistency and a verified return to service |
 
 ## Security Priorities
 
-The platform balances:
-
-- Data security
-- Identity security
-- Detection and response
-- CI/CD hardening
-- Operational manageability
-- Cost awareness
-- Audit readiness
-
-The design intentionally prioritizes security and visibility over lowest possible cost for production environments, while still allowing lower-cost development and minimal profiles.
-
----
+Protect customer data and preserve the ability to detect and recover from incidents. When adapting the baseline, identify who owns each control, what changes if it is disabled and how operators will verify the replacement.
 
 ## Cost Tradeoffs
 
-Some controls increase cost, especially when deployed across multiple environments.
-
-Notable cost drivers include:
-
-- AWS Network Firewall
-- NAT Gateway
-- VPC endpoints
-- CloudWatch Logs
-- VPC Flow Logs
-- Security services
-- KMS requests
-- Backup storage
-- ECS/Fargate runtime capacity and Application Load Balancers when enabled
-
-The default production design favors stronger security.
-
-Deployment profiles and egress modes allow teams to choose different cost/security tradeoffs for dev, staging, and production environments.
-
-| `deployment_profile` | Cost/security intent |
-|---|---|
-| `production` | Full baseline for sensitive workloads |
-| `development` | Lower-cost development baseline with NAT-only egress |
-| `minimal` | Lowest-cost AWS-private testing profile |
-
-| `egress_mode` | Cost/security intent |
-|---|---|
-| `network_firewall` | Highest egress control, highest network inspection cost |
-| `nat_only` | Lower-cost internet egress without Network Firewall |
-| `vpc_endpoints_only` | Lowest egress cost, no general internet route |
-
-These profiles do not replace environment-specific review.
-
-Production deployments should still review deletion protection, retention periods, Object Lock, KMS lifecycle protections, backup requirements, and access controls before use.
-
----
+Use the [profile defaults](#8-deployment-profiles-should-provide-safe-defaults) and [egress modes](#7-controlled-egress) to compare configurations. Include retained storage, keys and evidence in the estimate after workloads stop. Document any loss of detection coverage, recovery capability or connectivity when selecting a lower-cost configuration.
 
 ## Non-Goals
 
-### Not a Compliance Certification Guarantee
+Anchorplane leaves the following responsibilities to the customer or a separately agreed service.
 
-This baseline supports alignment with frameworks such as SOC 2 and ISO 27001.
-
-It does not guarantee audit success or certification by itself.
-
-Certification also requires organizational controls, policies, risk management, human procedures, and evidence collection.
-
----
-
-### Not a Complete Landing Zone Replacement
-
-This project provides a secure Terraform baseline, but it is not a full enterprise landing zone product.
-
-Some organizations may still need:
-
-- Account vending
-- Centralized billing automation
-- Organization-wide SCP strategy
-- Enterprise network connectivity
-- Centralized SIEM integration
-- broader multi-Region security governance
-- Custom compliance guardrails
-
----
-
-### Not a 24/7 SOC
-
-The baseline provides automated detection, response, enrichment, and alerting.
-
-It does not provide continuous human monitoring, managed detection and response, or incident response retainers.
-
----
-
-### Not a Zero-Trust Application Platform
-
-The baseline provides strong cloud infrastructure controls.
-
-It does not implement application-layer zero trust by default, such as:
-
-- Service mesh
-- mTLS between all services
-- Fine-grained application identity
-- Runtime authorization between services
-
----
-
-### Not a Substitute for Secure Application Development
-
-Infrastructure security does not replace secure application engineering.
-
-Clients still need:
-
-- Secure SDLC
-- Code review
-- Dependency scanning
-- Application logging
-- Secrets management practices
-- Authentication and authorization controls
-- Secure API design
-
----
-
-### Not Designed for Hyperscale by Default
-
-The baseline is intended for small and mid-sized SaaS environments.
-
-It is not optimized out of the box for:
-
-- Millions of requests per second
-- Global active-active architectures
-- High-throughput streaming systems
-- Extremely large data lake environments
-- Complex multi-region failover
-
-Those patterns can be added later, but they are not default assumptions.
-
----
-
-### Not Risk Elimination
-
-The baseline reduces risk and improves visibility.
-
-It does not prevent every possible breach, misconfiguration, or operational mistake.
-
-Security still requires people, process, monitoring, review, and continuous improvement.
-
----
+- **Assurance and operations.** Certification, a staffed 24/7 security operations center, incident response retainers and an organization-wide risk program.
+- **Enterprise infrastructure.** Account vending, centralized billing automation, a comprehensive service control policy strategy, enterprise connectivity and centralized SIEM integration.
+- **Application security.** Secure development, dependency review, authentication, fine-grained authorization, service-to-service encryption, tenant isolation and application-specific secrets management.
+- **Application delivery.** Data models, migrations, transaction recovery, release sequencing and graceful process shutdown.
+- **Scale and disaster recovery.** Global active-active architectures, cross-Region failover and specialized high-throughput systems require workload-specific design and qualification.
 
 ## Intended Outcomes
 
-The intended outcomes of this baseline are:
-
-- Faster deployment of secure AWS environments
-- Reduced risk of public exposure
-- Stronger centralized detection and posture governance
-- Safer CI/CD authentication
-- More consistent access control
-- Faster containment of EC2-related incidents
-- Better security evidence collection
-- Clearer cost/security tradeoffs by environment
-- A reusable foundation for client or internal SaaS environments
-
----
-
-## Summary
-
-Anchorplane is designed to be a secure, modular, multi-account AWS baseline for sensitive SaaS workloads.
-
-Its design favors:
-
-- Separation of duties
-- Private infrastructure
-- Centralized identity
-- Delegated security administration
-- Encrypted/versioned logging without an implied WORM guarantee
-- Event-driven detection and response
-- Configurable egress control
-- Dedicated private endpoint access
-- Secure CI/CD
-- Practical audit readiness
-
-The goal is to provide a strong security foundation that can be understood, operated, and extended by small technical teams without requiring them to design every control from scratch.
+An operator should be able to deploy the shared foundation with no application image, add a workload using approved references, verify it in service and remove it while preserving shared resources. A customer taking over operations should be able to identify the state owner, permissions, recovery procedure and evidence for each step.
 
 ## Implementation references
 
-At the commit being reviewed, see the [baseline inputs](../baseline/variables.tf), [profile/topology/lifecycle derivation](../baseline/locals.tf), [GitHub OIDC policies](../modules/platform_github_iam/main.tf), [state safeguards](../modules/state/main.tf), [storage limitations](../modules/storage/main.tf), [production root inputs](../environments/prod/variables.tf), and [Destroy workflow](../.github/workflows/terraform-destroy.yml). These qualify the design goals; they do not establish completed operating-effectiveness tests.
+- [Baseline inputs](../baseline/variables.tf), [profile and lifecycle decisions](../baseline/locals.tf) and [module composition](../baseline/main.tf)
+- [GitHub OIDC and IAM policies](../modules/platform_github_iam/main.tf) and [Identity Center permissions](../modules/identity_center/main.tf)
+- [State safeguards](../modules/state/main.tf) and [workload log protection](../modules/storage/main.tf)
+- [Application deployment patterns](ecs-runtime-design.md) and [synthetic dev application](../applications/synthetic/dev/README.md)
+- [Apply workflow](../.github/workflows/terraform-apply.yml) and [Destroy workflow](../.github/workflows/terraform-destroy.yml)
