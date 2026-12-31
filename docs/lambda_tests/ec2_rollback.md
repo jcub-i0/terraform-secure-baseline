@@ -69,7 +69,7 @@ jq -es --arg id "$INSTANCE_ID" --arg vpc "$VPC_ID" --arg quarantine "$QUARANTINE
 
 ## Submit the approved event once
 
-Replace all three empty values with approved, nonempty strings suitable for EC2 tags. Keep secrets out of events, tags, logs and notifications. Review the exact bus and detail before sending.
+Enter the approver, ticket ID and release reason from the approval record. Each must be a nonblank string of at most 256 characters. The handler checks these values before looking up the instance. Keep secrets out of events, tags, logs and notifications. Review the exact bus and detail before sending.
 
 ```bash
 APPROVED_BY=""

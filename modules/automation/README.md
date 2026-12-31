@@ -22,9 +22,9 @@ The [handler](lambda/ec2_isolation.py) rechecks the regional GuardDuty product A
 
 ## Approved rollback
 
-Verify the approval, ticket, operator and target independently. The [SecOps bus policy](main.tf) restricts `custom.rollback` publication to the account's Identity Center `SecOps-Operator-<environment>` role and explicitly denies other principals. The rule matches the event source. Review direct Lambda invocation permissions separately.
+Verify the approval, ticket, reason, operator and target independently. The [SecOps bus policy](main.tf) restricts `custom.rollback` publication to the account's Identity Center `SecOps-Operator-<environment>` role and explicitly denies other principals. The rule matches the event source. Review direct Lambda invocation permissions separately.
 
-The [handler](lambda/ec2_rollback.py) requires `detail.instance_id`, `detail.approved_by` and `detail.ticket_id`. It trusts the supplied approval fields. **Include a string `detail.reason`** because the handler uses it as a tag after restoring the groups.
+The [handler](lambda/ec2_rollback.py) requires four nonblank strings in `detail`. Supply the target `instance_id` and three release tag values (`approved_by`, `ticket_id` and `reason`). Each tag value can contain up to 256 characters. The handler checks these requirements before contacting EC2.
 
 With `Isolated` exactly `"true"` and `OriginalSecurityGroups` present, the handler describes and restores the recorded groups, writes release tags and notifies SecOps. It sets `IsolationAllowed=true` and leaves snapshots and prior incident metadata in place. Verify group membership, release tags, intended opt-in and notification separately. A retry can skip an instance already tagged `Isolated=false`.
 

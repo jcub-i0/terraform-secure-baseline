@@ -37,6 +37,9 @@ resource addresses and GitHub role trust before deployment.**
 
 - GuardDuty runtime monitoring for Fargate can be configured per cluster.
   It defaults to enabled for development and production, and disabled for minimal.
+- EC2 rollback now requires a nonblank `reason` alongside `approved_by` and
+  `ticket_id`. The handler checks all three release tag values before restoring
+  security groups. Each value must be a string of at most 256 characters.
 - Workloads can override the RDS PostgreSQL engine version. The `db_port`
   setting now configures the database listener as well as network rules.
   Changing the listener port can interrupt database connections.
