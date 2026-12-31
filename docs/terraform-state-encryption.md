@@ -107,15 +107,9 @@ Backend and policy changes leave existing versions untouched. For a current obje
 
 ## Qualification record for #979
 
-The 2026-12-24 read-only inventory for [#979](https://github.com/jcub-i0/anchorplane/issues/979)
-covered five accounts. All 17 configured current objects and the newest retained
-lock for each used the intended account CMK. All five buckets had versioning,
-the expected encryption defaults and both write denies. No current locks remained.
+The 2026-12-24 read-only inventory for [#979](https://github.com/jcub-i0/anchorplane/issues/979) covered five accounts. All 17 configured current objects and the newest retained lock for each used the intended account CMK. All five buckets had versioning, the expected encryption defaults and both write denies. No current locks remained.
 
-Applying the approved bucket policy in each account created a new version
-of that account's bootstrap state object. Operators updated 11 other current
-state objects in place and verified that their version IDs stayed the same.
-The dev synthetic application object already used the intended CMK.
+Applying the approved bucket policy in each account created a new version of that account's bootstrap state object. Operators updated 11 other current state objects in place and verified that their version IDs stayed the same. The dev synthetic application object already used the intended CMK.
 
 | Account | Current objects on intended CMK | Older versions of those keys on SSE-S3 | Older versions on intended CMK |
 | --- | ---: | ---: | ---: |
@@ -126,23 +120,8 @@ The dev synthetic application object already used the intended CMK.
 | Security operations | 3 | 26 | 0 |
 | **Total** | **17** | **4,735** | **1** |
 
-The permissions review covered local operators and GitHub roles. GitHub Plan
-at `4fc2d495` authenticated through OIDC, initialized the backend,
-validated and planned with locking enabled for all six workflow targets.
-Dev, staging and prod planned additions only. Organizations, Identity Center and
-security services had clean plans. No workload was deployed. Qualification
-did not exercise GitHub Apply or Destroy, concurrent lock contention or a fresh
-synthetic application plan after teardown. Object metadata alone cannot
-establish state lineage or resource ownership.
+The permissions review covered local operators and GitHub roles. GitHub Plan at `4fc2d495` authenticated through OIDC, initialized the backend, validated and planned with locking enabled for all six workflow targets. Dev, staging and prod planned additions only. Organizations, Identity Center and security services had clean plans. No workload was deployed. Qualification did not exercise GitHub Apply or Destroy, concurrent lock contention or a fresh synthetic application plan after teardown. Object metadata alone cannot establish state lineage or resource ownership.
 
-Separate from those 17 paths, former backend keys held **11 current objects**
-and **381 noncurrent versions** on SSE-S3. Of 10,372 retained lock versions,
-10,329 used SSE-S3 and 43 used the intended CMKs. Delete markers are excluded.
-To reproduce the encryption inventory, paginate `list-object-versions`, separate
-exact keys and current versions from older ones, and check each data version by
-ID. Listing only the configured keys misses former locations.
+Separate from those 17 paths, former backend keys held **11 current objects** and **381 noncurrent versions** on SSE-S3. Of 10,372 retained lock versions, 10,329 used SSE-S3 and 43 used the intended CMKs. Delete markers are excluded. To reproduce the encryption inventory, paginate `list-object-versions`, separate exact keys and current versions from older ones, and check each data version by ID. Listing only the configured keys misses former locations.
 
-At the time of #979, the only lifecycle rule aborted incomplete multipart
-uploads after seven days. No historical cleanup or bulk re-encryption was
-performed for #979. [State version retention](#state-version-retention) and
-retirement of former keys are separate operations.
+At the time of #979, the only lifecycle rule aborted incomplete multipart uploads after seven days. No historical cleanup or bulk re-encryption was performed for #979. [State version retention](#state-version-retention) and retirement of former keys are separate operations.

@@ -67,19 +67,9 @@ Production defaults to three eligible AZs and development/minimal to two. Defaul
 
 ### Optional private AWS service access
 
-Use `additional_interface_endpoint_services` to add `bedrock-runtime` to the
-mandatory Interface Endpoints. The default is `[]`. An enabled endpoint incurs
-charges even if every service has a null digest.
-All endpoints reuse private DNS, endpoint-private subnets, and the shared SG with
-existing TCP/443 paths. No application-specific endpoint policy or authorization
-logic is created. Existing service-keyed Terraform addresses remain stable.
+Use `additional_interface_endpoint_services` to add `bedrock-runtime` to the mandatory Interface Endpoints. The default is `[]`. An enabled endpoint incurs charges even if every service has a null digest. All endpoints reuse private DNS, endpoint-private subnets, and the shared SG with existing TCP/443 paths. No application-specific endpoint policy or authorization logic is created. Existing service-keyed Terraform addresses remain stable.
 
-Configure the same input locally and through GitHub
-`ADDITIONAL_INTERFACE_ENDPOINT_SERVICES` where `<env>-plan` resolves its variables.
-Plan and Apply's internal Plan job default it to `[]`; resetting an enabled set
-removes the optional endpoint. Review the exact plan, costs and regional service
-availability. When troubleshooting connectivity, use the task's actual security
-group and check API permissions separately from DNS and TLS connectivity.
+Configure the same input locally and through GitHub `ADDITIONAL_INTERFACE_ENDPOINT_SERVICES` where `<env>-plan` resolves its variables. Plan and Apply's internal Plan job default it to `[]`; resetting an enabled set removes the optional endpoint. Review the exact plan, costs and regional service availability. When troubleshooting connectivity, use the task's actual security group and check API permissions separately from DNS and TLS connectivity.
 
 ## Canonical service interface
 
@@ -226,18 +216,7 @@ The optional `ecs_services.<service>.health_check` renders a primary-container `
 
 The ECS service runs in compute-private subnets, uses only its task security group, disables public IP assignment, and enables deployment circuit breaking with automatic rollback. Load-balancer attachment exists only for deployable services with ingress configuration.
 
-ECS health checks use `CMD` plus an executable (and optional arguments), or
-`CMD-SHELL` plus a shell command. ECS owns command syntax and timing validation;
-the image must contain the command and any required shell. Whole-number
-limits/defaults are interval 5–300/30 seconds, timeout 2–60/5 seconds, retries
-1–10/3 and start period 0–300/0 seconds. Native-health polling accepts 1–60 attempts
-and 0–60 seconds between observations. It runs before strict service rollout
-convergence; missing/unresolved health fails when its bound is reached.
-Summaries distinguish configured checks, healthy tasks, and zero-capacity skips.
-The shared task-describe helper batches requests for both native-health and
-GuardDuty checks. The [module reference](../modules/ecs_service/README.md) details
-rendering and validation; the [quickstart](quickstart.md#v1120-opt-in-configuration-and-upgrade)
-provides adoption examples.
+ECS health checks use `CMD` plus an executable (and optional arguments), or `CMD-SHELL` plus a shell command. ECS owns command syntax and timing validation; the image must contain the command and any required shell. Whole-number limits/defaults are interval 5–300/30 seconds, timeout 2–60/5 seconds, retries 1–10/3 and start period 0–300/0 seconds. Native-health polling accepts 1–60 attempts and 0–60 seconds between observations. It runs before strict service rollout convergence; missing/unresolved health fails when its bound is reached. Summaries distinguish configured checks, healthy tasks, and zero-capacity skips. The shared task-describe helper batches requests for both native-health and GuardDuty checks. The [module reference](../modules/ecs_service/README.md) details rendering and validation; the [quickstart](quickstart.md#v1120-opt-in-configuration-and-upgrade) provides adoption examples.
 
 ## Validation ownership
 
@@ -487,68 +466,23 @@ For protected running tasks, the validator accepts the GuardDuty-injected contai
 
 ### Container inventory compatibility
 
-`ecs_service_configuration` retains its existing fields and adds `containers`, a
-deterministic map keyed by container name, plus `task_cpu`, `task_memory`,
-`cpu_architecture`, `task_volumes`, and `ephemeral_storage_gib`. The primary key
-is the service key; registration order is irrelevant. Container metadata uses
-ECS API field names for image, essential status, health checks, dependencies,
-logging, ports, mounts, resources, commands, entry point, root filesystem mode,
-and timeouts. Secret entries contain only `valueFrom` references. Environment
-values are represented by individual SHA-256 hashes in `environment_hashes`;
-the validator compares hashes without printing the values. Credentials belong
-in Secrets Manager/SSM references, not commands, health checks, or environment
-literals. Hashes are comparison metadata, not a secret-storage mechanism.
+`ecs_service_configuration` retains its existing fields and adds `containers`, a deterministic map keyed by container name, plus `task_cpu`, `task_memory`, `cpu_architecture`, `task_volumes`, and `ephemeral_storage_gib`. The primary key is the service key; registration order is irrelevant. Container metadata uses ECS API field names for image, essential status, health checks, dependencies, logging, ports, mounts, resources, commands, entry point, root filesystem mode, and timeouts. Secret entries contain only `valueFrom` references. Environment values are represented by individual SHA-256 hashes in `environment_hashes`; the validator compares hashes without printing the values. Credentials belong in Secrets Manager/SSM references, not commands, health checks, or environment literals. Hashes are comparison metadata, not a secret-storage mechanism.
 
-The task-definition validator compares the entire named inventory, exact image
-digests and managed-ECR repository URLs, and all exposed container attributes.
-It rejects additional container fields as well as missing, extra, and duplicate
-containers. Mismatch diagnostics identify field names without dumping commands
-or environment data. CloudWatch ARN, KMS key, and retention are still validated
-once per service because all its containers use that same log group.
+The task-definition validator compares the entire named inventory, exact image digests and managed-ECR repository URLs, and all exposed container attributes. It rejects additional container fields as well as missing, extra, and duplicate containers. Mismatch diagnostics identify field names without dumping commands or environment data. CloudWatch ARN, KMS key, and retention are still validated once per service because all its containers use that same log group.
 
 Normalization is deliberately limited:
 
-- Absent optional arrays for environment, secrets, ports, dependencies, mounts,
-  `volumesFrom`, `systemControls`, and logging `secretOptions` equal empty arrays.
-  Nonempty unsupported capabilities still fail. AWS documents these as optional
-  arrays in [ContainerDefinition](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ContainerDefinition.html)
-  and [LogConfiguration](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_LogConfiguration.html),
-  and its [CLI response example](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ECS_AWSCLI_EC2.html)
-  includes empty mounts and `volumesFrom`.
-- An absent container CPU reservation equals API `cpu: 0`; an absent root
-  filesystem flag equals `false`. Other resource settings and configured
-  timeouts are compared exactly. See the optional CPU semantics in
-  [ContainerDefinition](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ContainerDefinition.html).
-- An omitted health-check `startPeriod` equals zero; all other configured health
-  fields remain exact, including command order. AWS defines the default start
-  period as off in [HealthCheck](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_HealthCheck.html).
-- A name-only task volume may include `host: {}` or `configuredAtLaunch: false`.
-  The pinned provider's [volume expansion](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/ecs/task_definition.go#L948-L988)
-  can explicitly send the latter boolean. `true` is never normalized away.
-  A host path, EFS configuration,
-  or any other storage capability is rejected. AWS describes the empty host
-  volume default in [Volume](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_Volume.html).
-- Container names, dependencies, mounts, ports, environment names, secret names,
-  and volume names are compared without ordering; duplicates are preserved and
-  therefore rejected. Command and entry-point ordering remain significant.
+- Absent optional arrays for environment, secrets, ports, dependencies, mounts, `volumesFrom`, `systemControls`, and logging `secretOptions` equal empty arrays. Nonempty unsupported capabilities still fail. AWS documents these as optional arrays in [ContainerDefinition](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ContainerDefinition.html) and [LogConfiguration](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_LogConfiguration.html), and its [CLI response example](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ECS_AWSCLI_EC2.html) includes empty mounts and `volumesFrom`.
+- An absent container CPU reservation equals API `cpu: 0`; an absent root filesystem flag equals `false`. Other resource settings and configured timeouts are compared exactly. See the optional CPU semantics in [ContainerDefinition](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ContainerDefinition.html).
+- An omitted health-check `startPeriod` equals zero; all other configured health fields remain exact, including command order. AWS defines the default start period as off in [HealthCheck](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_HealthCheck.html).
+- A name-only task volume may include `host: {}` or `configuredAtLaunch: false`. The pinned provider's [volume expansion](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/ecs/task_definition.go#L948-L988) can explicitly send the latter boolean. `true` is never normalized away. A host path, EFS configuration, or any other storage capability is rejected. AWS describes the empty host volume default in [Volume](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_Volume.html).
+- Container names, dependencies, mounts, ports, environment names, secret names, and volume names are compared without ordering; duplicates are preserved and therefore rejected. Command and entry-point ordering remain significant.
 
-Explicit ephemeral storage must match exactly in `DescribeTaskDefinition`.
-An unset value must remain absent/null there; the default storage reported for
-a running task by `DescribeTasks` is a separate API representation and is not
-used for this comparison.
+Explicit ephemeral storage must match exactly in `DescribeTaskDefinition`. An unset value must remain absent/null there; the default storage reported for a running task by `DescribeTasks` is a separate API representation and is not used for this comparison.
 
-Protected running tasks must contain exactly the configured inventory plus one
-injected GuardDuty agent. A completed nonessential init container may remain
-`STOPPED`; this compatibility check does not impose new sidecar lifecycle or
-health polling. Existing primary health, ALB, platform, IAM, and GuardDuty
-coverage checks remain in place. Single-container configurations use the same
-contract with one entry. Old saved outputs without the inventory fail closed
-and need to be updated through the owner's normal Terraform workflow.
+Protected running tasks must contain exactly the configured inventory plus one injected GuardDuty agent. A completed nonessential init container may remain `STOPPED`; this compatibility check does not impose new sidecar lifecycle or health polling. Existing primary health, ALB, platform, IAM, and GuardDuty coverage checks remain in place. Single-container configurations use the same contract with one entry. Old saved outputs without the inventory fail closed and need to be updated through the owner's normal Terraform workflow.
 
-`scripts/tests/test-ecs-runtime-containers.sh` exercises production validation
-functions with mocked AWS responses and verifies each negative mutation's
-rejection reason. It runs in `tf-scans.yml`; baseline Terraform tests cover the
-output mapping. No live deployment is required by either test suite.
+`scripts/tests/test-ecs-runtime-containers.sh` exercises production validation functions with mocked AWS responses and verifies each negative mutation's rejection reason. It runs in `tf-scans.yml`; baseline Terraform tests cover the output mapping. No live deployment is required by either test suite.
 
 When monitoring is enabled and foundation-managed tasks are running, the validator queries GuardDuty through the workload detector. It requires exactly one matching ECS coverage record with the following values.
 
@@ -590,14 +524,11 @@ In the centralized configuration used by the workload roots, local GuardDuty man
 The security-operations validator treats Terraform's resource-backed feature output as the canonical managed feature set. AWS may return other supported GuardDuty organization features; those additional features are acceptable only when their `auto_enable` value and all additional configurations are `NONE`.
 ## GuardDuty Fargate Runtime Monitoring contract
 
-GuardDuty Runtime Monitoring for Fargate is a cluster/runtime security
-capability, not a per-service application setting. It does not add fields to the
-canonical `ecs_services` map.
+GuardDuty Runtime Monitoring for Fargate is a cluster/runtime security capability, not a per-service application setting. It does not add fields to the canonical `ecs_services` map.
 
 ### Terraform and GuardDuty ownership
 
-Terraform owns the policy and prerequisites that determine whether Runtime
-Monitoring operates:
+Terraform owns the policy and prerequisites that determine whether Runtime Monitoring operates:
 
 - centralized GuardDuty organization Runtime Monitoring configuration;
 - centralized Fargate automated-agent management configuration;
@@ -607,17 +538,13 @@ Monitoring operates:
 - ECR/S3/`guardduty-data` networking;
 - validation expectations.
 
-GuardDuty service-manages the runtime artifacts produced by that
-Terraform-owned policy:
+GuardDuty service-manages the runtime artifacts produced by that Terraform-owned policy:
 
 - `aws-gd-agent` injection;
 - GuardDuty agent updates;
 - runtime telemetry collection.
 
-Those service-managed artifacts intentionally do not have separate Terraform
-resource addresses. The model is comparable to Application Auto Scaling:
-Terraform owns the scaling policy while AWS directly lifecycle-manages the
-target-tracking CloudWatch alarms created from that policy.
+Those service-managed artifacts intentionally do not have separate Terraform resource addresses. The model is comparable to Application Auto Scaling: Terraform owns the scaling policy while AWS directly lifecycle-manages the target-tracking CloudWatch alarms created from that policy.
 
 ### Organization-wide secure default
 
@@ -630,16 +557,11 @@ EC2_AGENT_MANAGEMENT         = ALL
 EKS_ADDON_MANAGEMENT         = NONE
 ```
 
-Enabling Fargate automated agent management centrally makes runtime protection
-the organization default for existing and future member accounts.
+Enabling Fargate automated agent management centrally makes runtime protection the organization default for existing and future member accounts.
 
 ### Deployment-profile policy
 
-The `dev`, `staging`, and `prod` roots pass the nullable boolean
-`enable_fargate_runtime_monitoring` to the [baseline](../baseline/variables.tf).
-The [baseline](../baseline/locals.tf) resolves the setting once. Omitting the
-input or passing `null` selects the `deployment_profile` default. Explicit
-`true` and `false` override that default on every profile.
+The `dev`, `staging`, and `prod` roots pass the nullable boolean `enable_fargate_runtime_monitoring` to the [baseline](../baseline/variables.tf). The [baseline](../baseline/locals.tf) resolves the setting once. Omitting the input or passing `null` selects the `deployment_profile` default. Explicit `true` and `false` override that default on every profile.
 
 | `deployment_profile` | Omitted or `null` | `true` | `false` |
 | --- | --- | --- | --- |
@@ -647,29 +569,17 @@ input or passing `null` selects the `deployment_profile` default. Explicit
 | `development` | Enabled | Enabled | Disabled |
 | `minimal` | Disabled | Enabled | Disabled |
 
-The setting covers every Fargate service and standalone job on the shared
-cluster. Disabling it removes Fargate runtime detection for that cluster.
-The GuardDuty detector, organization policy, EC2 agent management, shared
-endpoints, and coverage notifications remain in place.
+The setting covers every Fargate service and standalone job on the shared cluster. Disabling it removes Fargate runtime detection for that cluster. The GuardDuty detector, organization policy, EC2 agent management, shared endpoints, and coverage notifications remain in place.
 
 ### Cluster enrollment intent
 
-Terraform sets `GuardDutyManaged=true` for an enrolled cluster and
-`GuardDutyManaged=false` to exclude it from centralized Fargate agent management.
-The choice applies across the cluster regardless of which state owns a task.
+Terraform sets `GuardDutyManaged=true` for an enrolled cluster and `GuardDutyManaged=false` to exclude it from centralized Fargate agent management. The choice applies across the cluster regardless of which state owns a task.
 
-The foundation supplies `guardduty_agent_ecr_repository_arn` in the service and
-job handoffs. It contains the regional agent repository ARN when monitoring is
-enabled and `null` when disabled. After changing enrollment, refresh the
-handoffs for existing workloads. Application owners update their own execution
-roles and verify their tasks. The foundation retains ownership of the cluster.
+The foundation supplies `guardduty_agent_ecr_repository_arn` in the service and job handoffs. It contains the regional agent repository ARN when monitoring is enabled and `null` when disabled. After changing enrollment, refresh the handoffs for existing workloads. Application owners update their own execution roles and verify their tasks. The foundation retains ownership of the cluster.
 
 ### Terraform-owned GuardDuty networking
 
-Terraform continues to own workload networking. The existing `guardduty-data`
-Interface VPC Endpoint is the authoritative Runtime Monitoring telemetry
-endpoint. GuardDuty must reuse that endpoint and must not create a second VPC
-endpoint or endpoint security group.
+Terraform continues to own workload networking. The existing `guardduty-data` Interface VPC Endpoint is the authoritative Runtime Monitoring telemetry endpoint. GuardDuty must reuse that endpoint and must not create a second VPC endpoint or endpoint security group.
 
 The existing private runtime paths remain:
 
@@ -680,17 +590,13 @@ ECS task SG
   -> guardduty-data Interface Endpoint
 ```
 
-Fargate tasks continue to use `awsvpc`, compute-private subnets, and
-`assign_public_ip = false`.
+Fargate tasks continue to use `awsvpc`, compute-private subnets, and `assign_public_ip = false`.
 
 ### Task execution IAM
 
-The ECS task execution role remains least privilege. Existing application image
-pulls remain scoped to the application's Terraform-owned ECR repositories.
+The ECS task execution role remains least privilege. Existing application image pulls remain scoped to the application's Terraform-owned ECR repositories.
 
-When monitoring is enabled, the baseline requires a supported regional agent
-repository mapping. Execution roles use the AWS-hosted `aws-guardduty-agent-fargate`
-repository for agent pulls. The existing ECR actions are unchanged.
+When monitoring is enabled, the baseline requires a supported regional agent repository mapping. Execution roles use the AWS-hosted `aws-guardduty-agent-fargate` repository for agent pulls. The existing ECR actions are unchanged.
 
 ```text
 ecr:GetAuthorizationToken
@@ -711,26 +617,17 @@ Broad ECR administrative authority and repository wildcards are not part of the 
 
 ### Agent injection and rollout
 
-GuardDuty owns injection and lifecycle of the `aws-gd-agent` sidecar. Terraform
-does not add that container to the canonical ECS task definition. It is separate
-from the optional generic `sidecars` map and its nine-sidecar limit; callers do
-not configure the managed agent as a sidecar or dependency target.
+GuardDuty owns injection and lifecycle of the `aws-gd-agent` sidecar. Terraform does not add that container to the canonical ECS task definition. It is separate from the optional generic `sidecars` map and its nine-sidecar limit; callers do not configure the managed agent as a sidecar or dependency target.
 
 New protected tasks must expose exactly one injected GuardDuty agent container and report it as `RUNNING`. Live ECS responses may use the exact `aws-gd-agent` name or an AWS-generated `aws-guardduty-agent-<suffix>` name; validation accepts both forms while preserving the one-agent requirement. Existing running Fargate tasks are not silently retrofitted, so brownfield adoption requires one deliberate new service deployment after central configuration, IAM, networking, and cluster intent converge.
 
-Terraform must not permanently set forced-deployment behavior merely to obtain
-GuardDuty agent injection.
+Terraform must not permanently set forced-deployment behavior merely to obtain GuardDuty agent injection.
 
-For a new enrolled cluster with central Fargate agent management already
-enabled and prerequisites in place, the first service deployment should
-receive GuardDuty instrumentation at task launch.
+For a new enrolled cluster with central Fargate agent management already enabled and prerequisites in place, the first service deployment should receive GuardDuty instrumentation at task launch.
 
 ### Cost-conscious design
 
-GuardDuty Runtime Monitoring adds monitored-vCPU cost and consumes task
-resources for the injected security sidecar. The baseline leaves task CPU
-and memory settings unchanged. Use Container Insights under representative
-load to size tasks with the agent running.
+GuardDuty Runtime Monitoring adds monitored-vCPU cost and consumes task resources for the injected security sidecar. The baseline leaves task CPU and memory settings unchanged. Use Container Insights under representative load to size tasks with the agent running.
 
 ### Validation ownership
 
@@ -743,12 +640,7 @@ EC2_AGENT_MANAGEMENT = ALL
 EKS_ADDON_MANAGEMENT = NONE
 ```
 
-`validate-ecs-runtime.sh` and `validate-iam.sh` both read
-`ecs_cluster.guardduty_fargate_runtime_monitoring_enabled`. A missing or
-non-boolean value fails validation. In either mode, workload validators check
-application image permissions, private ECR and S3 access configuration,
-exactly one Terraform-owned `guardduty-data` endpoint, and the coverage
-notification rule. Network configuration checks do not prove reachability.
+`validate-ecs-runtime.sh` and `validate-iam.sh` both read `ecs_cluster.guardduty_fargate_runtime_monitoring_enabled`. A missing or non-boolean value fails validation. In either mode, workload validators check application image permissions, private ECR and S3 access configuration, exactly one Terraform-owned `guardduty-data` endpoint, and the coverage notification rule. Network configuration checks do not prove reachability.
 
 | Check | Monitoring enabled | Monitoring disabled |
 | --- | --- | --- |
@@ -758,10 +650,7 @@ notification rule. Network configuration checks do not prove reachability.
 | Running tasks | Exactly one `RUNNING` GuardDuty agent per task | Agent not required |
 | Coverage when checked | `AUTO_MANAGED`, `HEALTHY`, no unresolved issues | Absent or `DISABLED` |
 
-Cluster tag checks apply even with no foundation-managed services. In that
-case the validator skips live coverage. With monitoring enabled, it also skips
-coverage if no protected foundation-managed tasks are running. Application
-owners verify their own service and job instrumentation separately.
+Cluster tag checks apply even with no foundation-managed services. In that case the validator skips live coverage. With monitoring enabled, it also skips coverage if no protected foundation-managed tasks are running. Application owners verify their own service and job instrumentation separately.
 
 ## Operational boundaries
 

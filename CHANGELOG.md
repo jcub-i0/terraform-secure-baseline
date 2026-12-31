@@ -1,116 +1,48 @@
 # Changelog
 
-Entries appear newest first. Check GitHub Releases for publication status.
-Historical entries describe the functionality and qualification evidence
-available at the time. Use the deployment instructions for the revision you
-run and retain the tested commit and its evidence separately.
+Entries appear newest first. Check GitHub Releases for publication status. Historical entries describe the functionality and qualification evidence available at the time. Use the deployment instructions for the revision you run and retain the tested commit and its evidence separately.
 
 ## v1.15.0 — Anchorplane and Independent Application Deployments
 
-Terraform Secure Baseline is now **Anchorplane**. Application teams can
-deploy and retire ECS services and jobs independently of the shared workload
-foundation. Foundation-managed `ecs_services` remain supported.
+Terraform Secure Baseline is now **Anchorplane**. Application teams can deploy and retire ECS services and jobs independently of the shared workload foundation. Foundation-managed `ecs_services` remain supported.
 
-**Upgrading from `v1.14.1` requires reviewing state locations, Terraform
-resource addresses and GitHub role trust before deployment.**
+**Upgrading from `v1.14.1` requires reviewing state locations, Terraform resource addresses and GitHub role trust before deployment.**
 
 ### Application and ECS Changes
 
-- The foundation can provision shared resources before an application image
-  exists. Operators pass selected non-secret values from the new
-  `ecs_service_foundations` and `ecs_job_foundations` outputs to the
-  application root. The application needs no read access to foundation state.
-- The dev example groups two standalone Fargate jobs (`synthetic-version` and
-  `synthetic-db`) and a private HTTP service (`synthetic-http`) in one application
-  state. The application owns task definitions, runtime IAM, logs, service
-  network rules and optional schedules. The foundation owns job networking.
-  The jobs share an image digest and the service uses its own.
-- Jobs can run on demand or through EventBridge Scheduler. Schedules are
-  opt-in and default to disabled. An encrypted SQS dead-letter queue captures
-  failed invocations. Task exit codes must be checked separately.
-- ECS services now support digest-pinned sidecars, container startup
-  dependencies, per-container health checks, secrets and timeouts, shared
-  volumes and configurable ephemeral storage. Single-container services
-  remain supported.
+- The foundation can provision shared resources before an application image exists. Operators pass selected non-secret values from the new `ecs_service_foundations` and `ecs_job_foundations` outputs to the application root. The application needs no read access to foundation state.
+- The dev example groups two standalone Fargate jobs (`synthetic-version` and `synthetic-db`) and a private HTTP service (`synthetic-http`) in one application state. The application owns task definitions, runtime IAM, logs, service network rules and optional schedules. The foundation owns job networking. The jobs share an image digest and the service uses its own.
+- Jobs can run on demand or through EventBridge Scheduler. Schedules are opt-in and default to disabled. An encrypted SQS dead-letter queue captures failed invocations. Task exit codes must be checked separately.
+- ECS services now support digest-pinned sidecars, container startup dependencies, per-container health checks, secrets and timeouts, shared volumes and configurable ephemeral storage. Single-container services remain supported.
 
 ### Platform and Operations
 
-- GuardDuty runtime monitoring for Fargate can be configured per cluster.
-  It defaults to enabled for development and production, and disabled for minimal.
-- EC2 rollback now requires a nonblank `reason` alongside `approved_by` and
-  `ticket_id`. The handler checks all three release tag values before restoring
-  security groups. Each value must be a string of at most 256 characters.
-- IP enrichment now enforces `MAX_IPS_EXTRACTED` across the event, even when
-  one finding supplies more candidates than the limit. Later findings can
-  still reference retained addresses. The separate lookup limit is unchanged.
-- Workloads can override the RDS PostgreSQL engine version. The `db_port`
-  setting now configures the database listener as well as network rules.
-  Changing the listener port can interrupt database connections.
-- The Organizations Plan workflow now requires explicit settings for GuardDuty
-  and Security Hub delegation and Security Hub V2 management. Validation
-  requires a Security Hub V2 policy ID only when the organization policy is enabled.
-- Shared-cluster validation accepts an explicit list of application-owned
-  service ARNs. A dedicated Terraform Module Tests workflow checks ECS
-  configuration, IAM permissions and logging dependencies.
-- After verified foundation teardown, a separate IAM reconciliation step can
-  remove obsolete Lambda and Secrets Manager KMS decrypt permissions from
-  the Plan and Apply roles while preserving bootstrap resources.
-- Plan, Apply and Destroy share AWS Backup and RDS Restore Testing overrides.
-  Standalone workload plans read `RESTORE_VALIDATION_ENABLED` for optional SQL
-  checks. Match the `restore_validation_enabled` dispatch input on Apply and
-  Destroy. Destroy checks recovery settings across planning jobs and verifies
-  them with the saved plan.
-- The setup guides now identify IAM Identity Center as the standard for
-  routine human access. They show how to configure an AWS CLI profile, sign
-  in and verify the account and assumed role before running Terraform.
-- Updated guidance covers deployment, recovery and retirement. Three new
-  diagrams illustrate the platform, production and the dev application.
+- GuardDuty runtime monitoring for Fargate can be configured per cluster. It defaults to enabled for development and production, and disabled for minimal.
+- EC2 rollback now requires a nonblank `reason` alongside `approved_by` and `ticket_id`. The handler checks all three release tag values before restoring security groups. Each value must be a string of at most 256 characters.
+- IP enrichment now enforces `MAX_IPS_EXTRACTED` across the event, even when one finding supplies more candidates than the limit. Later findings can still reference retained addresses. The separate lookup limit is unchanged.
+- Workloads can override the RDS PostgreSQL engine version. The `db_port` setting now configures the database listener as well as network rules. Changing the listener port can interrupt database connections.
+- The Organizations Plan workflow now requires explicit settings for GuardDuty and Security Hub delegation and Security Hub V2 management. Validation requires a Security Hub V2 policy ID only when the organization policy is enabled.
+- Shared-cluster validation accepts an explicit list of application-owned service ARNs. A dedicated Terraform Module Tests workflow checks ECS configuration, IAM permissions and logging dependencies.
+- After verified foundation teardown, a separate IAM reconciliation step can remove obsolete Lambda and Secrets Manager KMS decrypt permissions from the Plan and Apply roles while preserving bootstrap resources.
+- Plan, Apply and Destroy share AWS Backup and RDS Restore Testing overrides. Standalone workload plans read `RESTORE_VALIDATION_ENABLED` for optional SQL checks. Match the `restore_validation_enabled` dispatch input on Apply and Destroy. Destroy checks recovery settings across planning jobs and verifies them with the saved plan.
+- The setup guides now identify IAM Identity Center as the standard for routine human access. They show how to configure an AWS CLI profile, sign in and verify the account and assumed role before running Terraform.
+- Updated guidance covers deployment, recovery and retirement. Three new diagrams illustrate the platform, production and the dev application.
 
 ### Upgrade Considerations
 
-- **State locations.** The default `cloud_name` changed from `tf-secure-baseline`
-  to `anchorplane`. Backend bucket names and bootstrap keys also changed.
-  Workload state moved from `baseline/<env>.tfstate` to `foundation.tfstate`
-  per account. The dev application uses `applications/synthetic.tfstate`.
-  Each root has its own state object and lock in the account's shared bucket.
-  Access depends on IAM, S3 bucket policies and KMS key policies.
-- **State protection.** State and lock writes require the account's designated
-  KMS key. Set `kms_key_id` to its full ARN and update `TF_STATE_BUCKET_CMK_ARN`
-  in GitHub Environments. Existing versions retain their original encryption.
-  Noncurrent versions are retained by default. Opting into
-  `noncurrent_version_retention_days` can expire existing versions across the
-  bucket.
-- **Identity.** GitHub OIDC trust now includes numeric owner and repository
-  IDs alongside names. Review `owner_id_github`, `repo_id_github`, role ARNs
-  and environment settings together. The optional `enable_account_admin`
-  assignment grants `AdministratorAccess` across configured workload accounts
-  and defaults to off.
-- **Terraform compatibility.** Deployment roots now pin Terraform `1.17.3`
-  and AWS provider `6.75.0`. RDS moved from `storage` to `database`,
-  and `platform_github_iam` replaced `github_oidc`. Modules now manage their
-  own service-specific IAM resources. Security group rules use separate
-  ingress and egress resource types. Review module interfaces and reconcile
-  resource addresses with existing state. Verify state lineage before planning
-  and stop on unexpectedly empty state, replacements or deletions.
+- **State locations.** The default `cloud_name` changed from `tf-secure-baseline` to `anchorplane`. Backend bucket names and bootstrap keys also changed. Workload state moved from `baseline/<env>.tfstate` to `foundation.tfstate` per account. The dev application uses `applications/synthetic.tfstate`. Each root has its own state object and lock in the account's shared bucket. Access depends on IAM, S3 bucket policies and KMS key policies.
+- **State protection.** State and lock writes require the account's designated KMS key. Set `kms_key_id` to its full ARN and update `TF_STATE_BUCKET_CMK_ARN` in GitHub Environments. Existing versions retain their original encryption. Noncurrent versions are retained by default. Opting into `noncurrent_version_retention_days` can expire existing versions across the bucket.
+- **Identity.** GitHub OIDC trust now includes numeric owner and repository IDs alongside names. Review `owner_id_github`, `repo_id_github`, role ARNs and environment settings together. The optional `enable_account_admin` assignment grants `AdministratorAccess` across configured workload accounts and defaults to off.
+- **Terraform compatibility.** Deployment roots now pin Terraform `1.17.3` and AWS provider `6.75.0`. RDS moved from `storage` to `database`, and `platform_github_iam` replaced `github_oidc`. Modules now manage their own service-specific IAM resources. Security group rules use separate ingress and egress resource types. Review module interfaces and reconcile resource addresses with existing state. Verify state lineage before planning and stop on unexpectedly empty state, replacements or deletions.
 
 ### Qualification Evidence
 
-These results cover the revisions and environments tested during development.
-They do not establish release-candidate verification.
+These results cover the revisions and environments tested during development. They do not establish release-candidate verification.
 
-- Staging ran three healthy multi-container tasks. In a separate task, an
-  initialization container exited with code 1. Containers that required
-  `SUCCESS` stayed stopped. Evidence run `43512991768` passed all 16 validators.
-- In dev, a standalone job connected to PostgreSQL with restricted credentials
-  over verified TLS and wrote encrypted logs. Removing the application left
-  the foundation output unchanged before a separate foundation teardown.
-- On December 24, 2026, all 17 configured state objects and the newest
-  retained lock version for each used the intended account KMS key. Older
-  versions encrypted with SSE-S3 remained.
-- The rename migrated 13 bootstrap states across five accounts. At `3bc7a3e9`,
-  manual and pull request plans verified Plan-role authentication for all six
-  targets. The three foundations were undeployed and no changes were applied.
-  These runs did not verify post-rename Apply or Image Publisher authentication.
+- Staging ran three healthy multi-container tasks. In a separate task, an initialization container exited with code 1. Containers that required `SUCCESS` stayed stopped. Evidence run `43512991768` passed all 16 validators.
+- In dev, a standalone job connected to PostgreSQL with restricted credentials over verified TLS and wrote encrypted logs. Removing the application left the foundation output unchanged before a separate foundation teardown.
+- On December 24, 2026, all 17 configured state objects and the newest retained lock version for each used the intended account KMS key. Older versions encrypted with SSE-S3 remained.
+- The rename migrated 13 bootstrap states across five accounts. At `3bc7a3e9`, manual and pull request plans verified Plan-role authentication for all six targets. The three foundations were undeployed and no changes were applied. These runs did not verify post-rename Apply or Image Publisher authentication.
 
 ## v1.14.1 — Configuration Consistency & CI Maintenance
 
@@ -211,111 +143,36 @@ See the [Backup module](modules/backup/README.md), [Restore Validation module](m
 
 ## v1.12.0 — Application Runtime Extensibility
 
-v1.12.0 introduced three opt-in capabilities for
-application-agnostic SaaS workloads handling sensitive data. This entry covers
-`v1.11.1` through implementation `7002a4219e4e8146fd7f2496aa121d089dee7be3`:
-roadmap #868, task IAM #869, container health #870,
-private service access #873–#875, and regression checks in #877.
-Publication metadata and reviewer approval are separate from this change record.
+v1.12.0 introduced three opt-in capabilities for application-agnostic SaaS workloads handling sensitive data. This entry covers `v1.11.1` through implementation `7002a4219e4e8146fd7f2496aa121d089dee7be3`: roadmap #868, task IAM #869, container health #870, private service access #873–#875, and regression checks in #877. Publication metadata and reviewer approval are separate from this change record.
 
 ### Added and Changed
 
-- **Application task IAM:** Optional per-service
-  `task_role_managed_policy_arns` defaults to `[]` in all workload roots and
-  baseline. IAM attaches the selected AWS-managed or same-account
-  customer-managed policies in the active partition to application task roles
-  only. ARN validation rejects non-policy resources and wildcard forms; policy
-  ARNs must be known at plan time and policies must exist by attachment time.
-  Optional attachment-ID outputs and per-service readiness dependencies order
-  both fixed and autoscaled ECS launches after attachments. Empty sets create
-  no attachment/readiness instances; null-digest registrations create no task roles.
-- **Native container health:** Optional `health_check` propagates from
-  `ecs_services` into the essential application's ECS `healthCheck`. The default
-  `null` omits that field. Commands use `CMD` or `CMD-SHELL`; timing values are
-  validated whole numbers. Defaults are interval 30 seconds, timeout 5 seconds,
-  retries 3, and start period 0 seconds. The tracked dev registration now includes
-  an illustrative check while retaining `image_digest = null`.
-- **Private service access:** `additional_interface_endpoint_services`
-  defaults to an empty set at environment, baseline, and endpoint-module levels.
-  `bedrock-runtime` is the only approved optional service. The 16 mandatory
-  Interface Endpoints keep their service-keyed resource addresses; the optional
-  endpoint reuses dedicated endpoint-private subnets, private DNS, shared endpoint
-  SG and TCP/443 rules. S3 Gateway associations and GuardDuty endpoint ownership
-  are unchanged. Enabled endpoints incur additional hourly/AZ and traffic charges.
-- **Workflow input:** Terraform Plan and Terraform Apply's internal Plan job read
-  `ADDITIONAL_INTERFACE_ENDPOINT_SERVICES` as
-  `TF_VAR_additional_interface_endpoint_services`, falling back to `[]`.
-  The protected Apply job continues to consume its reviewed saved plan.
-- **Applied metadata:** `ecs_service_configuration` includes sorted task-policy
-  ARNs only for nonempty sets and normalized health configuration only when enabled.
-  Consumers must tolerate those optional fields.
+- **Application task IAM:** Optional per-service `task_role_managed_policy_arns` defaults to `[]` in all workload roots and baseline. IAM attaches the selected AWS-managed or same-account customer-managed policies in the active partition to application task roles only. ARN validation rejects non-policy resources and wildcard forms; policy ARNs must be known at plan time and policies must exist by attachment time. Optional attachment-ID outputs and per-service readiness dependencies order both fixed and autoscaled ECS launches after attachments. Empty sets create no attachment/readiness instances; null-digest registrations create no task roles.
+- **Native container health:** Optional `health_check` propagates from `ecs_services` into the essential application's ECS `healthCheck`. The default `null` omits that field. Commands use `CMD` or `CMD-SHELL`; timing values are validated whole numbers. Defaults are interval 30 seconds, timeout 5 seconds, retries 3, and start period 0 seconds. The tracked dev registration now includes an illustrative check while retaining `image_digest = null`.
+- **Private service access:** `additional_interface_endpoint_services` defaults to an empty set at environment, baseline, and endpoint-module levels. `bedrock-runtime` is the only approved optional service. The 16 mandatory Interface Endpoints keep their service-keyed resource addresses; the optional endpoint reuses dedicated endpoint-private subnets, private DNS, shared endpoint SG and TCP/443 rules. S3 Gateway associations and GuardDuty endpoint ownership are unchanged. Enabled endpoints incur additional hourly/AZ and traffic charges.
+- **Workflow input:** Terraform Plan and Terraform Apply's internal Plan job read `ADDITIONAL_INTERFACE_ENDPOINT_SERVICES` as `TF_VAR_additional_interface_endpoint_services`, falling back to `[]`. The protected Apply job continues to consume its reviewed saved plan.
+- **Applied metadata:** `ecs_service_configuration` includes sorted task-policy ARNs only for nonempty sets and normalized health configuration only when enabled. Consumers must tolerate those optional fields.
 
 ### Validation and Qualification
 
-- IAM validation compares the **exact** expected/live managed-policy attachment
-  sets; unexpected/missing task attachments, inline task policies, and managed
-  execution-role attachments fail. Generated execution-policy checks remain
-  separate from customer-managed policy semantics.
-- Runtime validation compares exact task-definition health settings and checks
-  native application health before strict rollout convergence. `UNHEALTHY` fails;
-  unresolved/missing health cannot pass after bounded polling. Defaults are 13
-  observations five seconds apart; allowed overrides are 1–60 attempts and 0–60
-  seconds. Zero desired/running/pending capacity is a skip. Disabled checks add
-  no native-health task queries. Batched task descriptions are shared with
-  GuardDuty validation, and summaries expose configured/healthy/skipped counts.
-- Endpoint validation requires all 16 mandatory services plus only approved
-  optional services from applied Terraform-owned IDs. It rejects unsupported,
-  missing, duplicate, unmanaged or mismatched endpoints and checks availability,
-  VPC, private DNS, exact endpoint subnets/SG, GuardDuty uniqueness, and S3 routes.
-  A separate optional-intent output is checked if supplied, but is not emitted by
-  the current roots; validation therefore does not compare unapplied input intent.
-- **53 offline cases** (13 task IAM, 18 container health, 22 VPC endpoint) passed in
-  [Static Analysis run 39368786319](https://github.com/jcub-i0/anchorplane/actions/runs/39368786319)
-  at `7002a421`. Terraform validation/TFLint and Checkov report-integrity checks
-  succeeded; this is not a zero-finding security assessment. The regression run skipped Terraform Plan.
-- Container health checks in dev recorded a healthy running application container
-  and a deliberately failing standalone task reaching `UNHEALTHY`, with ingress
-  disabled. Subsequent workload validation reported `16/16` script success and
-  GuardDuty coverage recovery. These tests did not demonstrate ALB integration,
-  managed-service rollback, or multi-service scaling.
-- The private connectivity exercise covered 17 Terraform-owned endpoints and
-  probes from EC2 and Fargate. The temporary Fargate task used the compute SG.
-  Endpoint-matching DNS answers and hostname-verified TLS/HTTP responses established
-  private reachability, not authenticated model inference or the canonical task-SG
-  path. With the optional endpoint enabled, the operator reported `16/16` and a
-  converged plan. The archived evidence is incomplete. The later regression
-  checks did not repeat these live tests.
+- IAM validation compares the **exact** expected/live managed-policy attachment sets; unexpected/missing task attachments, inline task policies, and managed execution-role attachments fail. Generated execution-policy checks remain separate from customer-managed policy semantics.
+- Runtime validation compares exact task-definition health settings and checks native application health before strict rollout convergence. `UNHEALTHY` fails; unresolved/missing health cannot pass after bounded polling. Defaults are 13 observations five seconds apart; allowed overrides are 1–60 attempts and 0–60 seconds. Zero desired/running/pending capacity is a skip. Disabled checks add no native-health task queries. Batched task descriptions are shared with GuardDuty validation, and summaries expose configured/healthy/skipped counts.
+- Endpoint validation requires all 16 mandatory services plus only approved optional services from applied Terraform-owned IDs. It rejects unsupported, missing, duplicate, unmanaged or mismatched endpoints and checks availability, VPC, private DNS, exact endpoint subnets/SG, GuardDuty uniqueness, and S3 routes. A separate optional-intent output is checked if supplied, but is not emitted by the current roots; validation therefore does not compare unapplied input intent.
+- **53 offline cases** (13 task IAM, 18 container health, 22 VPC endpoint) passed in [Static Analysis run 39368786319](https://github.com/jcub-i0/anchorplane/actions/runs/39368786319) at `7002a421`. Terraform validation/TFLint and Checkov report-integrity checks succeeded; this is not a zero-finding security assessment. The regression run skipped Terraform Plan.
+- Container health checks in dev recorded a healthy running application container and a deliberately failing standalone task reaching `UNHEALTHY`, with ingress disabled. Subsequent workload validation reported `16/16` script success and GuardDuty coverage recovery. These tests did not demonstrate ALB integration, managed-service rollback, or multi-service scaling.
+- The private connectivity exercise covered 17 Terraform-owned endpoints and probes from EC2 and Fargate. The temporary Fargate task used the compute SG. Endpoint-matching DNS answers and hostname-verified TLS/HTTP responses established private reachability, not authenticated model inference or the canonical task-SG path. With the optional endpoint enabled, the operator reported `16/16` and a converged plan. The archived evidence is incomplete. The later regression checks did not repeat these live tests.
 
 ### Security Boundaries and Known Limitations
 
-- The baseline owns role/attachment infrastructure, not application authorization
-  policy documents. Exact attachment equality does not evaluate effective
-  permissions or policy-version changes. No default application privilege is added.
-- Native container health, ALB target health, GuardDuty coverage, and successful
-  application transactions remain independent. Health commands must exist and
-  function inside the selected image; no health probe binary is supplied.
-- Optional endpoints add network reachability for existing SG-authorized clients,
-  including the existing quarantine path. They do not provide per-service endpoint
-  isolation or custom endpoint policies, grant IAM permissions, or prove Bedrock
-  model inference. The live Fargate probe used the compute SG, not a canonical
-  application task SG. Region/service availability still requires review.
-- The maintainer explicitly deferred the additional **live task-role checks for
-  allowed and denied AWS API calls** on October 20, 2026. These checks remain
-  a qualification exception.
-- `16/16` counts workload-validator results, not every application behavior or
-  compliance certification. Existing production, retirement, encryption and
-  disaster-recovery boundaries remain unchanged. RDS recovery qualification,
-  WAF, and ALB access logs remain future work.
+- The baseline owns role/attachment infrastructure, not application authorization policy documents. Exact attachment equality does not evaluate effective permissions or policy-version changes. No default application privilege is added.
+- Native container health, ALB target health, GuardDuty coverage, and successful application transactions remain independent. Health commands must exist and function inside the selected image; no health probe binary is supplied.
+- Optional endpoints add network reachability for existing SG-authorized clients, including the existing quarantine path. They do not provide per-service endpoint isolation or custom endpoint policies, grant IAM permissions, or prove Bedrock model inference. The live Fargate probe used the compute SG, not a canonical application task SG. Region/service availability still requires review.
+- The maintainer explicitly deferred the additional **live task-role checks for allowed and denied AWS API calls** on October 20, 2026. These checks remain a qualification exception.
+- `16/16` counts workload-validator results, not every application behavior or compliance certification. Existing production, retirement, encryption and disaster-recovery boundaries remain unchanged. RDS recovery qualification, WAF, and ALB access logs remain future work.
 
 ### Migration and Usage
 
-No configuration change is required to retain the three opt-out defaults. There
-is no new state-move procedure for these features, but each deployment still
-needs its own reviewed plan; no universal no-change/replacement guarantee is made.
-Existing users selecting the dev sample's digest must review its newly configured
-health command. Enabling a check changes the task definition; removing an attached
-policy revokes that attachment, and resetting the endpoint set to `[]` removes
-the optional endpoint. Preserve opt-ins consistently across local and CI inputs.
+No configuration change is required to retain the three opt-out defaults. There is no new state-move procedure for these features, but each deployment still needs its own reviewed plan; no universal no-change/replacement guarantee is made. Existing users selecting the dev sample's digest must review its newly configured health command. Enabling a check changes the task definition; removing an attached policy revokes that attachment, and resetting the endpoint set to `[]` removes the optional endpoint. Preserve opt-ins consistently across local and CI inputs.
 
 Inside an existing service entry, independently select the needed options:
 
@@ -332,10 +189,7 @@ health_check = {
 }
 ```
 
-Replace the policy ARN with an approved existing policy in your account/partition
-and `/app/healthcheck` with a real executable shipped in your image. Exit code 0
-must indicate the health condition your application owner intends to check. A
-non-null published digest is required to materialize the service.
+Replace the policy ARN with an approved existing policy in your account/partition and `/app/healthcheck` with a real executable shipped in your image. Exit code 0 must indicate the health condition your application owner intends to check. A non-null published digest is required to materialize the service.
 
 At the workload root, independently opt into private Bedrock transport:
 
@@ -343,396 +197,113 @@ At the workload root, independently opt into private Bedrock transport:
 additional_interface_endpoint_services = ["bedrock-runtime"]
 ```
 
-For CI, set `ADDITIONAL_INTERFACE_ENDPOINT_SERVICES` to `["bedrock-runtime"]`
-where the workload `<env>-plan` GitHub Environment resolves its variables. Keep
-local inputs aligned; tfvars/explicit CLI settings can override `TF_VAR_*` values.
-See the [quickstart examples and upgrade steps](docs/quickstart.md#v1120-opt-in-configuration-and-upgrade).
+For CI, set `ADDITIONAL_INTERFACE_ENDPOINT_SERVICES` to `["bedrock-runtime"]` where the workload `<env>-plan` GitHub Environment resolves its variables. Keep local inputs aligned; tfvars/explicit CLI settings can override `TF_VAR_*` values. See the [quickstart examples and upgrade steps](docs/quickstart.md#v1120-opt-in-configuration-and-upgrade).
 
 ## v1.11.1 — Security Hardening and Operational Safeguards
 
-This release entry covers the published `v1.11.0` (`18e579f7`) through the
-reviewed implementation and production sample reset on `main` at
-`bcef1c472a6fe8b1c852be1847fbdc229975d8b3` (October 16, 2026), including
-PRs #862–#864 and #866. The maintainer explicitly retained **v1.11.1**, including
-the **breaking Identity Center interface change** below, because no external
-customers or repository consumers currently depend on those removed interfaces.
-This decision does not make the change backward compatible. The release entry
-is not proof of publication; CI success alone is not production qualification.
+This release entry covers the published `v1.11.0` (`18e579f7`) through the reviewed implementation and production sample reset on `main` at `bcef1c472a6fe8b1c852be1847fbdc229975d8b3` (October 16, 2026), including PRs #862–#864 and #866. The maintainer explicitly retained **v1.11.1**, including the **breaking Identity Center interface change** below, because no external customers or repository consumers currently depend on those removed interfaces. This decision does not make the change backward compatible. The release entry is not proof of publication; CI success alone is not production qualification.
 
 ### Hardening and Corrections
 
-- **Partition and tooling:** Standardized partition-aware ARN construction
-  across active Terraform modules and relevant validators; EC2 isolation now
-  receives the AWS partition for product-ARN verification and aborts isolation
-  with an error result if partition or Region is missing. Expanded Terraform
-  Static Analysis root coverage, enabled pinned AWS-specific TFLint rules, and
-  made Checkov JSON/JUnit report integrity a blocking check instead of relying
-  on a successful soft-fail process. Partition-aware strings do not establish
-  GovCloud or China deployment qualification. (#829, #830, #834)
-- **IAM, encryption, and networking:** Narrowed EC2 isolation, rollback,
-  IP Enrichment, and AWS Config remediation permissions. Added Firehose
-  customer-managed KMS encryption and relevant delivery permissions; protected
-  default VPC security-group ingress/egress; added incomplete S3 multipart
-  upload cleanup and RDS snapshot tag propagation. Added missing Backup/ECR
-  KMS-key tags. (#835, #843)
-- **AWS Config recording and rules:** Replaced the workload recorder's
-  selective inclusion list with `ALL_SUPPORTED_RESOURCE_TYPES`, including
-  global IAM where supported, and strengthened live recorder identity/status
-  validation. This can increase configuration-item volume and costs, and
-  deployments outside the currently qualified Region need a global-IAM
-  recording review. Removed the duplicate
-  `S3_BUCKET_LEVEL_PUBLIC_ACCESS_PROHIBITED` catalog entry while preserving
-  the separate automatic-remediation rule and configuration, which remain
-  controlled by `enable_config` independent of `enable_rules.s3_baseline`.
-  (#841, #848)
-- **Production logs and retirement:** Made centralized workload log-bucket
-  `force_destroy` dependent on environment and approved retirement posture.
-  Production normal operation uses `false`; approved Stage-1 retirement
-  changes this setting before final destruction. Added a required audit-log
-  disposition reference and validated the AWS Apply-role identity and live
-  bucket-policy deny conditions before irreversible durable cleanup and final
-  destroy. These are authorization guards, **not** WORM retention, external
-  archival, independent recovery, or proof that approved retirement preserves
-  logs. (#844, #845)
-- **Lambda and RDS monitoring:** Configured reserved concurrency for the
-  three automation Lambda functions (EC2 isolation 5, rollback 1, IP
-  enrichment 2). Enabled 60-second RDS Enhanced Monitoring through a
-  dedicated service IAM role and encrypted RDS Performance/Database Insights
-  with a dedicated rotating customer-managed KMS key. Extended the existing
-  live RDS and KMS validators to compare configuration and key status. (#846, #847)
-- **Workflow hygiene:** Applied focused Checkov/CI fixes and simplified
-  obsolete workflow definitions and naming; report integrity remains
-  mandatory while unresolved Checkov findings remain visible. Renamed the
-  control-plane exporter workflow to `export-control-plane-evidence.yml`.
-  (#837–#839)
+- **Partition and tooling:** Standardized partition-aware ARN construction across active Terraform modules and relevant validators; EC2 isolation now receives the AWS partition for product-ARN verification and aborts isolation with an error result if partition or Region is missing. Expanded Terraform Static Analysis root coverage, enabled pinned AWS-specific TFLint rules, and made Checkov JSON/JUnit report integrity a blocking check instead of relying on a successful soft-fail process. Partition-aware strings do not establish GovCloud or China deployment qualification. (#829, #830, #834)
+- **IAM, encryption, and networking:** Narrowed EC2 isolation, rollback, IP Enrichment, and AWS Config remediation permissions. Added Firehose customer-managed KMS encryption and relevant delivery permissions; protected default VPC security-group ingress/egress; added incomplete S3 multipart upload cleanup and RDS snapshot tag propagation. Added missing Backup/ECR KMS-key tags. (#835, #843)
+- **AWS Config recording and rules:** Replaced the workload recorder's selective inclusion list with `ALL_SUPPORTED_RESOURCE_TYPES`, including global IAM where supported, and strengthened live recorder identity/status validation. This can increase configuration-item volume and costs, and deployments outside the currently qualified Region need a global-IAM recording review. Removed the duplicate `S3_BUCKET_LEVEL_PUBLIC_ACCESS_PROHIBITED` catalog entry while preserving the separate automatic-remediation rule and configuration, which remain controlled by `enable_config` independent of `enable_rules.s3_baseline`. (#841, #848)
+- **Production logs and retirement:** Made centralized workload log-bucket `force_destroy` dependent on environment and approved retirement posture. Production normal operation uses `false`; approved Stage-1 retirement changes this setting before final destruction. Added a required audit-log disposition reference and validated the AWS Apply-role identity and live bucket-policy deny conditions before irreversible durable cleanup and final destroy. These are authorization guards, **not** WORM retention, external archival, independent recovery, or proof that approved retirement preserves logs. (#844, #845)
+- **Lambda and RDS monitoring:** Configured reserved concurrency for the three automation Lambda functions (EC2 isolation 5, rollback 1, IP enrichment 2). Enabled 60-second RDS Enhanced Monitoring through a dedicated service IAM role and encrypted RDS Performance/Database Insights with a dedicated rotating customer-managed KMS key. Extended the existing live RDS and KMS validators to compare configuration and key status. (#846, #847)
+- **Workflow hygiene:** Applied focused Checkov/CI fixes and simplified obsolete workflow definitions and naming; report integrity remains mandatory while unresolved Checkov findings remain visible. Renamed the control-plane exporter workflow to `export-control-plane-evidence.yml`. (#837–#839)
 
 ### Functional and Operational Changes
 
-- **Saved-plan Lambda deployment:** #855/#856 normalized all three archive resources to
-  `output_file_mode = "0644"` to avoid permission-driven ZIP hash drift. The
-  internal Plan job in `Terraform Apply` bundles the generated isolation,
-  rollback, and enrichment ZIPs with the reviewed plan and appends their SHA-256
-  hashes to its manifest. Apply verifies the manifest and restores those ZIPs
-  on its separate runner before applying the saved plan; no new plan or separate
-  Apply-side archive build is introduced. This fixes missing local ZIPs during
-  saved-plan application. (#855, #856) [#862](https://github.com/jcub-i0/anchorplane/pull/862)
-  subsequently replaced the managed archives with `data.archive_file` data sources so all
-  three ZIPs are generated during planning, including from fresh state, before
-  the workflow bundles them.
-- **Fargate runtime and application qualification:** Expose
-  `fargate_platform_version` through the workload roots and baseline; its default
-  changes from `1.4.0` to `LATEST`. The minimal HTTP fixture now runs as a non-root
-  user and declares a Docker health check. The existing OIDC image-publisher and
-  separate repository-write jobs published a digest and generated the `dev`
-  release PR; Terraform deployed the smoke-test service. Those publication,
-  scaling, health-alarm, and GuardDuty runtime capabilities predate this patch.
-  Temporary digest selection and disabled ingress were restored to the original
-  null-digest, optional-ingress sample by #861. (#835, #850, #853, #854, #861)
-- **Application base image:** [#863](https://github.com/jcub-i0/anchorplane/pull/863)
-  changed the minimal HTTP application's Alpine base image from Amazon ECR
-  Public to Docker Hub, resolving the ECR Public HTTP 429 failures encountered
-  during production image publication.
-- **Inspector/ECR validation:** Require registry-level `ENHANCED` scanning and
-  effective `CONTINUOUS_SCAN` for each managed repository when Inspector ECR is
-  enabled. Legacy `scanOnPush=false` is not treated as missing enhanced scanning.
-  Disabled Inspector and empty repository inventories do not demonstrate scan
-  coverage. This strengthens validation without changing registry ownership.
-  (#857, #858)
-- **Reproducible tooling:** Retain the existing Terraform `1.15.8`, AWS provider
-  `6.66.0`, and committed per-root provider selections; these are not new version
-  upgrades in this delta. Static analysis now pins TFLint `0.64.0`, its AWS
-  ruleset `0.49.0`, and Checkov `3.3.26`, scans the previously omitted
-  security-operations roots, and repairs Checkov parsing of existing expressions.
-  The retirement policy/role guard has focused offline regression coverage.
-  (#830, #834, #845)
+- **Saved-plan Lambda deployment:** #855/#856 normalized all three archive resources to `output_file_mode = "0644"` to avoid permission-driven ZIP hash drift. The internal Plan job in `Terraform Apply` bundles the generated isolation, rollback, and enrichment ZIPs with the reviewed plan and appends their SHA-256 hashes to its manifest. Apply verifies the manifest and restores those ZIPs on its separate runner before applying the saved plan; no new plan or separate Apply-side archive build is introduced. This fixes missing local ZIPs during saved-plan application. (#855, #856) [#862](https://github.com/jcub-i0/anchorplane/pull/862) subsequently replaced the managed archives with `data.archive_file` data sources so all three ZIPs are generated during planning, including from fresh state, before the workflow bundles them.
+- **Fargate runtime and application qualification:** Expose `fargate_platform_version` through the workload roots and baseline; its default changes from `1.4.0` to `LATEST`. The minimal HTTP fixture now runs as a non-root user and declares a Docker health check. The existing OIDC image-publisher and separate repository-write jobs published a digest and generated the `dev` release PR; Terraform deployed the smoke-test service. Those publication, scaling, health-alarm, and GuardDuty runtime capabilities predate this patch. Temporary digest selection and disabled ingress were restored to the original null-digest, optional-ingress sample by #861. (#835, #850, #853, #854, #861)
+- **Application base image:** [#863](https://github.com/jcub-i0/anchorplane/pull/863) changed the minimal HTTP application's Alpine base image from Amazon ECR Public to Docker Hub, resolving the ECR Public HTTP 429 failures encountered during production image publication.
+- **Inspector/ECR validation:** Require registry-level `ENHANCED` scanning and effective `CONTINUOUS_SCAN` for each managed repository when Inspector ECR is enabled. Legacy `scanOnPush=false` is not treated as missing enhanced scanning. Disabled Inspector and empty repository inventories do not demonstrate scan coverage. This strengthens validation without changing registry ownership. (#857, #858)
+- **Reproducible tooling:** Retain the existing Terraform `1.15.8`, AWS provider `6.66.0`, and committed per-root provider selections; these are not new version upgrades in this delta. Static analysis now pins TFLint `0.64.0`, its AWS ruleset `0.49.0`, and Checkov `3.3.26`, scans the previously omitted security-operations roots, and repairs Checkov parsing of existing expressions. The retirement policy/role guard has focused offline regression coverage. (#830, #834, #845)
 
 ### Compatibility and Migration Requirements
 
-- **Breaking Identity Center interface change (#836):** The baseline no
-  longer owns the optional `SecOps-Analyst` or `SecOps-Engineer` groups,
-  permission sets, policies, or assignments. It retains workload
-  `SecOps-Operator` and security-operations `SecOps-Administrator`; other
-  workforce access is customer-owned. Prior deployments using the optional
-  personas may plan **destructive removal of existing access**. Before
-  applying, inventory assignments, provision replacement access, remove
-  retired inputs, and review the complete Identity Center plan and downstream
-  cleanup. Removed interfaces include `enable_secops_analyst`,
-  `enable_secops_engineer`, their group-name inputs, customer-managed-policy
-  reference/path inputs, and their permission-set output keys. The Engineer
-  response policy and persona policy attachments are removed; workload log-read
-  and decrypt policies remain available for customer-owned access. Update local
-  module calls and GitHub Identity Center input objects. Workload Destroy no
-  longer performs an Identity Center cleanup plan/apply: migrate legacy
-  attachments separately before deleting workload-owned IAM policies.
-- **Existing RDS Insights key:** Switching a previously enabled database
-  to a different Insights KMS key can fail at `ModifyDBInstance` even when
-  Terraform plans an in-place update. The disposable `dev` database was
-  deliberately rebuilt; **do not infer authorization to replace an
-  existing populated staging/production database**. Plan and approve a
-  workload-specific migration or recreation before deploying this change.
-- **AWS Config catalog consolidation (#848):** Applied environments with
-  the old duplicate rule must have a reviewed plan showing deletion of
-  only the redundant managed-catalog rule, without deletion/replacement of
-  `s3_public_access_block[0]` or its remediation configuration. Removing the
-  duplicate also removes its historical Config-rule evaluations. Fresh-stack
-  CI plans do not qualify this existing-state transition.
-- **Existing resource/module callers:** Default security-group adoption clears
-  existing ingress and egress rules; inspect attachments and move dependent
-  workloads to appropriate explicit groups before applying. Direct storage-module
-  callers must provide `centralized_logs_force_destroy` and
-  `rds_performance_insights_cmk_arn`. Archive mode normalization can cause a
-  one-time archive regeneration/Lambda code update. Review Fargate `LATEST`
-  behavior and any explicit platform override rather than assuming the former
-  fixed platform selection remains in effect.
-- **Runtime limits:** Lambda concurrency reservations require account
-  quota headroom for all eight reserved executions and the required unreserved
-  pool; low-quota accounts may need a quota increase before deployment.
-  Broader AWS Config recording may change ongoing cost.
-  Workload KMS keys and centralized logs still require a separately reviewed
-  preservation strategy when operational evidence must survive retirement.
+- **Breaking Identity Center interface change (#836):** The baseline no longer owns the optional `SecOps-Analyst` or `SecOps-Engineer` groups, permission sets, policies, or assignments. It retains workload `SecOps-Operator` and security-operations `SecOps-Administrator`; other workforce access is customer-owned. Prior deployments using the optional personas may plan **destructive removal of existing access**. Before applying, inventory assignments, provision replacement access, remove retired inputs, and review the complete Identity Center plan and downstream cleanup. Removed interfaces include `enable_secops_analyst`, `enable_secops_engineer`, their group-name inputs, customer-managed-policy reference/path inputs, and their permission-set output keys. The Engineer response policy and persona policy attachments are removed; workload log-read and decrypt policies remain available for customer-owned access. Update local module calls and GitHub Identity Center input objects. Workload Destroy no longer performs an Identity Center cleanup plan/apply: migrate legacy attachments separately before deleting workload-owned IAM policies.
+- **Existing RDS Insights key:** Switching a previously enabled database to a different Insights KMS key can fail at `ModifyDBInstance` even when Terraform plans an in-place update. The disposable `dev` database was deliberately rebuilt; **do not infer authorization to replace an existing populated staging/production database**. Plan and approve a workload-specific migration or recreation before deploying this change.
+- **AWS Config catalog consolidation (#848):** Applied environments with the old duplicate rule must have a reviewed plan showing deletion of only the redundant managed-catalog rule, without deletion/replacement of `s3_public_access_block[0]` or its remediation configuration. Removing the duplicate also removes its historical Config-rule evaluations. Fresh-stack CI plans do not qualify this existing-state transition.
+- **Existing resource/module callers:** Default security-group adoption clears existing ingress and egress rules; inspect attachments and move dependent workloads to appropriate explicit groups before applying. Direct storage-module callers must provide `centralized_logs_force_destroy` and `rds_performance_insights_cmk_arn`. Archive mode normalization can cause a one-time archive regeneration/Lambda code update. Review Fargate `LATEST` behavior and any explicit platform override rather than assuming the former fixed platform selection remains in effect.
+- **Runtime limits:** Lambda concurrency reservations require account quota headroom for all eight reserved executions and the required unreserved pool; low-quota accounts may need a quota increase before deployment. Broader AWS Config recording may change ongoing cost. Workload KMS keys and centralized logs still require a separately reviewed preservation strategy when operational evidence must survive retirement.
 
 ### Validation Evidence
 
-- **Production lifecycle (October 16, 2026):**
-  [Fresh Apply run 38928131042](https://github.com/jcub-i0/anchorplane/actions/runs/38928131042)
-  at `62a0ae8107fe82abb4a5f7d10b70a175d15bbc9a` (#862) passed with
-  **312 added, 0 changed, 0 destroyed**; the Apply log confirms all three Lambda
-  ZIP checksums `OK`.
-  [Publication run 38936199393](https://github.com/jcub-i0/anchorplane/actions/runs/38936199393)
-  passed from source `de00f93fabca5f6591766c0ae63b7dc7bd0936d3` (#863), resolving
-  `sha256:b0fab9cf198b8503b1f2909f8415a0a7d947c569d578e7feefc7d9d2ceebc6a1`
-  for `tf-secure-baseline-prod-test` and generating
-  [#864](https://github.com/jcub-i0/anchorplane/pull/864).
-  [Application Apply run 38939703297](https://github.com/jcub-i0/anchorplane/actions/runs/38939703297)
-  passed at `4598219b31c9f904ec3e644523c24c699d364c15` with **21 added, 2 changed,
-  0 destroyed**.
-  [Production baseline evidence run 38942204719](https://github.com/jcub-i0/anchorplane/actions/runs/38942204719)
-  at `4598219b31c9f904ec3e644523c24c699d364c15` retained artifact
-  `baseline-validation-prod-38942204719-1` (ID `12063493033`), recording
-  **16/16 PASS, 0 failures** at **2026-10-16T17:46:25Z**, including three Fargate
-  tasks, three running GuardDuty agents, healthy runtime coverage, ALB, and
-  operational alarms.
-  [Retirement Stage 1 run 38943444739](https://github.com/jcub-i0/anchorplane/actions/runs/38943444739)
-  passed with **0 added, 5 changed, 0 destroyed**, and
-  [Destroy run 38944960317](https://github.com/jcub-i0/anchorplane/actions/runs/38944960317)
-  passed with **333 resources destroyed**, both at the same `4598219b` revision.
-  The production workload was intentionally destroyed; these results do not
-  imply active infrastructure. After retirement deleted the qualification
-  image, [#866](https://github.com/jcub-i0/anchorplane/pull/866)
-  (`3fa42a7131a5571b85641a2da4423f62899eaa3e`) restored only the production
-  sample's `image_digest` to `null`, preserving its registered service settings.
-- **Historical deployment:** [Publication run 38669309326](https://github.com/jcub-i0/anchorplane/actions/runs/38669309326)
-  generated #853 from source `78b989de47decf801e2e497dabd86f16bb299461`, selecting
-  `sha256:24a0c180dd0325ee56870c040be565e152a3bf035011ace67363009c0be526ec`
-  for `tf-secure-baseline-dev-test`.
-  [Terraform Apply run 38675095713](https://github.com/jcub-i0/anchorplane/actions/runs/38675095713)
-  succeeded on October 15 at `717823ec1a187d3a2beca9a32fc670e90ca45d45`, after
-  the ZIP-handoff fix. Its retained Apply log reports all three ZIP checksums
-  `OK` and `0 added, 0 changed, 0 destroyed`. This successful convergence run is
-  distinct from the subsequent validation revision.
-- **Retained workload evidence:** [Baseline evidence run 38680334147](https://github.com/jcub-i0/anchorplane/actions/runs/38680334147)
-  succeeded using GitHub OIDC at
-  `c3bc2e6cef839559c9cdf678bcb972890344fec8`. Artifact
-  `baseline-validation-dev-38680334147-1` records **16/16 PASS, 0 failures** at
-  **2026-10-15T04:13:47+00:00**, account `955775177042`, `us-east-1`, environment
-  `dev`, profile `development`, effective egress `nat_only`. Its logs confirm
-  one ECS service, three running application tasks with three running GuardDuty
-  agents, `AUTO_MANAGED` / `HEALTHY` ECS coverage, and `ENHANCED` /
-  `CONTINUOUS_SCAN` on the managed ECR repository. No ALB was deployed and
-  scheduled AWS Backup was disabled; the Backup-CMK check was consequently
-  skipped with a warning. RDS monitoring/Insights configuration and the Insights
-  CMK passed their checks. Script totals are not counts of behavioral tests.
-- **Separate maintainer-reported results:** The deployed qualification
-  configuration converged to a state-backed zero-change plan, and local
-  `validate-baseline.sh` passed **16/16, 0 failed**. After #861 restored
-  `image_digest = null` and the original optional ingress object, the maintainer
-  separately confirmed intended local cleanup, another no-change plan, and
-  passing local validation before beginning intentional dev teardown. Those
-  local confirmations have no separate timestamped artifact identified here;
-  they are not the three-task evidence above or post-destruction plans. The
-  restored canonical registration preserves ECR derivation but selects no image
-  to deploy. Teardown does not invalidate historical qualification or imply
-  those AWS resources remain active.
-- **Config transition evidence:** The maintainer reported successful deployment
-  reconciliation and later zero-change planning. Source preserves the separate
-  remediation rule/configuration; the retained baseline report does not prove
-  the exact deleted rule identity or execution of automatic remediation.
-  Earlier SSM remediation success reported in [#835](https://github.com/jcub-i0/anchorplane/pull/835)
-  (October 10, execution `a211cbca-2b60-4455-aa84-17cb5f2c622d`) retains that
-  original provenance, not final-candidate retest status.
-- **Static analysis:** [Candidate scan 38682111443](https://github.com/jcub-i0/anchorplane/actions/runs/38682111443)
-  at `dc16feeb912c03c6eb3413a34654ffae1284674b` and
-  [main scan 38681959140](https://github.com/jcub-i0/anchorplane/actions/runs/38681959140)
-  at `4aac66a71153d5afa2c70a568f1d46fdcef8dd48`, both October 15, retained
-  matching Checkov `3.3.26` results in `ci-evidence`,
-  `repository/checkov.json`: Terraform **915 passed / 23 failed / 29 skipped**
-  (16 distinct failing check IDs); GitHub Actions **765 / 0 / 7**; Dockerfile
-  **24 / 0 / 0**; **zero parsing errors** in each framework. These are dated
-  scan snapshots, not a claim of zero security findings. JSON/JUnit report
-  integrity is independently enforced while Checkov uses `--soft-fail`.
+- **Production lifecycle (October 16, 2026):** [Fresh Apply run 38928131042](https://github.com/jcub-i0/anchorplane/actions/runs/38928131042) at `62a0ae8107fe82abb4a5f7d10b70a175d15bbc9a` (#862) passed with **312 added, 0 changed, 0 destroyed**; the Apply log confirms all three Lambda ZIP checksums `OK`. [Publication run 38936199393](https://github.com/jcub-i0/anchorplane/actions/runs/38936199393) passed from source `de00f93fabca5f6591766c0ae63b7dc7bd0936d3` (#863), resolving `sha256:b0fab9cf198b8503b1f2909f8415a0a7d947c569d578e7feefc7d9d2ceebc6a1` for `tf-secure-baseline-prod-test` and generating [#864](https://github.com/jcub-i0/anchorplane/pull/864). [Application Apply run 38939703297](https://github.com/jcub-i0/anchorplane/actions/runs/38939703297) passed at `4598219b31c9f904ec3e644523c24c699d364c15` with **21 added, 2 changed, 0 destroyed**. [Production baseline evidence run 38942204719](https://github.com/jcub-i0/anchorplane/actions/runs/38942204719) at `4598219b31c9f904ec3e644523c24c699d364c15` retained artifact `baseline-validation-prod-38942204719-1` (ID `12063493033`), recording **16/16 PASS, 0 failures** at **2026-10-16T17:46:25Z**, including three Fargate tasks, three running GuardDuty agents, healthy runtime coverage, ALB, and operational alarms. [Retirement Stage 1 run 38943444739](https://github.com/jcub-i0/anchorplane/actions/runs/38943444739) passed with **0 added, 5 changed, 0 destroyed**, and [Destroy run 38944960317](https://github.com/jcub-i0/anchorplane/actions/runs/38944960317) passed with **333 resources destroyed**, both at the same `4598219b` revision. The production workload was intentionally destroyed; these results do not imply active infrastructure. After retirement deleted the qualification image, [#866](https://github.com/jcub-i0/anchorplane/pull/866) (`3fa42a7131a5571b85641a2da4423f62899eaa3e`) restored only the production sample's `image_digest` to `null`, preserving its registered service settings.
+- **Historical deployment:** [Publication run 38669309326](https://github.com/jcub-i0/anchorplane/actions/runs/38669309326) generated #853 from source `78b989de47decf801e2e497dabd86f16bb299461`, selecting `sha256:24a0c180dd0325ee56870c040be565e152a3bf035011ace67363009c0be526ec` for `tf-secure-baseline-dev-test`. [Terraform Apply run 38675095713](https://github.com/jcub-i0/anchorplane/actions/runs/38675095713) succeeded on October 15 at `717823ec1a187d3a2beca9a32fc670e90ca45d45`, after the ZIP-handoff fix. Its retained Apply log reports all three ZIP checksums `OK` and `0 added, 0 changed, 0 destroyed`. This successful convergence run is distinct from the subsequent validation revision.
+- **Retained workload evidence:** [Baseline evidence run 38680334147](https://github.com/jcub-i0/anchorplane/actions/runs/38680334147) succeeded using GitHub OIDC at `c3bc2e6cef839559c9cdf678bcb972890344fec8`. Artifact `baseline-validation-dev-38680334147-1` records **16/16 PASS, 0 failures** at **2026-10-15T04:13:47+00:00**, account `955775177042`, `us-east-1`, environment `dev`, profile `development`, effective egress `nat_only`. Its logs confirm one ECS service, three running application tasks with three running GuardDuty agents, `AUTO_MANAGED` / `HEALTHY` ECS coverage, and `ENHANCED` / `CONTINUOUS_SCAN` on the managed ECR repository. No ALB was deployed and scheduled AWS Backup was disabled; the Backup-CMK check was consequently skipped with a warning. RDS monitoring/Insights configuration and the Insights CMK passed their checks. Script totals are not counts of behavioral tests.
+- **Separate maintainer-reported results:** The deployed qualification configuration converged to a state-backed zero-change plan, and local `validate-baseline.sh` passed **16/16, 0 failed**. After #861 restored `image_digest = null` and the original optional ingress object, the maintainer separately confirmed intended local cleanup, another no-change plan, and passing local validation before beginning intentional dev teardown. Those local confirmations have no separate timestamped artifact identified here; they are not the three-task evidence above or post-destruction plans. The restored canonical registration preserves ECR derivation but selects no image to deploy. Teardown does not invalidate historical qualification or imply those AWS resources remain active.
+- **Config transition evidence:** The maintainer reported successful deployment reconciliation and later zero-change planning. Source preserves the separate remediation rule/configuration; the retained baseline report does not prove the exact deleted rule identity or execution of automatic remediation. Earlier SSM remediation success reported in [#835](https://github.com/jcub-i0/anchorplane/pull/835) (October 10, execution `a211cbca-2b60-4455-aa84-17cb5f2c622d`) retains that original provenance, not final-candidate retest status.
+- **Static analysis:** [Candidate scan 38682111443](https://github.com/jcub-i0/anchorplane/actions/runs/38682111443) at `dc16feeb912c03c6eb3413a34654ffae1284674b` and [main scan 38681959140](https://github.com/jcub-i0/anchorplane/actions/runs/38681959140) at `4aac66a71153d5afa2c70a568f1d46fdcef8dd48`, both October 15, retained matching Checkov `3.3.26` results in `ci-evidence`, `repository/checkov.json`: Terraform **915 passed / 23 failed / 29 skipped** (16 distinct failing check IDs); GitHub Actions **765 / 0 / 7**; Dockerfile **24 / 0 / 0**; **zero parsing errors** in each framework. These are dated scan snapshots, not a claim of zero security findings. JSON/JUnit report integrity is independently enforced while Checkov uses `--soft-fail`.
 
 ### Known Limitations and Deferred Work
 
-- **Resource-local scanner exceptions:** `CKV_AWS_163` reflects Inspector
-  enhanced scanning rather than legacy repository scan-on-push; the retained
-  dev evidence verifies effective coverage. `CKV_AWS_378` documents HTTPS
-  termination at the ALB with HTTP to private Fargate targets, **not end-to-end
-  TLS**. `CKV_AWS_117` documents IP Enrichment outside the customer VPC for public
-  AbuseIPDB HTTPS access without private-resource dependencies; that egress
-  bypasses VPC Network Firewall. Other local exceptions cover existing Lambda
-  async failure destinations/separate EventBridge DLQs (`CKV_AWS_116`),
-  cross-module Flow Logs, centrally governed GuardDuty, the intentionally unused
-  quarantine SG, configurable Container Insights/Fargate values, and disabled
-  minimal-profile Config recording. Workflow dispatch exceptions retain
-  operator/evidence inputs. Skips do not establish runtime effectiveness.
-- **Remaining findings:** [#688](https://github.com/jcub-i0/anchorplane/issues/688)
-  remains open for WAF, ALB access logs, RDS query logging/IAM authentication,
-  secret rotation, Lambda code signing, S3 access logs/notifications/replication,
-  CloudTrail SNS, Network Firewall CMKs, and outstanding KMS-policy/AZ-discovery
-  findings. The maintainer deferred broader remediation to separately scoped
-  work; deferral is neither remediation nor blanket security-risk acceptance.
-  Encryption, secret storage, and scanning do not rotate credentials or remediate
-  vulnerabilities automatically. No bulk suppressions are introduced here.
-- **Qualification limits:** The dev `nat_only` run does not retest production
-  three-AZ topology, RDS failover, AWS Backup Restore Testing execution,
-  production retirement/durable cleanup, Network Firewall egress, or optional
-  ALB ingress. Historical tests retain their original revision/configuration.
-  The separate October 16 production lifecycle above qualifies application
-  publication/deployment, retained live validation, retirement, and destroy;
-  it does not establish RDS failover, completed AWS Backup Restore Testing,
-  or additional behavioral tests not recorded here.
-  Neither these results nor the configured controls establish zero residual
-  risk, immutable retention, guaranteed recovery, or SOC 2 / ISO 27001
-  certification. Scope decisions are tracked in
-  [#840](https://github.com/jcub-i0/anchorplane/issues/840).
+- **Resource-local scanner exceptions:** `CKV_AWS_163` reflects Inspector enhanced scanning rather than legacy repository scan-on-push; the retained dev evidence verifies effective coverage. `CKV_AWS_378` documents HTTPS termination at the ALB with HTTP to private Fargate targets, **not end-to-end TLS**. `CKV_AWS_117` documents IP Enrichment outside the customer VPC for public AbuseIPDB HTTPS access without private-resource dependencies; that egress bypasses VPC Network Firewall. Other local exceptions cover existing Lambda async failure destinations/separate EventBridge DLQs (`CKV_AWS_116`), cross-module Flow Logs, centrally governed GuardDuty, the intentionally unused quarantine SG, configurable Container Insights/Fargate values, and disabled minimal-profile Config recording. Workflow dispatch exceptions retain operator/evidence inputs. Skips do not establish runtime effectiveness.
+- **Remaining findings:** [#688](https://github.com/jcub-i0/anchorplane/issues/688) remains open for WAF, ALB access logs, RDS query logging/IAM authentication, secret rotation, Lambda code signing, S3 access logs/notifications/replication, CloudTrail SNS, Network Firewall CMKs, and outstanding KMS-policy/AZ-discovery findings. The maintainer deferred broader remediation to separately scoped work; deferral is neither remediation nor blanket security-risk acceptance. Encryption, secret storage, and scanning do not rotate credentials or remediate vulnerabilities automatically. No bulk suppressions are introduced here.
+- **Qualification limits:** The dev `nat_only` run does not retest production three-AZ topology, RDS failover, AWS Backup Restore Testing execution, production retirement/durable cleanup, Network Firewall egress, or optional ALB ingress. Historical tests retain their original revision/configuration. The separate October 16 production lifecycle above qualifies application publication/deployment, retained live validation, retirement, and destroy; it does not establish RDS failover, completed AWS Backup Restore Testing, or additional behavioral tests not recorded here. Neither these results nor the configured controls establish zero residual risk, immutable retention, guaranteed recovery, or SOC 2 / ISO 27001 certification. Scope decisions are tracked in [#840](https://github.com/jcub-i0/anchorplane/issues/840).
 
 ## v1.11.0 — Production Resilience and Operator Contracts
 
-This section records the implemented changes since `v1.10.0` and their
-documentation reconciliation. Earlier behavioral qualifications and new
-configuration-level checks retain their own test revisions, inputs, and evidence.
+This section records the implemented changes since `v1.10.0` and their documentation reconciliation. Earlier behavioral qualifications and new configuration-level checks retain their own test revisions, inputs, and evidence.
 
 ### Networking and Region Authority
 
-- Added production-default three-AZ topology, retaining two-AZ defaults for the other
-  profiles and requiring complete explicit subnet families for additional AZs.
-- Separated ingress-public subnets for the ALB from egress-public subnets for NAT,
-  preserving the VPC-local ingress path and same-AZ inspected compute return routes.
-- Added canonical IPv4 `/16` workload CIDR validation and derived `/24` subnet families.
-  Explicit subnet overrides must contain the seven required families and match the
-  selected AZ inventory without overlaps.
-- Made workload `primary_region` agree with the AWS provider and constrained explicit
-  AZs to the discovered standard AZ inventory. State-resource `state_region` remains
-  distinct from service Region and literal S3 backend `region`.
-- Extended resource-backed topology outputs and exact networking/endpoint comparisons.
-  Region-authoritative configuration is not evidence of cross-Region recovery.
+- Added production-default three-AZ topology, retaining two-AZ defaults for the other profiles and requiring complete explicit subnet families for additional AZs.
+- Separated ingress-public subnets for the ALB from egress-public subnets for NAT, preserving the VPC-local ingress path and same-AZ inspected compute return routes.
+- Added canonical IPv4 `/16` workload CIDR validation and derived `/24` subnet families. Explicit subnet overrides must contain the seven required families and match the selected AZ inventory without overlaps.
+- Made workload `primary_region` agree with the AWS provider and constrained explicit AZs to the discovered standard AZ inventory. State-resource `state_region` remains distinct from service Region and literal S3 backend `region`.
+- Extended resource-backed topology outputs and exact networking/endpoint comparisons. Region-authoritative configuration is not evidence of cross-Region recovery.
 
-Sources: [baseline inputs](baseline/variables.tf), [derived settings](baseline/locals.tf),
-[composition](baseline/main.tf), [outputs](baseline/outputs.tf), and
-[networking validation](scripts/validation/validate-networking.sh).
+Sources: [baseline inputs](baseline/variables.tf), [derived settings](baseline/locals.tf), [composition](baseline/main.tf), [outputs](baseline/outputs.tf), and [networking validation](scripts/validation/validate-networking.sh).
 
 ### Availability, Backups, and Restore Testing
 
-- Enforced RDS Multi-AZ for production while retaining the PostgreSQL DB-instance
-  resource model. Production normal-operation deletion protection, final-snapshot
-  requirements, and automated-backup retention are explicit lifecycle settings.
-- Added normal-operation production ECS capacity requirements: at least two fixed
-  tasks or an autoscaling minimum of two, with explicit AZ rebalancing and a retirement
-  exception. Three-AZ networking does not independently prove task distribution.
-- Added profile-derived ALB/firewall deletion protection, ECR/ECS force-delete settings,
-  and Backup-vault force-destroy settings. Workload logs and KMS keys do not gain
-  equivalent preservation guarantees from the production profile.
-- Added AWS Backup Restore Testing for the exact managed RDS instance when production
-  scheduled backup is enabled. The selection uses eligible snapshots from the workload
-  vault and private Single-AZ temporary restore metadata.
-- Expanded Backup validation to compare RDS resilience and Backup/Restore Testing
-  configuration and report restore execution, application-validation, and cleanup
-  status separately. No application-data validation handler is supplied by the Backup
-  module, and some warning outcomes can coexist with a passing validator.
-- Production scheduled backup remains an overridable default: explicit
-  `backup_enabled=false` disables its plan/selection and profile-derived Restore
-  Testing. RDS-native automated backups are a separate configuration.
+- Enforced RDS Multi-AZ for production while retaining the PostgreSQL DB-instance resource model. Production normal-operation deletion protection, final-snapshot requirements, and automated-backup retention are explicit lifecycle settings.
+- Added normal-operation production ECS capacity requirements: at least two fixed tasks or an autoscaling minimum of two, with explicit AZ rebalancing and a retirement exception. Three-AZ networking does not independently prove task distribution.
+- Added profile-derived ALB/firewall deletion protection, ECR/ECS force-delete settings, and Backup-vault force-destroy settings. Workload logs and KMS keys do not gain equivalent preservation guarantees from the production profile.
+- Added AWS Backup Restore Testing for the exact managed RDS instance when production scheduled backup is enabled. The selection uses eligible snapshots from the workload vault and private Single-AZ temporary restore metadata.
+- Expanded Backup validation to compare RDS resilience and Backup/Restore Testing configuration and report restore execution, application-validation, and cleanup status separately. No application-data validation handler is supplied by the Backup module, and some warning outcomes can coexist with a passing validator.
+- Production scheduled backup remains an overridable default: explicit `backup_enabled=false` disables its plan/selection and profile-derived Restore Testing. RDS-native automated backups are a separate configuration.
 
-Sources: [profile and lifecycle derivation](baseline/locals.tf),
-[storage](modules/storage/main.tf), [backup resources](modules/backup/main.tf), and
-[Backup validator](scripts/validation/validate-backup.sh).
+Sources: [profile and lifecycle derivation](baseline/locals.tf), [storage](modules/storage/main.tf), [backup resources](modules/backup/main.tf), and [Backup validator](scripts/validation/validate-backup.sh).
 
 ### Staged Production Retirement
 
-- Added `production_retirement_mode` and a reviewed Stage-1 transition that derives
-  zero ECS capacity while relaxing only the selected deletion protections.
-- Added exact Stage-1 plan validation, retirement readiness checks, and separately
-  authorized durable-data cleanup before saved-plan workload destruction.
-- Kept production ECR/ECS force deletion and Backup-vault force destruction disabled.
-  Durable cleanup is an explicit operation, not an implicit force-delete setting.
-- Preserved separately planned and approved Identity Center cleanup before final
-  workload-destroy approval. Rejecting a later gate does not undo earlier cleanup.
-- The complete durable-cleanup path is `prod`-only and re-inventories at execution;
-  its inventory is not an immutable item manifest replayed at cleanup time.
+- Added `production_retirement_mode` and a reviewed Stage-1 transition that derives zero ECS capacity while relaxing only the selected deletion protections.
+- Added exact Stage-1 plan validation, retirement readiness checks, and separately authorized durable-data cleanup before saved-plan workload destruction.
+- Kept production ECR/ECS force deletion and Backup-vault force destruction disabled. Durable cleanup is an explicit operation, not an implicit force-delete setting.
+- Preserved separately planned and approved Identity Center cleanup before final workload-destroy approval. Rejecting a later gate does not undo earlier cleanup.
+- The complete durable-cleanup path is `prod`-only and re-inventories at execution; its inventory is not an immutable item manifest replayed at cleanup time.
 
-Sources: [retirement procedure](docs/production-retirement.md),
-[Destroy workflow](.github/workflows/terraform-destroy.yml),
-[Stage-1 plan validator](scripts/deployment/validate-production-retirement-plan.sh), and
-[readiness validator](scripts/deployment/validate-retirement-readiness.sh).
+Sources: [retirement procedure](docs/production-retirement.md), [Destroy workflow](.github/workflows/terraform-destroy.yml), [Stage-1 plan validator](scripts/deployment/validate-production-retirement-plan.sh), and [readiness validator](scripts/deployment/validate-retirement-readiness.sh).
 
 ### Publication, Tooling, and Distribution Defaults
 
-- Replaced explicit ECR `docker login` in publication with the Amazon ECR Docker
-  credential helper, a temporary push-only Docker configuration, disabled helper
-  token-file caching, and cleanup handling. The workflow supplies the helper.
-- Standardized workflow Terraform CLI selection and committed per-root dependency
-  locks for reproducible initialization. External service behavior and most-recent
-  AMI selection remain separate sources of change.
-- Reset the production sample service to `image_digest=null`, retaining registration
-  and its required ECR repository without selecting a qualification image for deployment.
+- Replaced explicit ECR `docker login` in publication with the Amazon ECR Docker credential helper, a temporary push-only Docker configuration, disabled helper token-file caching, and cleanup handling. The workflow supplies the helper.
+- Standardized workflow Terraform CLI selection and committed per-root dependency locks for reproducible initialization. External service behavior and most-recent AMI selection remain separate sources of change.
+- Reset the production sample service to `image_digest=null`, retaining registration and its required ECR repository without selecting a qualification image for deployment.
 
-Sources: [publication script](scripts/deployment/deploy-application.sh),
-[publication workflow](.github/workflows/deploy-application.yml),
-[Plan workflow](.github/workflows/terraform-plan.yml), and
-[production workload configuration](environments/prod/container-workloads.auto.tfvars.json).
+Sources: [publication script](scripts/deployment/deploy-application.sh), [publication workflow](.github/workflows/deploy-application.yml), [Plan workflow](.github/workflows/terraform-plan.yml), and [production workload configuration](environments/prod/container-workloads.auto.tfvars.json).
 
 ### Operator Rollback Authorization
 
-- Corrected the workload Operator's IAM Identity Center EventBridge ARN to
-  derive the same `<cloud_name>-<environment>-secops-bus` name as workload
-  automation; the Identity Center root now accepts `cloud_name` with a `tf-secure-baseline` default.
-- Scoped the `custom.rollback` EventBridge bus-policy Allow to matching
-  `AWSReservedSSO_SecOps-Operator-<environment>_*` IAM role ARNs (including
-  their generated suffixes) and explicitly denied publication by other
-  principals for that source. Separate `aws.securityhub` forwarding remains.
-- Development testing reported an explicit resource-policy denial for an
-  unauthorized IAM user and a successful rollback submitted through an IAM
-  Identity Center `SecOps-Operator-dev` session. This point-in-time dev
-  result does not qualify staging or production; retain individual run evidence.
-- The handler still treats `approved_by` and `ticket_id` as caller-supplied
-  metadata, not an independently authenticated approval check.
+- Corrected the workload Operator's IAM Identity Center EventBridge ARN to derive the same `<cloud_name>-<environment>-secops-bus` name as workload automation; the Identity Center root now accepts `cloud_name` with a `tf-secure-baseline` default.
+- Scoped the `custom.rollback` EventBridge bus-policy Allow to matching `AWSReservedSSO_SecOps-Operator-<environment>_*` IAM role ARNs (including their generated suffixes) and explicitly denied publication by other principals for that source. Separate `aws.securityhub` forwarding remains.
+- Development testing reported an explicit resource-policy denial for an unauthorized IAM user and a successful rollback submitted through an IAM Identity Center `SecOps-Operator-dev` session. This point-in-time dev result does not qualify staging or production; retain individual run evidence.
+- The handler still treats `approved_by` and `ticket_id` as caller-supplied metadata, not an independently authenticated approval check.
 
-Sources: [Identity Center caller](bootstrap/control_plane/identity_center/main.tf),
-[EventBridge bus policy](modules/automation/main.tf),
-[rollback handler](modules/automation/lambda/ec2_rollback.py), and
-[manual test guide](docs/lambda_tests/ec2_rollback.md).
+Sources: [Identity Center caller](bootstrap/control_plane/identity_center/main.tf), [EventBridge bus policy](modules/automation/main.tf), [rollback handler](modules/automation/lambda/ec2_rollback.py), and [manual test guide](docs/lambda_tests/ec2_rollback.md).
 
 ### Documentation and Evidence Boundaries
 
-- Reconciled deployment, state, retirement, module, validation, response-test, adoption,
-  and assurance references with implemented interfaces and operational boundaries.
-- Distinguished source configuration, point-in-time assertions, behavioral exercises,
-  and ongoing operating evidence. Earlier qualification retains its original run and
-  input provenance; it is not relabeled as testing performed during documentation work.
-- Corrected claims of immutable workload logging, universal least privilege,
-  authenticated rollback approval, complete DLQ coverage, and production-wide key
-  destruction guards. Recording those limitations does not repair or accept them.
-- Removed the superseded planning document and replaced root release narration with
-  behavior-based guidance. Earlier entries describe the scope of their respective releases.
-- Clarified private vulnerability reporting without inventing contact information,
-  response deadlines, or support guarantees. Existing license terms and ownership
-  notices are not amended by this documentation work.
+- Reconciled deployment, state, retirement, module, validation, response-test, adoption, and assurance references with implemented interfaces and operational boundaries.
+- Distinguished source configuration, point-in-time assertions, behavioral exercises, and ongoing operating evidence. Earlier qualification retains its original run and input provenance; it is not relabeled as testing performed during documentation work.
+- Corrected claims of immutable workload logging, universal least privilege, authenticated rollback approval, complete DLQ coverage, and production-wide key destruction guards. Recording those limitations does not repair or accept them.
+- Removed the superseded planning document and replaced root release narration with behavior-based guidance. Earlier entries describe the scope of their respective releases.
+- Clarified private vulnerability reporting without inventing contact information, response deadlines, or support guarantees. Existing license terms and ownership notices are not amended by this documentation work.
 
-The maintained [validation reference](scripts/validation/README.md),
-[evidence guide](docs/assurance/validation-evidence-guide.md), and
-[control narratives](docs/assurance/control-narratives.md) identify what each check
-can establish. The validation architecture retains four layers, with sixteen child scripts in
-the workload-baseline layer; counts are not an assurance opinion.
+The maintained [validation reference](scripts/validation/README.md), [evidence guide](docs/assurance/validation-evidence-guide.md), and [control narratives](docs/assurance/control-narratives.md) identify what each check can establish. The validation architecture retains four layers, with sixteen child scripts in the workload-baseline layer; counts are not an assurance opinion.
 
 ## v1.10.0 — ECS Runtime Security
 
@@ -760,8 +331,7 @@ v1.10.0 extends the ECS/Fargate platform with GuardDuty Runtime Monitoring, depl
   - `ecr:BatchGetImage`.
 - Added a default-bus EventBridge rule for both:
   - `GuardDuty Runtime Protection Unhealthy`; and
-  - `GuardDuty Runtime Protection Healthy`
-  ECS coverage-state events.
+  - `GuardDuty Runtime Protection Healthy` ECS coverage-state events.
 - Added the GuardDuty coverage target to the existing SecOps SNS topic with:
   - the shared security-notification EventBridge DLQ;
   - three retry attempts;
@@ -1110,10 +680,8 @@ This update hardens EC2 provisioning, boot-time vulnerability remediation, and a
   - waits for package-manager locks and retries transient repository failures;
   - forces IPv4 for APT operations in the IPv4-only workload network;
   - treats any incomplete APT metadata refresh as a provisioning failure;
-  - performs a noninteractive `dist-upgrade` before installing required
-    bootstrap packages; and
-  - records relevant package versions and reboot-required state in the instance
-    bootstrap log.
+  - performs a noninteractive `dist-upgrade` before installing required bootstrap packages; and
+  - records relevant package versions and reboot-required state in the instance bootstrap log.
 - Added `user_data_replace_on_change = true` so EC2 instances are replaced when their bootstrap configuration changes.
 - Added a compute security-policy readiness object from the standalone `security_policy` module and passed it directly into `compute`.
 - Added a `terraform_data` dependency bridge so EC2 instances wait for required security-group rules, including public HTTPS egress when enabled, before launching and executing cloud-init.
@@ -1165,11 +733,9 @@ This release completes the workload CI/CD integration (for now) by moving baseli
 ### Added
 
 - Added a plan-first `Terraform Apply` workflow that:
-  - generates the workload plan through the matching `*-plan` GitHub
-    environment and GitHub Plan role;
+  - generates the workload plan through the matching `*-plan` GitHub environment and GitHub Plan role;
   - publishes readable plan output before deployment approval;
-  - uploads the binary plan, readable plan, checksum, and workflow metadata as
-    a short-lived artifact;
+  - uploads the binary plan, readable plan, checksum, and workflow metadata as a short-lived artifact;
   - waits for approval on the protected workload Apply environment; and
   - downloads, verifies, and applies the exact saved plan after approval.
 - Added optional post-baseline workload-account reconciliation to the `Terraform Apply` workflow.
