@@ -130,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover \
-            -s tests/fixtures/deployment/postgres-canary-app/tests \
+            -s applications/fixtures/postgres-canary-app/tests \
             -p 'test_*.py' -v
 
       - name: Test ALB access logging runtime checks

@@ -60,7 +60,7 @@ Compare the cluster, VPC, subnets, endpoint group, S3 prefix list, repository, l
 
 ## Publish the HTTP image
 
-Use an authorized dev publisher and a clean checkout of the reviewed [HTTP image](../../../tests/fixtures/deployment/minimal-http-app/Dockerfile). The [local publisher](../../../scripts/deployment/README.md#publish-locally) uses `http-<commit>` here so the jobs can keep `sha-<commit>` in the same immutable repository. If the tag exists, verify the original publication and digest before reuse.
+Use an authorized dev publisher and a clean checkout of the reviewed [HTTP image](../../fixtures/minimal-http-app/Dockerfile). The [local publisher](../../../scripts/deployment/README.md#publish-locally) uses `http-<commit>` here so the jobs can keep `sha-<commit>` in the same immutable repository. If the tag exists, verify the original publication and digest before reuse.
 
 <details>
 <summary>Publish and verify the HTTP image</summary>
@@ -77,7 +77,7 @@ scripts/deployment/deploy-application.sh publish \
   --environment dev --service synthetic-http --repository-name synthetic \
   --cloud-name "${prefix%-dev}" --region "$region" \
   --expected-account-id "$DEV_ACCOUNT_ID" \
-  --build-context tests/fixtures/deployment/minimal-http-app \
+  --build-context applications/fixtures/minimal-http-app \
   --platform linux/amd64 --image-tag "$http_tag" \
   --metadata-file "$publication/http.json"
 

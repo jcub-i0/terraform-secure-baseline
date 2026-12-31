@@ -791,6 +791,7 @@ Review environment-specific usage and AWS pricing before treating the default pr
 bootstrap/       account, state, Organizations, Identity Center, and security-operations roots
 environments/    dev, staging, and prod workload roots
 applications/    independently deployed application roots and image sources
+  fixtures/      minimal HTTP and PostgreSQL canary deployment fixtures
 modules/         reusable infrastructure modules
 scripts/         bootstrap, deployment, and validation tooling
 docs/            architecture, adoption, validation, assurance, and runtime design
