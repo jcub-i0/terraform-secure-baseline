@@ -19,7 +19,9 @@ Use this checklist after [deployment](quickstart.md). Start with the evidence fo
 
 ### Select one account
 
-Use Bash from the repository root. Start a fresh shell for each account. Replace the example profile, account ID and service Region with approved values. Use `control-plane`, `security-operations`, `dev`, `staging` or `prod` for `ENVIRONMENT`. A local profile name can differ from the target.
+For routine local checks, use an [IAM Identity Center profile](quickstart.md#sign-in-with-iam-identity-center) authorized for the task. Start a fresh Bash shell at the repository root for each account and clear conflicting AWS credentials. Replace the example profile and service Region with approved values. Obtain the expected account ID independently.
+
+Use `control-plane`, `security-operations`, `dev`, `staging` or `prod` for `ENVIRONMENT`. The profile name can differ from the target. In GitHub Actions, skip the local sign-in steps, leave `AWS_PROFILE` unset and omit named-profile arguments so the workflow uses OIDC credentials.
 
 ```bash
 export AWS_PAGER=""
@@ -31,12 +33,15 @@ export AWS_DEFAULT_REGION="$AWS_REGION"
 export CLOUD_NAME="anchorplane"
 export NAME_PREFIX="$CLOUD_NAME-$ENVIRONMENT"
 
-caller=$(aws sts get-caller-identity --query Account --output text) || exit 1
-[[ "$caller" == "$EXPECTED_ACCOUNT_ID" ]] || { echo "Wrong AWS account" >&2; exit 1; }
-aws sts get-caller-identity --query '{Account:Account,Arn:Arn}'
+aws sso login --profile "$AWS_PROFILE" || exit 1
+caller=$(aws sts get-caller-identity --output json) || exit 1
+jq -e --arg id "$EXPECTED_ACCOUNT_ID" 'select(.Account == $id) | {Account,Arn}' <<< "$caller" || {
+  echo "Wrong AWS account" >&2
+  exit 1
+}
 ```
 
-Confirm the caller ARN as well as the account. In GitHub Actions, leave `AWS_PROFILE` unset and omit named-profile arguments so the OIDC credentials are used. Change `NAME_PREFIX` only for a deployment with a different naming convention.
+For direct Identity Center access, check that the assumed role in `Arn` matches the approved `AWSReservedSSO_<permission-set>_<suffix>` role. **Stop if the account or role differs from the approved target.** Change `NAME_PREFIX` only for a deployment with a different naming convention.
 
 | Scope | Region source |
 | --- | --- |

@@ -12,6 +12,8 @@ Anchorplane is a Terraform foundation for SaaS teams handling sensitive data on 
 
 The reference architecture uses five AWS accounts. `control-plane` manages AWS Organizations and IAM Identity Center assignments. `security-operations` administers GuardDuty and Security Hub policies when enabled. Each workload account (`dev`, `staging` and `prod`) runs its own foundation in one Region, with local logging, monitoring and incident response.
 
+**Use [IAM Identity Center](docs/quickstart.md#sign-in-with-iam-identity-center) for routine human access.** Sign in to the AWS console through the AWS access portal. For the AWS CLI and local Terraform, use a named profile that obtains temporary credentials for your assigned role. GitHub Actions assumes separate roles through OIDC.
+
 Each Terraform resource has [one state owner](docs/design-principles.md#27-application-agnostic-saas-hosting). Deploy the layers in this order.
 
 | Layer | What it manages |

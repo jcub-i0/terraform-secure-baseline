@@ -17,7 +17,7 @@ Already deployed? Keep the selected revision, backend and effective inputs until
 
 - Confirm [authorization](../LICENSE) and administrative access to five AWS accounts. Use `control-plane` for Organizations management, `security-operations` for delegated administration, and `dev`, `staging` and `prod` for workloads.
 - Verify account names, IDs, active membership and the IAM Identity Center instance Region. The account owner handles account creation, invitations and OU moves.
-- Use an approved AWS profile per account. Federated or assumed-role access works. Keep independent administrative access throughout bootstrap. Never use root access keys.
+- Use [IAM Identity Center](#sign-in-with-iam-identity-center) for routine human access. Keep independent administrative access throughout bootstrap. Never use root access keys.
 - Install Bash, Git, `jq`, AWS CLI v2 and Terraform `1.17.3`. Image publication also uses Docker and `docker-credential-ecr-login`.
 - Keep each root's committed lockfile. Bootstrap and workload roots use AWS `6.75.0`. Workloads also lock Random `3.9.1`, Time `0.14.2` and Archive `2.8.1`.
 
@@ -37,6 +37,30 @@ For a new deployment, review the [latest official stable release](https://github
 ```
 
 Record the tag and commit. Run the remaining examples from the repository root using that revision's documentation.
+
+### Sign in with IAM Identity Center
+
+For console access, sign in to your organization's AWS access portal and select the target account and approved role. For the AWS CLI and local Terraform, use a named profile for each account and permission set you need. The profile supplies temporary role credentials without long-lived access keys.
+
+**Initial bootstrap.** Start with an approved administrative role in the management account. Your organization provides that access. The [Identity Center root](../bootstrap/control_plane/identity_center/README.md) manages assignments only in the workload and security operations accounts.
+
+**Configure a profile once.** If you already have an approved profile, reuse it. Otherwise, follow the [AWS CLI v2 wizard](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html). This example names the management account profile `control-plane`.
+
+```bash
+aws configure sso --profile control-plane
+```
+
+Enter the SSO session name, access portal start URL and Identity Center Region. Choose the account and assigned role for the task. Set the default CLI Region to the service Region, which can differ from the Identity Center Region.
+
+**Start a session.** In a fresh shell without conflicting AWS credentials, select the profile and sign in. Repeat the login when the session expires.
+
+```bash
+export AWS_PROFILE="control-plane"
+aws sso login --profile "$AWS_PROFILE" || exit 1
+aws sts get-caller-identity --query '{Account:Account,Arn:Arn}' --output json || exit 1
+```
+
+[Verify the account and assumed role](validation-checklist.md#select-one-account) before running Terraform in the same shell. Repeat for each target account using its own profile.
 
 ### GitHub OIDC prerequisites
 

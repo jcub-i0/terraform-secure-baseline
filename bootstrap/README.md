@@ -12,7 +12,9 @@ Start in the [control plane](control_plane/README.md), configure [security opera
 
 ## Before you start
 
-Use a separate shell per account. Clear conflicting credentials. Export the authorized `AWS_PROFILE`, the intended `AWS_REGION` and `EXPECTED_ACCOUNT_ID` from an independent record. Confirm the caller and role before initialization and again before applying.
+**Initial bootstrap.** Use an existing, approved administrative role in each target account. Keep independent administrative access while configuring and verifying [Identity Center assignments](control_plane/identity_center/README.md). Anchorplane leaves management account access and group membership to your organization. Workload administrator assignments are optional and default to disabled.
+
+**Routine access.** [Sign in through IAM Identity Center](../docs/quickstart.md#sign-in-with-iam-identity-center) using the profile for the account and permission set you need. Use a separate shell per account and clear conflicting credentials. Export `AWS_PROFILE` and the intended `AWS_REGION`. Set `EXPECTED_ACCOUNT_ID` from an independent record. Confirm the account and assumed role before initialization and again before applying.
 
 ```bash
 (
@@ -33,7 +35,7 @@ Each account has its own versioned bucket and KMS key. The [state module](../mod
 
 ### New state root
 
-1. Confirm this is a new deployment. Check `cloud_name`, `environment`, `state_region` and `bucket_admin_principals`. Match the derived bucket to `backend.tf.migrated.example`. Admin exceptions grant no access by themselves.
+1. Confirm this is a new deployment. Check `cloud_name`, `environment`, `state_region` and `bucket_admin_principals`. Match the derived bucket to `backend.tf.migrated.example`. For a role, supply its full [IAM role ARN](https://docs.aws.amazon.com/singlesignon/latest/userguide/referencingpermissionsets.html), including the path. The STS session ARN printed above is temporary and will not match the [bucket policy](../modules/state/README.md#bucket-policy-controls). Admin exceptions grant no access by themselves.
 2. Leave `backend.tf` absent. Follow the [local bootstrap and migration procedure](../scripts/bootstrap/README.md#state-stack-migration) for the selected account. Review the local plan and obtain approval before creating the bucket and key.
 3. Record `account_id`, `tf_state_bucket_name`, `tf_state_bucket_arn` and `tf_state_bucket_cmk_arn`. The helper backs up local state, creates the ignored `backend.tf` and migrates to `bootstrap/backend.tfstate`. If interrupted, establish which state is authoritative before retrying.
 

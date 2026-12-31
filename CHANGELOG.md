@@ -60,6 +60,9 @@ resource addresses and GitHub role trust before deployment.**
   checks. Match the `restore_validation_enabled` dispatch input on Apply and
   Destroy. Destroy checks recovery settings across planning jobs and verifies
   them with the saved plan.
+- The setup guides now identify IAM Identity Center as the standard for
+  routine human access. They show how to configure an AWS CLI profile, sign
+  in and verify the account and assumed role before running Terraform.
 - Updated guidance covers deployment, recovery and retirement. Three new
   diagrams illustrate the platform, production and the dev application.
 
