@@ -4,6 +4,10 @@
 
 Anchorplane provides a shared AWS foundation for independently managed SaaS applications. A team can provision the foundation before publishing its first image, deploy a service or job in application state and later retire it while other workloads keep using the same infrastructure.
 
+![Five AWS accounts showing how the control plane and security operations govern the dev, staging and prod foundations. Only dev has a separate application root.](diagrams/platform-overview.png)
+
+[View the platform overview at full resolution](diagrams/platform-overview.png?raw=1) · [Download the editable draw.io source for all three diagrams](diagrams/architecture.drawio?raw=1)
+
 The dependency order is **Bootstrap → Foundation → Application**. Each layer publishes the information the next layer needs. Each Terraform resource has one authoritative state owner, even when the same person operates all three layers.
 
 ```text
@@ -91,6 +95,12 @@ These values are defaults. A caller can override the settings exposed by its roo
 
 ## Networking Architecture
 
+The [production example](../environments/prod/terraform.tfvars.example) uses three Availability Zones. The [production inventory](../environments/prod/container-workloads.auto.tfvars.json) leaves `test` without an image digest, so the diagram shows its Fargate tasks and public ingress as optional.
+
+![Production VPC with separate public ingress and egress subnets. Compute traffic to the internet passes through a firewall endpoint and NAT gateway in the same Availability Zone.](diagrams/production-architecture.png)
+
+[View the production architecture at full resolution](diagrams/production-architecture.png?raw=1)
+
 ### CIDR and Availability Zone contract
 
 Each workload has a segmented VPC in one service Region. The baseline accepts a canonical IPv4 `/16` in `main_vpc_cidr`, defaulting to `10.0.0.0/16`. It queries Availability Zones (AZs) with `opt-in-status = opt-in-not-required` and selects the first three sorted eligible zones for production or the first two for development and minimal.
@@ -156,6 +166,12 @@ The [Ubuntu bootstrap](../modules/compute/user_data/bootstrap.sh) forces APT ove
 ## ECS/Fargate Application Runtime
 
 The foundation supplies a shared ECS cluster, KMS-encrypted ECR repositories and private networking. Services maintain a desired task count. Standalone jobs run to completion on demand or on a schedule. Both use `awsvpc`, compute-private subnets and dedicated security groups with public IP assignment disabled.
+
+The [synthetic dev application](../applications/synthetic/dev/README.md) illustrates how two jobs and a private HTTP service share the foundation while the application team manages their releases in a separate Terraform state.
+
+![The dev foundation supplies the ECS cluster, ECR repository and job networking. The application owns the tasks, optional schedules and HTTP service networking. Only synthetic-db connects to PostgreSQL.](diagrams/application-architecture.png)
+
+[View the application architecture at full resolution](diagrams/application-architecture.png?raw=1)
 
 ### Runtime and state ownership
 
