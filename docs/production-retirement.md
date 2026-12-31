@@ -110,7 +110,9 @@ Verify `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME`, the Plan and Apply role ARN
 
 Preserve any [`RDS_ENGINE_VERSION` override](quickstart.md#postgresql-version-override) in `<env>-plan` through retirement preparation, Destroy preflight, and the final Destroy plan. For example, if the deployment requested `16`, keep `16` even when `rds_configuration.engine_version_actual` reports a specific minor release.
 
-**Check Backup and restore inputs before starting.** [Apply](../.github/workflows/terraform-apply.yml) accepts `BACKUP_ENABLED`, `RESTORE_TESTING_ENABLED`, the `restore_validation_enabled` dispatch input and `RESTORE_VALIDATION_SECRET_ARN`. [Destroy](../.github/workflows/terraform-destroy.yml) does not pass those settings to Terraform. A deployment that depends on these overrides can fail the required no-change plan. If the workflows would resolve different configurations, stop and resolve the mismatch separately. Do not disable recovery controls or bypass convergence to proceed.
+**Preserve the deployed recovery settings through both stages.** [Apply](../.github/workflows/terraform-apply.yml) and [Destroy](../.github/workflows/terraform-destroy.yml) read `BACKUP_ENABLED` and `RESTORE_TESTING_ENABLED` from `<env>-plan`. Each accepts `true` or `false`. Leaving a variable unset preserves its profile default. Compare the settings with the deployed `effective_backup_enabled` and `restore_testing.enabled` outputs before dispatch.
+
+[SQL restore validation](../modules/restore_validation/README.md#packaging-and-deployment) is a separate opt-in. If the deployed `restore_validation.enabled` output is `true`, keep `RESTORE_VALIDATION_ENABLED=true` in `<env>-plan` for standalone Plan and select `restore_validation_enabled=true` on both Apply and Destroy. Preserve the same `RESTORE_VALIDATION_SECRET_ARN` and reviewed `RDS_CA_SHA256`. Do not disable recovery controls to obtain a clean plan.
 
 The workflows pin Terraform `1.17.3`. Use the committed provider lockfiles and root requirements. This procedure does not authorize provider upgrades or topology changes.
 
@@ -173,7 +175,7 @@ The full readiness check also requires empty repositories and an empty vault. Th
 
 ### 1. Supply explicit destroy and cleanup authorization
 
-Use the same production-profile foundation as Stage 1. Replace the example record ID with the approved audit-log disposition reference when dispatching **Terraform Destroy**.
+Use the same production-profile foundation and `restore_validation_enabled` selection as Stage 1. This example assumes SQL validation is disabled. Replace the example record ID with the approved audit-log disposition reference when dispatching **Terraform Destroy**.
 
 ```text
 environment                     = staging
@@ -181,6 +183,7 @@ confirm                         = DESTROY
 delete_durable_retirement_data  = true
 confirm_audit_log_disposition   = true
 audit_log_disposition_reference = CHG-123456
+restore_validation_enabled      = false
 reconcile_workload_account      = false
 ```
 
@@ -222,7 +225,7 @@ The workflow then runs `validate-retirement-readiness.sh`.
 
 ### 4. Reconfirm readiness and generate the workload destroy plan
 
-`terraform-destroy-plan` depends on preflight and cleanup. For production, it reruns the no-change convergence check and readiness validation before creating the saved destroy artifact.
+`terraform-destroy-plan` compares the recovery inputs with preflight and stops on a mismatch. Keep the settings unchanged while approvals are pending. This check runs **after** durable cleanup and cannot reverse deletions. For production, the job repeats the no-change convergence check and readiness validation before creating the saved destroy artifact.
 
 Readiness checks include:
 

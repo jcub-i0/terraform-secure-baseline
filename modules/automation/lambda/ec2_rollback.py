@@ -15,22 +15,37 @@ ec2 = boto3.client("ec2")
 sns = boto3.client("sns")
 
 SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN")
+MAX_EC2_TAG_VALUE_LENGTH = 256
+
 
 def lambda_handler(event, context):
-    
     logger.info(f"Received rollback event: {json.dumps(event, indent=2)}")
-    
-    detail = event.get("detail", {})
+
+    detail = event.get("detail") if isinstance(event, dict) else None
+    if not isinstance(detail, dict):
+        logger.error("Missing or invalid rollback detail")
+        return
 
     instance_id = detail.get("instance_id")
-    approved_by = detail.get("approved_by")
-    ticket_id = detail.get("ticket_id")
-    reason = detail.get("reason")
-
-    if not instance_id or not approved_by or not ticket_id:
-        logger.error("Missing required rollback fields")
+    if not isinstance(instance_id, str) or not instance_id.strip():
+        logger.error("Missing or invalid rollback instance_id")
         return
-    
+
+    # These values become EC2 tags after the security groups are restored.
+    for field in ("approved_by", "ticket_id", "reason"):
+        value = detail.get(field)
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or len(value) > MAX_EC2_TAG_VALUE_LENGTH
+        ):
+            logger.error("Missing or invalid rollback tag value for %s", field)
+            return
+
+    approved_by = detail["approved_by"]
+    ticket_id = detail["ticket_id"]
+    reason = detail["reason"]
+
     instance = get_instances(instance_id)
     if not instance:
         return

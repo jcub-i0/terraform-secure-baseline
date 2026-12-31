@@ -30,6 +30,11 @@ on:
                 required: false
                 default: ""
                 type: string
+            restore_validation_enabled:
+                description: "Preserve the deployed RDS SQL restore validation configuration"
+                required: true
+                default: false
+                type: boolean
             reconcile_workload_account:
                 description: "Plan account IAM cleanup after successful destroy and require separate approval to apply"
                 required: true
@@ -69,6 +74,7 @@ jobs:
             primary_region: ${{ steps.context.outputs.primary_region }}
             deployment_profile: ${{ steps.context.outputs.deployment_profile }}
             production_retirement_mode: ${{ steps.context.outputs.production_retirement_mode }}
+            recovery_context: ${{ steps.recovery.outputs.context }}
 
         env:
             WORKING_DIRECTORY: ./environments/${{ inputs.environment }}
@@ -292,6 +298,17 @@ jobs:
                     echo "production_retirement_mode=${TF_VAR_production_retirement_mode}"
                   } >> "${GITHUB_OUTPUT}"
 
+            - name: Configure backups and prepare restore validation
+              id: recovery
+              shell: bash
+              env:
+                  BACKUP_ENABLED: ${{ vars.BACKUP_ENABLED }}
+                  RESTORE_TESTING_ENABLED: ${{ vars.RESTORE_TESTING_ENABLED }}
+                  RESTORE_VALIDATION_ENABLED: ${{ inputs.restore_validation_enabled }}
+                  RESTORE_VALIDATION_SECRET_ARN: ${{ vars.RESTORE_VALIDATION_SECRET_ARN }}
+                  RDS_CA_SHA256: ${{ vars.RDS_CA_SHA256 }}
+              run: bash scripts/deployment/prepare-workload-recovery.sh
+
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
               with:
@@ -375,6 +392,9 @@ jobs:
                     echo "- AWS account: \`${EXPECTED_ACCOUNT_ID:-<not resolved>}\`"
                     echo "- Deployment profile: \`${TF_VAR_deployment_profile:-<not resolved>}\`"
                     echo "- Production retirement mode: \`${TF_VAR_production_retirement_mode:-<not resolved>}\`"
+                    echo "- AWS Backup override: \`${TF_VAR_backup_enabled:-profile default}\`"
+                    echo "- RDS Restore Testing override: \`${TF_VAR_restore_testing_enabled:-profile default}\`"
+                    echo "- SQL restore validation: \`${TF_VAR_restore_validation_enabled:-<not resolved>}\`"
                     echo "- Durable-data deletion authorized: \`${DELETE_DURABLE_RETIREMENT_DATA:-<not resolved>}\`"
                     echo "- Audit-log disposition record: \`${AUDIT_LOG_DISPOSITION_REFERENCE:-<none>}\`"
                     echo "- Post-destroy account reconciliation requested: \`${{ inputs.reconcile_workload_account }}\`"
@@ -522,6 +542,7 @@ jobs:
             primary_region: ${{ steps.context.outputs.primary_region }}
             deployment_profile: ${{ steps.context.outputs.deployment_profile }}
             production_retirement_mode: ${{ steps.context.outputs.production_retirement_mode }}
+            recovery_context: ${{ steps.recovery.outputs.context }}
 
         env:
             WORKING_DIRECTORY: ./environments/${{ inputs.environment }}
@@ -647,6 +668,18 @@ jobs:
                     echo "production_retirement_mode=${TF_VAR_production_retirement_mode}"
                   } >> "${GITHUB_OUTPUT}"
 
+            - name: Configure backups and prepare restore validation
+              id: recovery
+              shell: bash
+              env:
+                  BACKUP_ENABLED: ${{ vars.BACKUP_ENABLED }}
+                  RESTORE_TESTING_ENABLED: ${{ vars.RESTORE_TESTING_ENABLED }}
+                  RESTORE_VALIDATION_ENABLED: ${{ inputs.restore_validation_enabled }}
+                  RESTORE_VALIDATION_SECRET_ARN: ${{ vars.RESTORE_VALIDATION_SECRET_ARN }}
+                  RDS_CA_SHA256: ${{ vars.RDS_CA_SHA256 }}
+                  EXPECTED_RECOVERY_CONTEXT: ${{ needs.terraform-destroy-preflight.outputs.recovery_context }}
+              run: bash scripts/deployment/prepare-workload-recovery.sh
+
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
               with:
@@ -711,6 +744,8 @@ jobs:
                     --expected-account-id "${EXPECTED_ACCOUNT_ID}"
 
             - name: Create exact saved destroy plan
+              env:
+                  RECOVERY_CONTEXT: ${{ steps.recovery.outputs.context }}
               shell: bash
               run: |
                   set -euo pipefail
@@ -724,11 +759,13 @@ jobs:
                       --arg state_cmk_arn "${TF_VAR_tf_state_bucket_cmk_arn}" \
                       --arg deployment_profile "${TF_VAR_deployment_profile}" \
                       --argjson production_retirement_mode "${TF_VAR_production_retirement_mode}" \
+                      --argjson recovery "${RECOVERY_CONTEXT:?Missing recovery context}" \
                       '{operation:$operation, environment:$environment,
                         expected_account_id:$expected_account_id, primary_region:$primary_region,
                         state_cmk_arn:$state_cmk_arn,
                         deployment_profile:$deployment_profile,
-                        production_retirement_mode:$production_retirement_mode}'
+                        production_retirement_mode:$production_retirement_mode,
+                        recovery:$recovery}'
                   )"
 
                   bash scripts/deployment/terraform-plan-artifact.sh create \
@@ -750,6 +787,9 @@ jobs:
                     echo "- AWS account: \`${EXPECTED_ACCOUNT_ID:-<not resolved>}\`"
                     echo "- Deployment profile: \`${TF_VAR_deployment_profile:-<not resolved>}\`"
                     echo "- Production retirement mode: \`${TF_VAR_production_retirement_mode:-<not resolved>}\`"
+                    echo "- AWS Backup override: \`${TF_VAR_backup_enabled:-profile default}\`"
+                    echo "- RDS Restore Testing override: \`${TF_VAR_restore_testing_enabled:-profile default}\`"
+                    echo "- SQL restore validation: \`${TF_VAR_restore_validation_enabled:-<not resolved>}\`"
                     echo "- Durable-data cleanup authorized: \`${{ inputs.delete_durable_retirement_data }}\`"
                     echo "- Post-destroy account reconciliation requested: \`${{ inputs.reconcile_workload_account }}\`"
                     echo "- Status: \`${{ job.status }}\`"
@@ -795,6 +835,7 @@ jobs:
             AWS_DEFAULT_REGION: ${{ needs.terraform-destroy-plan.outputs.primary_region }}
             DEPLOYMENT_PROFILE: ${{ needs.terraform-destroy-plan.outputs.deployment_profile }}
             PRODUCTION_RETIREMENT_MODE: ${{ needs.terraform-destroy-plan.outputs.production_retirement_mode }}
+            RECOVERY_CONTEXT: ${{ needs.terraform-destroy-plan.outputs.recovery_context }}
             APPLY_ROLE_GITHUB_ARN: ${{ vars.APPLY_ROLE_GITHUB_ARN }}
             TF_VAR_tf_state_bucket_cmk_arn: ${{ vars.TF_STATE_BUCKET_CMK_ARN }}
             AUDIT_LOG_DISPOSITION_CONFIRMED: ${{ inputs.confirm_audit_log_disposition }}
@@ -901,11 +942,13 @@ jobs:
                       --arg state_cmk_arn "${TF_VAR_tf_state_bucket_cmk_arn}" \
                       --arg deployment_profile "${DEPLOYMENT_PROFILE}" \
                       --argjson production_retirement_mode "${PRODUCTION_RETIREMENT_MODE}" \
+                      --argjson recovery "${RECOVERY_CONTEXT:?Missing recovery context}" \
                       '{operation:$operation, environment:$environment,
                         expected_account_id:$expected_account_id, primary_region:$primary_region,
                         state_cmk_arn:$state_cmk_arn,
                         deployment_profile:$deployment_profile,
-                        production_retirement_mode:$production_retirement_mode}'
+                        production_retirement_mode:$production_retirement_mode,
+                        recovery:$recovery}'
                   )"
 
                   bash scripts/deployment/terraform-plan-artifact.sh verify \

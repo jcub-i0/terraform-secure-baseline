@@ -37,6 +37,12 @@ resource addresses and GitHub role trust before deployment.**
 
 - GuardDuty runtime monitoring for Fargate can be configured per cluster.
   It defaults to enabled for development and production, and disabled for minimal.
+- EC2 rollback now requires a nonblank `reason` alongside `approved_by` and
+  `ticket_id`. The handler checks all three release tag values before restoring
+  security groups. Each value must be a string of at most 256 characters.
+- IP enrichment now enforces `MAX_IPS_EXTRACTED` across the event, even when
+  one finding supplies more candidates than the limit. Later findings can
+  still reference retained addresses. The separate lookup limit is unchanged.
 - Workloads can override the RDS PostgreSQL engine version. The `db_port`
   setting now configures the database listener as well as network rules.
   Changing the listener port can interrupt database connections.
@@ -49,6 +55,11 @@ resource addresses and GitHub role trust before deployment.**
 - After verified foundation teardown, a separate IAM reconciliation step can
   remove obsolete Lambda and Secrets Manager KMS decrypt permissions from
   the Plan and Apply roles while preserving bootstrap resources.
+- Plan, Apply and Destroy share AWS Backup and RDS Restore Testing overrides.
+  Standalone workload plans read `RESTORE_VALIDATION_ENABLED` for optional SQL
+  checks. Match the `restore_validation_enabled` dispatch input on Apply and
+  Destroy. Destroy checks recovery settings across planning jobs and verifies
+  them with the saved plan.
 - Updated guidance covers deployment, recovery and retirement. Three new
   diagrams illustrate the platform, production and the dev application.
 

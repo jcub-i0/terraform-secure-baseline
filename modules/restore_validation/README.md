@@ -18,11 +18,15 @@
 
 ## Packaging and deployment
 
-Set `RESTORE_VALIDATION_SECRET_ARN` and `RDS_CA_SHA256` in the protected `<env>-plan` GitHub Environment. The hash must be the independently reviewed SHA-256 of the regional RDS CA bundle, in lowercase hexadecimal.
+To enable SQL checks, set `RESTORE_VALIDATION_SECRET_ARN` and `RDS_CA_SHA256` in the protected `<env>-plan` GitHub Environment. The hash must be the independently reviewed SHA-256 of the regional RDS CA bundle, in lowercase hexadecimal.
 
-Select `restore_validation_enabled = true` on each [Terraform Apply](../../.github/workflows/terraform-apply.yml) that should retain validation. The dispatch default is false. The workflow's Plan job verifies the downloaded CA bundle, stages dependencies and lets Terraform build both Lambda ZIPs. Apply verifies the saved-plan manifest and restores the exact ZIPs before applying.
+| Workflow | SQL validation setting |
+| --- | --- |
+| [Terraform Plan](../../.github/workflows/terraform-plan.yml) | Set `RESTORE_VALIDATION_ENABLED=true` in `<env>-plan` for pull requests, pushes to `main` and manual workload plans. An unset variable defaults to `false`. |
+| [Terraform Apply](../../.github/workflows/terraform-apply.yml) | Select `restore_validation_enabled=true` on every dispatch that should enable or retain validation. |
+| [Terraform Destroy](../../.github/workflows/terraform-destroy.yml) | Match `restore_validation_enabled` to the deployed setting. Preserve the [backup and restore settings](../backup/README.md#production-retirement) through teardown. |
 
-The separate [Terraform Plan](../../.github/workflows/terraform-plan.yml) workflow does not prepare these packages. Check [workflow input differences](../backup/README.md#production-retirement) before retirement.
+Both dispatch inputs default to `false` independently of the Plan variable. Keep them aligned so the informational plan reflects the intended deployment. When SQL validation is enabled, each planning job verifies the regional CA bundle and stages the Lambda dependencies. Apply also verifies the saved-plan manifest and restores the exact Lambda ZIPs before applying.
 
 For local enabled planning, independently verify the CA bundle first. From the repository root, replace the example path and run the [packaging script](prepare.py).
 

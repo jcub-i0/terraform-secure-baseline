@@ -7,7 +7,7 @@ import urllib.request
 import urllib.parse
 import urllib.error
 import ipaddress
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -103,73 +103,62 @@ def _get_abuseipdb_api_key() -> Optional[str]:
         return None
     
 
-def _find_ips_in_obj(obj: Any, found: Set[str], excluded_keys: Optional[Set[str]] = None) -> None:
-    """Recursively scan strings in dict/list structures for IP-like patterns"""
-    if excluded_keys is None:
-        excluded_keys = EXCLUDED_IP_SCAN_FIELDS
-
-    if obj is None:
-        return
-    
+def _iter_ips_in_obj(obj: Any) -> Iterator[str]:
+    """Yield candidates without collecting every match in a field or finding."""
     if isinstance(obj, dict):
-        for k, v in obj.items():
-            if k in excluded_keys:
-                continue
-            _find_ips_in_obj(v, found, excluded_keys)
-
+        for key in sorted(obj):
+            if key not in EXCLUDED_IP_SCAN_FIELDS:
+                yield from _iter_ips_in_obj(obj[key])
     elif isinstance(obj, list):
-        for v in obj:
-            _find_ips_in_obj(v, found, excluded_keys)
-
+        for item in obj:
+            yield from _iter_ips_in_obj(item)
     elif isinstance(obj, str):
-        for ip in _IPV4_RE.findall(obj):
-            found.add(ip)
-        for ip in _IPV6_RE.findall(obj):
+        for match in _IPV4_RE.finditer(obj):
+            yield match.group()
+        for match in _IPV6_RE.finditer(obj):
+            ip = match.group()
             # FILTER OBVIOUS FALSE POSITIVES, LIKE "::::"
             if ip.count(":") >= 2 and re.search(r"[0-9a-fA-F]", ip) and len(ip) >= 8:
-                found.add(ip)
+                yield ip
+
+
+def _iter_finding_ips(finding: Dict[str, Any]) -> Iterator[str]:
+    """Prefer explicit network addresses, then product fields, then other strings."""
+    network = finding.get("Network") or {}
+    for key in ("SourceIpV4", "SourceIpV6", "DestinationIpV4", "DestinationIpV6"):
+        value = network.get(key)
+        if isinstance(value, str) and value:
+            yield value
+
+    yield from _iter_ips_in_obj(finding.get("ProductFields"))
+    # Network can also contain indicators outside the four explicit fields.
+    for key in sorted(finding):
+        if key != "ProductFields" and key not in EXCLUDED_IP_SCAN_FIELDS:
+            yield from _iter_ips_in_obj(finding[key])
+
 
 def extract_ips_and_map_findings(findings: List[Dict[str, Any]]) -> Tuple[Set[str], Dict[str, Set[str]]]:
-    """
-    Returns:
-        all_ips: unique set of IPs discovered across findings
-        ip_to_finding_ids: map ip -> set of finding IDs that referenced it
-    """
-    all_ips: Set[str] = set()
+    """Cap unique candidates across the event while retaining their finding IDs."""
     ip_to_finding_ids: Dict[str, Set[str]] = {}
+    truncated = False
 
-    for f in findings:
-        finding_id = f.get("Id", "Unknown")
-        local_ips: Set[str] = set()
+    for finding in findings:
+        finding_id = finding.get("Id", "Unknown")
+        previously_enriched = _get_previously_enriched_ips(finding)
+        for ip in _iter_finding_ips(finding):
+            if ip in previously_enriched:
+                continue
+            if ip not in ip_to_finding_ids:
+                if len(ip_to_finding_ids) >= MAX_IPS_EXTRACTED:
+                    truncated = True
+                    continue
+                ip_to_finding_ids[ip] = set()
+            ip_to_finding_ids[ip].add(finding_id)
 
-        # 1) NETWORK SECTION (COMMON IN GUARDDUTY-STYLE FINDINGS)
-        network = f.get("Network") or {}
-        for k in ("SourceIpV4", "SourceIpV6", "DestinationIpV4", "DestinationIpV6"):
-            v = network.get(k)
-            if isinstance(v, str) and v:
-                local_ips.add(v)
+    if truncated:
+        logger.warning("MAX_IPS_EXTRACTED=%d reached. Skipped additional IP candidates.", MAX_IPS_EXTRACTED)
 
-        # 2) PRODUCTFIELDS (OFTEN CONTAIN IP-RELATED STRINGS)
-        product_fields = f.get("ProductFields") or {}
-        _find_ips_in_obj(product_fields, local_ips)
-
-        # 3) GENERIC SCAN OF THE FINDING
-        _find_ips_in_obj(f, local_ips)
-
-        # FILTER OUT ALREADY-ENRICHED IPs
-        previously_enriched_ips = _get_previously_enriched_ips(f)
-        local_ips -= previously_enriched_ips
-
-        # NORMALIZE / RECORD FINDINGS
-        for ip in local_ips:
-            all_ips.add(ip)
-            ip_to_finding_ids.setdefault(ip, set()).add(finding_id)
-
-        if len(all_ips) >= MAX_IPS_EXTRACTED:
-            logger.warning(f"Hit MAX_IPS_EXTRACTED={MAX_IPS_EXTRACTED}. Truncating extraction.")
-            break
-
-    return all_ips, ip_to_finding_ids
+    return set(ip_to_finding_ids), ip_to_finding_ids
 
 def _is_public_ip(ip: str) -> bool:
     try:

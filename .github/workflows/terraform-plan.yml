@@ -71,8 +71,6 @@ jobs:
       TF_VAR_environment: ${{ vars.ENVIRONMENT }}
       TF_VAR_primary_region: ${{ vars.PRIMARY_REGION }}
       TF_VAR_deployment_profile: ${{ vars.DEPLOYMENT_PROFILE }}
-      BACKUP_ENABLED: ${{ vars.BACKUP_ENABLED }}
-      RESTORE_TESTING_ENABLED: ${{ vars.RESTORE_TESTING_ENABLED }}
       TF_VAR_identity_center_workloads: ${{ vars.IDENTITY_CENTER_WORKLOADS }}
       TF_VAR_identity_center_secops: ${{ vars.IDENTITY_CENTER_SECOPS }}
       TF_VAR_enable_account_admin: ${{ vars.ENABLE_ACCOUNT_ADMIN || 'false' }}
@@ -139,6 +137,23 @@ jobs:
           for name in "${required_inputs[@]}"; do
             printf 'TF_VAR_%s=%s\n' "${name,,}" "${!name}" >> "$GITHUB_ENV"
           done
+
+      - name: Configure backups and prepare restore validation
+        if: >-
+          (github.event_name != 'workflow_dispatch' ||
+          matrix.environment == inputs.target_environment) &&
+          (matrix.environment == 'dev' ||
+          matrix.environment == 'staging' ||
+          matrix.environment == 'prod')
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.PRIMARY_REGION }}
+          BACKUP_ENABLED: ${{ vars.BACKUP_ENABLED }}
+          RESTORE_TESTING_ENABLED: ${{ vars.RESTORE_TESTING_ENABLED }}
+          RESTORE_VALIDATION_ENABLED: ${{ vars.RESTORE_VALIDATION_ENABLED || 'false' }}
+          RESTORE_VALIDATION_SECRET_ARN: ${{ vars.RESTORE_VALIDATION_SECRET_ARN }}
+          RDS_CA_SHA256: ${{ vars.RDS_CA_SHA256 }}
+        run: bash scripts/deployment/prepare-workload-recovery.sh
 
       - name: Configure AWS credentials from GitHub OIDC
         if: github.event_name != 'workflow_dispatch' || matrix.environment == inputs.target_environment
@@ -235,17 +250,13 @@ jobs:
               ;;
           esac
 
-          # Unset overrides preserve deployment_profile defaults.
-          for name in BACKUP_ENABLED RESTORE_TESTING_ENABLED ALB_ACCESS_LOGS_ENABLED; do
-            value="${!name:-}"
-            if [[ -n "$value" ]]; then
-              if [[ ! "$value" =~ ^(true|false)$ ]]; then
-                echo "::error::${name} must be exactly true or false when set."
-                exit 1
-              fi
-              echo "TF_VAR_${name,,}=${value}" >> "${GITHUB_ENV}"
+          if [[ -n "${ALB_ACCESS_LOGS_ENABLED:-}" ]]; then
+            if [[ ! "${ALB_ACCESS_LOGS_ENABLED}" =~ ^(true|false)$ ]]; then
+              echo "::error::ALB_ACCESS_LOGS_ENABLED must be true or false when set."
+              exit 1
             fi
-          done
+            echo "TF_VAR_alb_access_logs_enabled=${ALB_ACCESS_LOGS_ENABLED}" >> "${GITHUB_ENV}"
+          fi
 
           if [[ -n "${ALB_CERTIFICATE_ARN:-}" ]]; then
             echo "TF_VAR_alb_certificate_arn=${ALB_CERTIFICATE_ARN}" >> "${GITHUB_ENV}"

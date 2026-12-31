@@ -409,7 +409,7 @@ The function skips duplicates and already-isolated instances, records the origin
 
 An authorized reviewer approves recovery. A SecOps Operator submits the event to the workload-specific bus. The bus policy explicitly denies `custom.rollback` publishers outside the matching Identity Center Operator roles. EventBridge invokes the function, whose execution role performs the EC2 change.
 
-The handler receives `approved_by` and `ticket_id` as caller-supplied metadata. Operators must independently verify the approval record, any required separation of duties and the restored security groups.
+Before looking up the instance, the handler checks the target ID and the caller-supplied release metadata (`approved_by`, `ticket_id` and `reason`). Operators must independently verify the approval record, any required separation of duties and the restored security groups.
 
 ### IP Enrichment Workflow
 

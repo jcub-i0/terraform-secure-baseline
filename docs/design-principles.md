@@ -165,7 +165,7 @@ The [isolation rule](../modules/automation/main.tf) selects `HIGH` or `CRITICAL`
 
 The handler requests snapshots of attached EBS volumes before replacing security groups with the quarantine group. Verify snapshot completion separately. Terraform [preserves the isolation changes](../modules/compute/main.tf) during routine reconciliation.
 
-Recovery requires human review. The SecOps bus policy restricts `custom.rollback` publication to the matching Identity Center Operator roles. EventBridge invokes the rollback Lambda, whose execution role restores the security groups. The handler treats `approved_by` and `ticket_id` as supplied metadata. Operators must verify approval, any required separation between approver and submitter, and the recovery outcome.
+Recovery requires human review. The SecOps bus policy restricts `custom.rollback` publication to the matching Identity Center Operator roles. EventBridge invokes the rollback Lambda, whose execution role restores the security groups. The handler checks the format of the caller-supplied `approved_by`, `ticket_id` and `reason` fields. Operators must verify approval, any required separation between approver and submitter, and the recovery outcome.
 
 ## 15. Least Privilege by Workflow
 

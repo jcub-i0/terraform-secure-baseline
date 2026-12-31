@@ -10,7 +10,9 @@ The [handler](../../modules/automation/lambda/ip_enrichment.py) reads `detail.fi
 
 - Inspect the deployed extraction limit, lookup limit, lookback, cloud name and `WRITE_TO_SECURITYHUB` in `function.json`. See [defaults and execution permissions](../../modules/automation/README.md#ip-enrichment).
 - Confirm the execution role can read the Secrets Manager secret named by `THREAT_INTEL_SECRET_ARN`, use its key and publish to SNS. Never retrieve the AbuseIPDB key into evidence. Warm functions can reuse a cached key.
-- Check the entire payload for addresses. The function scans network fields and other strings, including `ProductFields`. It removes IP strings already listed in an incoming `EnrichedIPs:` line from `<cloud_name>/ip-enrichment`, deduplicates, filters and queries selected addresses in sorted order.
+- Review findings in event order. Within each finding, check explicit `Network` source and destination addresses first, then `ProductFields`, then other eligible fields. Skip IP strings already listed in that finding's `EnrichedIPs:` line from `<cloud_name>/ip-enrichment`.
+- Compare the logged `Unique IPs extracted` count with `MAX_IPS_EXTRACTED`. The cap applies to unique candidates across the event, including private addresses. The function logs one warning only if it discards additional candidates. It still records later finding IDs for retained addresses.
+- Check AbuseIPDB lookups separately. The function filters the retained addresses for public IPs, sorts them and attempts at most `MAX_IPS_PER_EVENT` lookups.
 
 ## Choose one case
 

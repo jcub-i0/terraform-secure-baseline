@@ -124,6 +124,10 @@ For Actions, set `ACCOUNT_ID`, `PRIMARY_REGION`, `CLOUD_NAME` and the full `TF_S
 | `dev-plan`, `staging-plan`, `prod-plan` | `ENVIRONMENT`, `DEPLOYMENT_PROFILE`, `ISOLATION_ALLOWED` and JSON arrays for `BUCKET_ADMIN_PRINCIPALS`, `BREAK_GLASS_TRUSTED_PRINCIPAL_ARNS` and `SECOPS_EMAILS`. Supply `ABUSEIPDB_API_KEY` as a secret for enrichment. |
 | Protected `dev`, `staging`, `prod` | `APPLY_ROLE_GITHUB_ARN`. Match account, Region, cloud name, `TF_STATE_BUCKET_ARN` and `TF_STATE_BUCKET_CMK_ARN` on both sides of each workload pair. |
 
+In `<env>-plan`, set `BACKUP_ENABLED` and `RESTORE_TESTING_ENABLED` to `true` or `false` to override the [profile defaults](../modules/backup/README.md#profile-defaults). Leave either variable unset to inherit its default. Restore Testing requires AWS Backup.
+
+For scheduled restores without SQL checks, use `RESTORE_TESTING_ENABLED=true` and `RESTORE_VALIDATION_ENABLED=false`. Standalone Plan reads `RESTORE_VALIDATION_ENABLED` from `<env>-plan` and defaults it to `false`. To enable [SQL restore validation](../modules/restore_validation/README.md#enablement-prerequisites), complete the prerequisites and set the variable to `true`. Match the `restore_validation_enabled` dispatch input on Apply and Destroy.
+
 For [image publication](../bootstrap/README.md#workload-accounts), set `IMAGE_PUBLISHER_ROLE_GITHUB_ARN` and `BRANCHES_IMAGE_PUBLISHER_GITHUB` (for example, `["main"]`) in the workload Plan Environment.
 
 [Terraform Plan](../.github/workflows/terraform-plan.yml) is informational. The full matrix covers six targets across five accounts. Compare each printed STS account and role with your records. Verify Apply and Image Publisher identities separately.
@@ -219,6 +223,8 @@ Review [ALB defaults](../modules/application_load_balancer/README.md) before cha
 ## Retire a foundation
 
 Choose by **applied profile**. Preserve required data and keys. [Retire dependent applications first](production-retirement.md#retire-dependent-applications). Disable schedules, drain tasks and services, and remove application resources through their own state. Keep the workload roles, backend and shared Identity Center assignments in place.
+
+For GitHub Actions, preserve the deployed backup and restore overrides in `<env>-plan`. Match the `restore_validation_enabled` dispatch input to the last deployment. If enabled, retain the [validation secret ARN and CA checksum](../modules/restore_validation/README.md#packaging-and-deployment).
 
 ### Development and minimal profiles
 

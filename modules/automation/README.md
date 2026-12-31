@@ -22,19 +22,21 @@ The [handler](lambda/ec2_isolation.py) rechecks the regional GuardDuty product A
 
 ## Approved rollback
 
-Verify the approval, ticket, operator and target independently. The [SecOps bus policy](main.tf) restricts `custom.rollback` publication to the account's Identity Center `SecOps-Operator-<environment>` role and explicitly denies other principals. The rule matches the event source. Review direct Lambda invocation permissions separately.
+Verify the approval, ticket, reason, operator and target independently. The [SecOps bus policy](main.tf) restricts `custom.rollback` publication to the account's Identity Center `SecOps-Operator-<environment>` role and explicitly denies other principals. The rule matches the event source. Review direct Lambda invocation permissions separately.
 
-The [handler](lambda/ec2_rollback.py) requires `detail.instance_id`, `detail.approved_by` and `detail.ticket_id`. It trusts the supplied approval fields. **Include a string `detail.reason`** because the handler uses it as a tag after restoring the groups.
+The [handler](lambda/ec2_rollback.py) requires four nonblank strings in `detail`. Supply the target `instance_id` and three release tag values (`approved_by`, `ticket_id` and `reason`). Each tag value can contain up to 256 characters. The handler checks these requirements before contacting EC2.
 
 With `Isolated` exactly `"true"` and `OriginalSecurityGroups` present, the handler describes and restores the recorded groups, writes release tags and notifies SecOps. It sets `IsolationAllowed=true` and leaves snapshots and prior incident metadata in place. Verify group membership, release tags, intended opt-in and notification separately. A retry can skip an instance already tagged `Isolated=false`.
 
 ## IP enrichment
 
-The [handler](lambda/ip_enrichment.py) extracts candidate addresses, skips previously noted IPs and sends selected public addresses, the age filter and API credential to AbuseIPDB. Review external disclosure and access to findings, logs and notification content.
+The [handler](lambda/ip_enrichment.py) processes findings in event order. Within each finding it prefers explicit `Network` source and destination addresses, then `ProductFields`, then other eligible fields. It skips addresses already enriched for that finding. Duplicates use no extra capacity. Once the extraction limit is full, later findings can still be associated with retained addresses.
+
+The handler filters the retained candidates for public IPs and queries AbuseIPDB in sorted order. Each query sends the address, age filter and API credential. Review external disclosure and access to findings, logs and notification content.
 
 | [Baseline input](../../baseline/variables.tf) | Default | Effect |
 | --- | --- | --- |
-| `ip_enrich_max_ips_extracted` | `"200"` | Check the total unique IP count after each finding. A single finding can exceed the limit. |
+| `ip_enrich_max_ips_extracted` | `"200"` | Maximum unique IP candidates retained across the entire event before public-IP filtering. |
 | `ip_enrich_max_ips_per_event` | `"25"` | Limit sequential lookups. Each request has a ten-second timeout within the 60-second invocation. |
 | `ip_enrich_abuseipdb_max_age` | `"90"` | Report lookback in days. |
 | `ip_enrichment_write_to_securityhub` | `true` | Attempt finding notes for valid identifiers after the SNS summary. |
