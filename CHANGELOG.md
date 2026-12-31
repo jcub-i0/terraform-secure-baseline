@@ -1,116 +1,48 @@
 # Changelog
 
-Entries appear newest first. Check GitHub Releases for publication status.
-Historical entries describe the functionality and qualification evidence
-available at the time. Use the deployment instructions for the revision you
-run and retain the tested commit and its evidence separately.
+Entries appear newest first. Check GitHub Releases for publication status. Historical entries describe the functionality and qualification evidence available at the time. Use the deployment instructions for the revision you run and retain the tested commit and its evidence separately.
 
 ## v1.15.0 — Anchorplane and Independent Application Deployments
 
-Terraform Secure Baseline is now **Anchorplane**. Application teams can
-deploy and retire ECS services and jobs independently of the shared workload
-foundation. Foundation-managed `ecs_services` remain supported.
+Terraform Secure Baseline is now **Anchorplane**. Application teams can deploy and retire ECS services and jobs independently of the shared workload foundation. Foundation-managed `ecs_services` remain supported.
 
-**Upgrading from `v1.14.1` requires reviewing state locations, Terraform
-resource addresses and GitHub role trust before deployment.**
+**Upgrading from `v1.14.1` requires reviewing state locations, Terraform resource addresses and GitHub role trust before deployment.**
 
 ### Application and ECS Changes
 
-- The foundation can provision shared resources before an application image
-  exists. Operators pass selected non-secret values from the new
-  `ecs_service_foundations` and `ecs_job_foundations` outputs to the
-  application root. The application needs no read access to foundation state.
-- The dev example groups two standalone Fargate jobs (`synthetic-version` and
-  `synthetic-db`) and a private HTTP service (`synthetic-http`) in one application
-  state. The application owns task definitions, runtime IAM, logs, service
-  network rules and optional schedules. The foundation owns job networking.
-  The jobs share an image digest and the service uses its own.
-- Jobs can run on demand or through EventBridge Scheduler. Schedules are
-  opt-in and default to disabled. An encrypted SQS dead-letter queue captures
-  failed invocations. Task exit codes must be checked separately.
-- ECS services now support digest-pinned sidecars, container startup
-  dependencies, per-container health checks, secrets and timeouts, shared
-  volumes and configurable ephemeral storage. Single-container services
-  remain supported.
+- The foundation can provision shared resources before an application image exists. Operators pass selected non-secret values from the new `ecs_service_foundations` and `ecs_job_foundations` outputs to the application root. The application needs no read access to foundation state.
+- The dev example groups two standalone Fargate jobs (`synthetic-version` and `synthetic-db`) and a private HTTP service (`synthetic-http`) in one application state. The application owns task definitions, runtime IAM, logs, service network rules and optional schedules. The foundation owns job networking. The jobs share an image digest and the service uses its own.
+- Jobs can run on demand or through EventBridge Scheduler. Schedules are opt-in and default to disabled. An encrypted SQS dead-letter queue captures failed invocations. Task exit codes must be checked separately.
+- ECS services now support digest-pinned sidecars, container startup dependencies, per-container health checks, secrets and timeouts, shared volumes and configurable ephemeral storage. Single-container services remain supported.
 
 ### Platform and Operations
 
-- GuardDuty runtime monitoring for Fargate can be configured per cluster.
-  It defaults to enabled for development and production, and disabled for minimal.
-- EC2 rollback now requires a nonblank `reason` alongside `approved_by` and
-  `ticket_id`. The handler checks all three release tag values before restoring
-  security groups. Each value must be a string of at most 256 characters.
-- IP enrichment now enforces `MAX_IPS_EXTRACTED` across the event, even when
-  one finding supplies more candidates than the limit. Later findings can
-  still reference retained addresses. The separate lookup limit is unchanged.
-- Workloads can override the RDS PostgreSQL engine version. The `db_port`
-  setting now configures the database listener as well as network rules.
-  Changing the listener port can interrupt database connections.
-- The Organizations Plan workflow now requires explicit settings for GuardDuty
-  and Security Hub delegation and Security Hub V2 management. Validation
-  requires a Security Hub V2 policy ID only when the organization policy is enabled.
-- Shared-cluster validation accepts an explicit list of application-owned
-  service ARNs. A dedicated Terraform Module Tests workflow checks ECS
-  configuration, IAM permissions and logging dependencies.
-- After verified foundation teardown, a separate IAM reconciliation step can
-  remove obsolete Lambda and Secrets Manager KMS decrypt permissions from
-  the Plan and Apply roles while preserving bootstrap resources.
-- Plan, Apply and Destroy share AWS Backup and RDS Restore Testing overrides.
-  Standalone workload plans read `RESTORE_VALIDATION_ENABLED` for optional SQL
-  checks. Match the `restore_validation_enabled` dispatch input on Apply and
-  Destroy. Destroy checks recovery settings across planning jobs and verifies
-  them with the saved plan.
-- The setup guides now identify IAM Identity Center as the standard for
-  routine human access. They show how to configure an AWS CLI profile, sign
-  in and verify the account and assumed role before running Terraform.
-- Updated guidance covers deployment, recovery and retirement. Three new
-  diagrams illustrate the platform, production and the dev application.
+- GuardDuty runtime monitoring for Fargate can be configured per cluster. It defaults to enabled for development and production, and disabled for minimal.
+- EC2 rollback now requires a nonblank `reason` alongside `approved_by` and `ticket_id`. The handler checks all three release tag values before restoring security groups. Each value must be a string of at most 256 characters.
+- IP enrichment now enforces `MAX_IPS_EXTRACTED` across the event, even when one finding supplies more candidates than the limit. Later findings can still reference retained addresses. The separate lookup limit is unchanged.
+- Workloads can override the RDS PostgreSQL engine version. The `db_port` setting now configures the database listener as well as network rules. Changing the listener port can interrupt database connections.
+- The Organizations Plan workflow now requires explicit settings for GuardDuty and Security Hub delegation and Security Hub V2 management. Validation requires a Security Hub V2 policy ID only when the organization policy is enabled.
+- Shared-cluster validation accepts an explicit list of application-owned service ARNs. A dedicated Terraform Module Tests workflow checks ECS configuration, IAM permissions and logging dependencies.
+- After verified foundation teardown, a separate IAM reconciliation step can remove obsolete Lambda and Secrets Manager KMS decrypt permissions from the Plan and Apply roles while preserving bootstrap resources.
+- Plan, Apply and Destroy share AWS Backup and RDS Restore Testing overrides. Standalone workload plans read `RESTORE_VALIDATION_ENABLED` for optional SQL checks. Match the `restore_validation_enabled` dispatch input on Apply and Destroy. Destroy checks recovery settings across planning jobs and verifies them with the saved plan.
+- The setup guides now identify IAM Identity Center as the standard for routine human access. They show how to configure an AWS CLI profile, sign in and verify the account and assumed role before running Terraform.
+- Updated guidance covers deployment, recovery and retirement. Three new diagrams illustrate the platform, production and the dev application.
 
 ### Upgrade Considerations
 
-- **State locations.** The default `cloud_name` changed from `tf-secure-baseline`
-  to `anchorplane`. Backend bucket names and bootstrap keys also changed.
-  Workload state moved from `baseline/<env>.tfstate` to `foundation.tfstate`
-  per account. The dev application uses `applications/synthetic.tfstate`.
-  Each root has its own state object and lock in the account's shared bucket.
-  Access depends on IAM, S3 bucket policies and KMS key policies.
-- **State protection.** State and lock writes require the account's designated
-  KMS key. Set `kms_key_id` to its full ARN and update `TF_STATE_BUCKET_CMK_ARN`
-  in GitHub Environments. Existing versions retain their original encryption.
-  Noncurrent versions are retained by default. Opting into
-  `noncurrent_version_retention_days` can expire existing versions across the
-  bucket.
-- **Identity.** GitHub OIDC trust now includes numeric owner and repository
-  IDs alongside names. Review `owner_id_github`, `repo_id_github`, role ARNs
-  and environment settings together. The optional `enable_account_admin`
-  assignment grants `AdministratorAccess` across configured workload accounts
-  and defaults to off.
-- **Terraform compatibility.** Deployment roots now pin Terraform `1.17.3`
-  and AWS provider `6.75.0`. RDS moved from `storage` to `database`,
-  and `platform_github_iam` replaced `github_oidc`. Modules now manage their
-  own service-specific IAM resources. Security group rules use separate
-  ingress and egress resource types. Review module interfaces and reconcile
-  resource addresses with existing state. Verify state lineage before planning
-  and stop on unexpectedly empty state, replacements or deletions.
+- **State locations.** The default `cloud_name` changed from `tf-secure-baseline` to `anchorplane`. Backend bucket names and bootstrap keys also changed. Workload state moved from `baseline/<env>.tfstate` to `foundation.tfstate` per account. The dev application uses `applications/synthetic.tfstate`. Each root has its own state object and lock in the account's shared bucket. Access depends on IAM, S3 bucket policies and KMS key policies.
+- **State protection.** State and lock writes require the account's designated KMS key. Set `kms_key_id` to its full ARN and update `TF_STATE_BUCKET_CMK_ARN` in GitHub Environments. Existing versions retain their original encryption. Noncurrent versions are retained by default. Opting into `noncurrent_version_retention_days` can expire existing versions across the bucket.
+- **Identity.** GitHub OIDC trust now includes numeric owner and repository IDs alongside names. Review `owner_id_github`, `repo_id_github`, role ARNs and environment settings together. The optional `enable_account_admin` assignment grants `AdministratorAccess` across configured workload accounts and defaults to off.
+- **Terraform compatibility.** Deployment roots now pin Terraform `1.17.3` and AWS provider `6.75.0`. RDS moved from `storage` to `database`, and `platform_github_iam` replaced `github_oidc`. Modules now manage their own service-specific IAM resources. Security group rules use separate ingress and egress resource types. Review module interfaces and reconcile resource addresses with existing state. Verify state lineage before planning and stop on unexpectedly empty state, replacements or deletions.
 
 ### Qualification Evidence
 
-These results cover the revisions and environments tested during development.
-They do not establish release-candidate verification.
+These results cover the revisions and environments tested during development. They do not establish release-candidate verification.
 
-- Staging ran three healthy multi-container tasks. In a separate task, an
-  initialization container exited with code 1. Containers that required
-  `SUCCESS` stayed stopped. Evidence run `43512991768` passed all 16 validators.
-- In dev, a standalone job connected to PostgreSQL with restricted credentials
-  over verified TLS and wrote encrypted logs. Removing the application left
-  the foundation output unchanged before a separate foundation teardown.
-- On December 24, 2026, all 17 configured state objects and the newest
-  retained lock version for each used the intended account KMS key. Older
-  versions encrypted with SSE-S3 remained.
-- The rename migrated 13 bootstrap states across five accounts. At `3bc7a3e9`,
-  manual and pull request plans verified Plan-role authentication for all six
-  targets. The three foundations were undeployed and no changes were applied.
-  These runs did not verify post-rename Apply or Image Publisher authentication.
+- Staging ran three healthy multi-container tasks. In a separate task, an initialization container exited with code 1. Containers that required `SUCCESS` stayed stopped. Evidence run `43512991768` passed all 16 validators.
+- In dev, a standalone job connected to PostgreSQL with restricted credentials over verified TLS and wrote encrypted logs. Removing the application left the foundation output unchanged before a separate foundation teardown.
+- On December 24, 2026, all 17 configured state objects and the newest retained lock version for each used the intended account KMS key. Older versions encrypted with SSE-S3 remained.
+- The rename migrated 13 bootstrap states across five accounts. At `3bc7a3e9`, manual and pull request plans verified Plan-role authentication for all six targets. The three foundations were undeployed and no changes were applied. These runs did not verify post-rename Apply or Image Publisher authentication.
 
 ## v1.14.1 — Configuration Consistency & CI Maintenance
 
