@@ -22,7 +22,7 @@ Set `RESTORE_VALIDATION_SECRET_ARN` and `RDS_CA_SHA256` in the protected `<env>-
 
 Select `restore_validation_enabled = true` on each [Terraform Apply](../../.github/workflows/terraform-apply.yml) that should retain validation. The dispatch default is false. The workflow's Plan job verifies the downloaded CA bundle, stages dependencies and lets Terraform build both Lambda ZIPs. Apply verifies the saved-plan manifest and restores the exact ZIPs before applying.
 
-The separate [Terraform Plan](../../.github/workflows/terraform-plan.yml) workflow does not prepare these packages. Check [workflow input differences](../backup/README.md#production-retirement) before retirement.
+On [Terraform Destroy](../../.github/workflows/terraform-destroy.yml), match the deployed `restore_validation_enabled` setting. When enabled, both preflight and destroy planning verify the CA bundle and stage the same dependencies as Apply. Preserve the [backup and restore settings](../backup/README.md#production-retirement) until teardown completes. The separate informational [Terraform Plan](../../.github/workflows/terraform-plan.yml) workflow does not prepare these packages.
 
 For local enabled planning, independently verify the CA bundle first. From the repository root, replace the example path and run the [packaging script](prepare.py).
 

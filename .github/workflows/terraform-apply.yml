@@ -84,8 +84,6 @@ jobs:
             TF_VAR_waf_mode: ${{ vars.WAF_MODE || 'count' }}
             WAF_RATE_LIMIT_REQUESTS: ${{ vars.WAF_RATE_LIMIT_REQUESTS }}
             TF_VAR_waf_sampled_requests_enabled: ${{ vars.WAF_SAMPLED_REQUESTS_ENABLED || 'false' }}
-            BACKUP_ENABLED: ${{ vars.BACKUP_ENABLED }}
-            RESTORE_TESTING_ENABLED: ${{ vars.RESTORE_TESTING_ENABLED }}
             ALB_CERTIFICATE_ARN: ${{ vars.ALB_CERTIFICATE_ARN }}
             ALB_INGRESS_CIDRS: ${{ vars.ALB_INGRESS_CIDRS }}
             ALB_ACCESS_LOGS_ENABLED: ${{ vars.ALB_ACCESS_LOGS_ENABLED }}
@@ -173,17 +171,13 @@ jobs:
                     exit 1
                   }
 
-                  # Unset overrides preserve deployment_profile defaults.
-                  for name in BACKUP_ENABLED RESTORE_TESTING_ENABLED ALB_ACCESS_LOGS_ENABLED; do
-                    value="${!name:-}"
-                    if [[ -n "$value" ]]; then
-                      if [[ ! "$value" =~ ^(true|false)$ ]]; then
-                        echo "::error::${name} must be exactly true or false when set."
-                        exit 1
-                      fi
-                      echo "TF_VAR_${name,,}=${value}" >> "${GITHUB_ENV}"
+                  if [[ -n "${ALB_ACCESS_LOGS_ENABLED:-}" ]]; then
+                    if [[ ! "${ALB_ACCESS_LOGS_ENABLED}" =~ ^(true|false)$ ]]; then
+                      echo "::error::ALB_ACCESS_LOGS_ENABLED must be true or false when set."
+                      exit 1
                     fi
-                  done
+                    echo "TF_VAR_alb_access_logs_enabled=${ALB_ACCESS_LOGS_ENABLED}" >> "${GITHUB_ENV}"
+                  fi
 
                   if [[ -n "${ALB_CERTIFICATE_ARN:-}" ]]; then
                     echo "TF_VAR_alb_certificate_arn=${ALB_CERTIFICATE_ARN}" >> "${GITHUB_ENV}"
@@ -241,6 +235,15 @@ jobs:
                     echo "deployment_profile=${TF_VAR_deployment_profile}"
                   } >> "${GITHUB_OUTPUT}"
 
+            - name: Configure backups and prepare restore validation
+              id: recovery
+              shell: bash
+              env:
+                  BACKUP_ENABLED: ${{ vars.BACKUP_ENABLED }}
+                  RESTORE_TESTING_ENABLED: ${{ vars.RESTORE_TESTING_ENABLED }}
+                  RDS_CA_SHA256: ${{ vars.RDS_CA_SHA256 }}
+              run: bash scripts/deployment/prepare-workload-recovery.sh
+
             - name: Configure AWS credentials
               uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
               with:
@@ -272,23 +275,6 @@ jobs:
                     -no-color \
                     -backend-config="kms_key_id=${TF_VAR_tf_state_bucket_cmk_arn:?Missing state CMK ARN}"
                   terraform -chdir="${WORKING_DIRECTORY}" validate -no-color
-
-            - name: Prepare Restore Validation Lambda packages
-              if: inputs.restore_validation_enabled
-              shell: bash
-              env:
-                  RDS_CA_SHA256: ${{ vars.RDS_CA_SHA256 }}
-              run: |
-                  set -euo pipefail
-                  : "${RDS_CA_SHA256:?Configure the reviewed RDS_CA_SHA256 in protected environment variables}"
-                  [[ "${RDS_CA_SHA256}" =~ ^[a-f0-9]{64}$ ]] || exit 2
-                  ca_file="${RUNNER_TEMP}/rds-ca-bundle.pem"
-                  [[ "${AWS_REGION}" =~ ^[a-z0-9-]+$ ]] || exit 2
-                  curl --fail --silent --show-error --location \
-                    "https://truststore.pki.rds.amazonaws.com/${AWS_REGION}/${AWS_REGION}-bundle.pem" \
-                    --output "${ca_file}"
-                  echo "${RDS_CA_SHA256}  ${ca_file}" | sha256sum --check --status
-                  python3 modules/restore_validation/prepare.py --rds-ca-bundle "${ca_file}"
 
             - name: Create exact saved plan
               shell: bash
