@@ -78,8 +78,6 @@ jobs:
             TF_VAR_secops_emails: ${{ vars.SECOPS_EMAILS }}
             TF_VAR_isolation_allowed: ${{ vars.ISOLATION_ALLOWED }}
             TF_VAR_production_retirement_mode: ${{ inputs.production_retirement_mode }}
-            TF_VAR_restore_validation_enabled: ${{ inputs.restore_validation_enabled }}
-            TF_VAR_restore_validation_secret_arn: ${{ vars.RESTORE_VALIDATION_SECRET_ARN }}
             TF_VAR_waf_enabled: ${{ vars.WAF_ENABLED || 'false' }}
             TF_VAR_waf_mode: ${{ vars.WAF_MODE || 'count' }}
             WAF_RATE_LIMIT_REQUESTS: ${{ vars.WAF_RATE_LIMIT_REQUESTS }}
@@ -241,6 +239,8 @@ jobs:
               env:
                   BACKUP_ENABLED: ${{ vars.BACKUP_ENABLED }}
                   RESTORE_TESTING_ENABLED: ${{ vars.RESTORE_TESTING_ENABLED }}
+                  RESTORE_VALIDATION_ENABLED: ${{ inputs.restore_validation_enabled }}
+                  RESTORE_VALIDATION_SECRET_ARN: ${{ vars.RESTORE_VALIDATION_SECRET_ARN }}
                   RDS_CA_SHA256: ${{ vars.RDS_CA_SHA256 }}
               run: bash scripts/deployment/prepare-workload-recovery.sh
 

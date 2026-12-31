@@ -52,10 +52,11 @@ resource addresses and GitHub role trust before deployment.**
 - After verified foundation teardown, a separate IAM reconciliation step can
   remove obsolete Lambda and Secrets Manager KMS decrypt permissions from
   the Plan and Apply roles while preserving bootstrap resources.
-- Terraform Destroy now honors the same AWS Backup and RDS Restore Testing
-  overrides as Apply. Match `restore_validation_enabled` to the deployed SQL
-  validation setting. Destroy checks these inputs across planning jobs and
-  verifies them with the saved plan.
+- Plan, Apply and Destroy share AWS Backup and RDS Restore Testing overrides.
+  Standalone workload plans read `RESTORE_VALIDATION_ENABLED` for optional SQL
+  checks. Match the `restore_validation_enabled` dispatch input on Apply and
+  Destroy. Destroy checks recovery settings across planning jobs and verifies
+  them with the saved plan.
 - Updated guidance covers deployment, recovery and retirement. Three new
   diagrams illustrate the platform, production and the dev application.
 

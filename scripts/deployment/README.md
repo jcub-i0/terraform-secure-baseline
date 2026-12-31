@@ -65,7 +65,9 @@ The updater accepts `sha256:` followed by 64 lowercase hex characters. It reject
 
 Both operations take `--mode apply|destroy`, `--working-directory`, `--artifact-directory`, `--artifact-basename` and a non-secret `--context-json` object. The workflow supplies GitHub identity and approval. Apply also bundles the three automation Lambda ZIPs and, when SQL restore validation is enabled, the coordinator and worker ZIPs. It restores the verified files and applies the exact saved plan.
 
-[prepare-workload-recovery.sh](prepare-workload-recovery.sh) exports explicit backup and restore overrides to Terraform. When SQL validation is enabled, it verifies the regional CA bundle and stages the Lambda dependencies. Destroy compares the two planning jobs' settings and records them in the saved plan metadata. The metadata includes a checksum of the validation secret ARN and CA digest so the ARN stays out of job outputs. The protected job verifies the same settings before applying the plan.
+[prepare-workload-recovery.sh](prepare-workload-recovery.sh) exports workload backup and restore settings to Terraform. Standalone [Plan](../../.github/workflows/terraform-plan.yml) reads `RESTORE_VALIDATION_ENABLED` from `<env>-plan`. Apply and Destroy use their `restore_validation_enabled` dispatch inputs. When enabled, the helper verifies the regional CA bundle and stages the Lambda dependencies.
+
+Destroy compares the two planning jobs' settings and records them in the saved plan metadata. The metadata includes a checksum of the validation secret ARN and CA digest so the ARN stays out of job outputs. The protected job verifies the same settings before applying the plan.
 
 Protect plans and logs as sensitive data. Plan artifacts expire after one day. On expiry or a context mismatch, generate a fresh plan for review.
 

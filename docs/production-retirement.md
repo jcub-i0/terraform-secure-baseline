@@ -112,7 +112,7 @@ Preserve any [`RDS_ENGINE_VERSION` override](quickstart.md#postgresql-version-ov
 
 **Preserve the deployed recovery settings through both stages.** [Apply](../.github/workflows/terraform-apply.yml) and [Destroy](../.github/workflows/terraform-destroy.yml) read `BACKUP_ENABLED` and `RESTORE_TESTING_ENABLED` from `<env>-plan`. Each accepts `true` or `false`. Leaving a variable unset preserves its profile default. Compare the settings with the deployed `effective_backup_enabled` and `restore_testing.enabled` outputs before dispatch.
 
-[SQL restore validation](../modules/restore_validation/README.md#packaging-and-deployment) is a separate opt-in. If the deployed `restore_validation.enabled` output is `true`, select `restore_validation_enabled=true` in both workflows. Keep the same `RESTORE_VALIDATION_SECRET_ARN` and reviewed `RDS_CA_SHA256` in `<env>-plan`. Each planning job verifies the regional CA bundle and stages the Lambda dependencies when enabled. Do not disable recovery controls to obtain a clean plan.
+[SQL restore validation](../modules/restore_validation/README.md#packaging-and-deployment) is a separate opt-in. If the deployed `restore_validation.enabled` output is `true`, keep `RESTORE_VALIDATION_ENABLED=true` in `<env>-plan` for standalone Plan and select `restore_validation_enabled=true` on both Apply and Destroy. Preserve the same `RESTORE_VALIDATION_SECRET_ARN` and reviewed `RDS_CA_SHA256`. Do not disable recovery controls to obtain a clean plan.
 
 The workflows pin Terraform `1.17.3`. Use the committed provider lockfiles and root requirements. This procedure does not authorize provider upgrades or topology changes.
 
